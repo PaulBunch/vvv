@@ -1,0 +1,18 @@
+# --- IDEs & Editors ---
+.zed/
+.vscode/
+.idea/
+
+# --- Agent skills ---
+.agents/
+skills-lock.json
+
+# --- Project temporary & dev files ---
+changes.diff
+/trash/
+/docs/temp.md
+
+# --- Rust ---
+/target
+**/*.rs.bk
+*.tmp
