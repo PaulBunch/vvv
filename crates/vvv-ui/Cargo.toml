@@ -1,0 +1,9 @@
+[package]
+name = "vvv-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vvv-core.workspace = true
+vvv-chart.workspace = true
