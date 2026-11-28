@@ -21,7 +21,7 @@ Code does not exist yet. Expected Cargo workspace structure once Stage 1 starts:
   - Holds only original code and its internal refactoring/splits (preserving upstream copyright headers).
   - New domain-agnostic features and high-level chart logic go into `vvv-chart`, gradually replacing vendored parts over time.
 - `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review)
-- `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions)
+- `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules)
 
 ## Commands
 
@@ -29,6 +29,7 @@ Code does not exist yet. Expected Cargo workspace structure once Stage 1 starts:
 - Test: `cargo test --workspace`
 - Clippy: `cargo clippy --workspace --all-targets -- -D warnings` (after non-trivial changes)
 - Release build: `cargo build --release -p vvv-app`
+- License check: `reuse lint` (if installed)
 
 ## Tooling
 
@@ -52,7 +53,7 @@ Code does not exist yet. Expected Cargo workspace structure once Stage 1 starts:
 - No `unsafe` unless explicitly requested
 - Prefer small binary size and modest resource use (target weak machines)
 - Keep the chart render/update path allocation-light
-- Include an `SPDX-License-Identifier` header in all source files (`Apache-2.0` for first-party files; preserve upstream license + copyright and add a `Modified by` line when editing files in `vendor/`)
+- Include an `SPDX-License-Identifier` header in all source files (`Apache-2.0` for first-party files, using the project copyright from `NOTICE`). When adding a new crate/slice to `vendor/`, register its upstream attribution in `NOTICE` and `REUSE.toml`; when modifying vendored files, preserve upstream attribution and add a `Modified from <upstream>` notice with the project copyright.
 
 ## Workflow
 

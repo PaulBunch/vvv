@@ -45,4 +45,5 @@ The name `vvv` stands for the initials of a senior colleague and creator of _Ana
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
 Copyright 2026 Paul Bunch — see [NOTICE](NOTICE) for attribution details.
