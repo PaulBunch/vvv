@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
 //! Single binary entry point for `vvv`: headless CLI and GUI launcher.

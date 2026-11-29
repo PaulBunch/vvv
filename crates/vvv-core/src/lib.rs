@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
 //! Domain core for `vvv`: axis model, series, logical annotations, and unified command dispatch.

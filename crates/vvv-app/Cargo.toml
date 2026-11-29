@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Paul Bunch
+# SPDX-License-Identifier: Apache-2.0
+
 [package]
 name = "vvv-app"
 version.workspace = true
@@ -12,3 +15,6 @@ path = "src/main.rs"
 vvv-core.workspace = true
 vvv-chart.workspace = true
 vvv-ui.workspace = true
+
+[lints]
+workspace = true

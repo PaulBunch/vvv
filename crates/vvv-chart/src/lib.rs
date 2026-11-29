@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
 //! First-party chart layer bridging `vvv-core` and the rendering engine.
