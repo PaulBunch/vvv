@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: FerroChart contributors
+# SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Modified from FerroChart 0.6.0.
+# See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
+[package]
+name = "ferrochart-render-wgpu"
+description = "wgpu rendering backend for FerroChart"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://ferrochart.com"
+readme.workspace = true
+
+[dependencies]
+ferrochart-core.workspace = true
+ferrochart-text.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+ferrochart-core = { workspace = true, features = ["testing"] }
+
+[features]
+# WebGL2 fallback.
+webgl = ["wgpu/webgl"]
+
+[lints]
+workspace = true

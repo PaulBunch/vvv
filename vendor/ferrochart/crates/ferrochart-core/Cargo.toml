@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: FerroChart contributors
+# SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Modified from FerroChart 0.6.0.
+# See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
+[package]
+name = "ferrochart-core"
+description = "Platform-independent core of the FerroChart financial charting engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://ferrochart.com"
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+
+[dependencies]
+smallvec.workspace = true
+serde = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Doctests and integration tests use the `testing` generators even when the
+# feature is not requested explicitly.
+ferrochart-core = { path = ".", features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Exports deterministic test-data generators.
+testing = []
+# Full recomputation of several indicators in parallel, inside the call
+# that triggers it. Off for WASM.
+rayon = ["dep:rayon"]
+# Serialize/Deserialize for `ChartState` and the types in it.
+serde = ["dep:serde"]
