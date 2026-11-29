@@ -1331,6 +1331,9 @@ dependencies = [
 name = "vvv-chart"
 version = "0.1.0"
 dependencies = [
+ "ferrochart-core",
+ "ferrochart-render-cpu",
+ "ferrochart-render-wgpu",
  "vvv-core",
 ]
 

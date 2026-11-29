@@ -17,7 +17,6 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Local-first tool for visualizing and exploring large 2D numerical datasets"
 license = "Apache-2.0"
 rust-version = "1.93"
 repository = "https://github.com/PaulBunch/vvv"
@@ -51,9 +50,10 @@ vvv-chart = { path = "crates/vvv-chart" }
 vvv-ui = { path = "crates/vvv-ui" }
 
 # Vendored FerroChart crates referenced from vendored manifests via `workspace = true`.
-# render-cpu/render-wgpu are workspace members but are added here only when first-party crates use them.
 ferrochart-core = { path = "vendor/ferrochart/crates/ferrochart-core" }
 ferrochart-text = { path = "vendor/ferrochart/crates/ferrochart-text" }
+ferrochart-render-cpu = { path = "vendor/ferrochart/crates/ferrochart-render-cpu" }
+ferrochart-render-wgpu = { path = "vendor/ferrochart/crates/ferrochart-render-wgpu" }
 
 # Third-party dependencies
 smallvec = "1"

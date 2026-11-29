@@ -3,6 +3,10 @@
 
 //! First-party chart layer bridging `vvv-core` and the rendering engine.
 
+pub mod render;
+
+pub use render::{Backend, ChartRenderer};
+
 use vvv_core::CoreState;
 
 /// Logical 2D viewport bounds for chart rendering.

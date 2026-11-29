@@ -9,6 +9,9 @@ license.workspace = true
 
 [dependencies]
 vvv-core.workspace = true
+ferrochart-core.workspace = true
+ferrochart-render-cpu.workspace = true
+ferrochart-render-wgpu.workspace = true
 
 [lints]
 workspace = true
