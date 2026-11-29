@@ -8,20 +8,21 @@ Primary near-term focus: historical market data research and rule/system verific
 
 Rust, edition 2024. Single binary. Chart is the center; UI grows around it (`egui` progressive disclosure). CLI available from the first prototype. See [README.md](README.md), [ROADMAP.md](ROADMAP.md), [docs/spec.md](docs/spec.md), [docs/architecture.md](docs/architecture.md), and [docs/tech-choice.ru.md](docs/tech-choice.ru.md).
 
-## Layout (Target)
+## Layout
 
-Code does not exist yet. Expected Cargo workspace structure once Stage 1 starts:
+Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.93`), single binary. Vendored crates are workspace members and are referenced from first-party manifests via `workspace = true`.
 
 - `crates/` — first-party workspace crates
   - `vvv-core` (Domain Core) — parsing, axis model, series, logical annotations, research sessions, and later stats/similarity/rules
   - `vvv-chart` — first-party chart layer: adapters, domain series/trade overlays, custom indicators, and new rendering modules built on top of the engine
   - `vvv-ui` — `egui` (`eframe`) shell and progressive panels
   - `vvv-app` — single binary entry point: CLI command surface, headless execution, and GUI launcher (same operations for CLI, GUI, and future MCP)
-- `vendor/` — isolated third-party slices (e.g., `vendor/ferrochart` for `wgpu` + `tiny-skia` rendering core)
+- `vendor/` — isolated third-party slices (`vendor/ferrochart/` for the `wgpu` + `tiny-skia` rendering core: `ferrochart-core`, `-text`, `-render-cpu`, `-render-wgpu`)
+  - Each vendor tree has a `VENDOR.md` recording upstream URL, version, commit, snapshot date, what was removed, and how manifests were adapted (`vendor/ferrochart/VENDOR.md`).
   - Holds only original code and its internal refactoring/splits (preserving upstream copyright headers).
   - New domain-agnostic features and high-level chart logic go into `vvv-chart`, gradually replacing vendored parts over time.
 - `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review)
-- `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules)
+- `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules), `clippy.toml` (workspace lint config)
 
 ## Commands
 
@@ -53,7 +54,52 @@ Code does not exist yet. Expected Cargo workspace structure once Stage 1 starts:
 - No `unsafe` unless explicitly requested
 - Prefer small binary size and modest resource use (target weak machines)
 - Keep the chart render/update path allocation-light
-- Include an `SPDX-License-Identifier` header in all source files (`Apache-2.0` for first-party files, using the project copyright from `NOTICE`). When adding a new crate/slice to `vendor/`, register its upstream attribution in `NOTICE` and `REUSE.toml`; when modifying vendored files, preserve upstream attribution and add a `Modified from <upstream>` notice with the project copyright.
+
+## SPDX headers
+
+- **First-party** (`crates/**`, `docs/**` that are ours, etc.):
+
+  ```
+  // SPDX-FileCopyrightText: 2026 Paul Bunch
+  // SPDX-License-Identifier: Apache-2.0
+  ```
+
+- **Unmodified vendored files**: prefer leaving upstream headers intact.
+  If the file has none, rely on the corresponding entry in `REUSE.toml`
+  (`path = "vendor/ferrochart/**"` etc.) and do **not** invent a header.
+
+- **Modified vendored files** (any change, even one line):
+  Always use **two** copyright lines + an explicit modification notice:
+
+  ```
+  // SPDX-FileCopyrightText: <Upstream Project contributors>
+  // SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+  // SPDX-License-Identifier: Apache-2.0
+  //
+  // Modified from <Upstream Project> <version>.
+  // <optional one-line description of the change>
+  // See the top-level NOTICE and REUSE.toml for full upstream attribution.
+  ```
+
+  Replace the placeholders:
+  - `<Upstream Project contributors>` → e.g. `FerroChart contributors`
+    (or the exact copyright string if the upstream file already has one)
+  - `<Upstream Project> <version>` → e.g. `FerroChart 0.6.0`
+  - Use the correct comment style for the file (`//`, `#`, `/* */`, etc.)
+
+  Never replace upstream attribution with only your own copyright.
+
+- **Adding a new third-party / vendored component** (`vendor/<name>/…`):
+  1. Add `vendor/<name>/VENDOR.md`: upstream URL, version, commit SHA, snapshot date,
+     removed files, and manifest adaptations. Update it when the snapshot changes.
+  2. Register the upstream attribution in `NOTICE` (project name, URL, license, copyright holders if known).
+  3. Add a corresponding `[[annotations]]` entry in `REUSE.toml` with
+     `precedence = "closest"`, the correct `SPDX-FileCopyrightText` and
+     `SPDX-License-Identifier`.
+  4. If you modify any of the newly added files, apply the **Modified vendored files**
+     header rules above.
+
+  Do not leave a new vendor tree without `VENDOR.md` and entries in both `NOTICE` and `REUSE.toml`.
 
 ## Workflow
 
