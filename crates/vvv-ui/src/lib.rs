@@ -3,6 +3,10 @@
 
 //! Progressive `egui` (`eframe`) UI shell for `vvv`.
 
+pub mod prompt;
+
+pub use prompt::{CommandPrompt, filter_candidates, key_hints};
+
 use std::fmt;
 use vvv_chart::ChartViewport;
 use vvv_core::CoreState;

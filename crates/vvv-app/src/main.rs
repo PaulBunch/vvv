@@ -4,7 +4,7 @@
 //! Single binary entry point for `vvv`: headless CLI and GUI launcher.
 
 use std::env;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use vvv_core::CoreState;
 
@@ -12,8 +12,9 @@ use vvv_core::CoreState;
 enum CliAction {
     Help,
     Version,
-    Headless { command: Option<String> },
     Gui,
+    Execute(Vec<String>),
+    Stdin,
 }
 
 fn parse_args<I>(args: I) -> Result<CliAction, String>
@@ -22,52 +23,127 @@ where
 {
     let mut iter = args.into_iter();
     let _program = iter.next();
+    let mut rest: Vec<String> = iter.collect();
+    if rest.is_empty() {
+        return Ok(CliAction::Gui);
+    }
 
-    let mut headless = false;
-    let mut command: Option<String> = None;
-
-    while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(CliAction::Help),
-            "-V" | "--version" => return Ok(CliAction::Version),
-            "--headless" => headless = true,
-            "-c" | "--command" => {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| format!("missing value for {arg}"))?;
-                command = Some(value);
-                headless = true;
+    let first = rest.first().cloned().unwrap_or_default();
+    match first.as_str() {
+        "-h" | "--help" => Ok(CliAction::Help),
+        "-V" | "--version" => Ok(CliAction::Version),
+        "--stdin" => {
+            if rest.len() > 1 {
+                return Err(format!("unexpected argument after --stdin: {}", rest[1]));
             }
-            other => return Err(format!("unknown argument: {other}")),
+            Ok(CliAction::Stdin)
+        }
+        "--headless" => {
+            if rest.len() > 1 {
+                return Err(format!("unexpected argument after --headless: {}", rest[1]));
+            }
+            Ok(CliAction::Execute(Vec::new()))
+        }
+        "-c" | "--command" => {
+            let value = rest
+                .get(1)
+                .cloned()
+                .ok_or_else(|| format!("missing value for {first}"))?;
+            if rest.len() > 2 {
+                return Err(format!("unexpected argument after {first}: {}", rest[2]));
+            }
+            Ok(CliAction::Execute(vec![value]))
+        }
+        "exec" => {
+            rest.remove(0);
+            if rest.is_empty() {
+                return Err("exec expects at least one command".to_string());
+            }
+            Ok(CliAction::Execute(rest))
+        }
+        option if option.starts_with('-') => Err(format!("unknown argument: {option}")),
+        _ => {
+            let line = rest
+                .iter()
+                .map(|arg| quote_arg(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Ok(CliAction::Execute(vec![line]))
         }
     }
+}
 
-    if headless {
-        Ok(CliAction::Headless { command })
-    } else {
-        Ok(CliAction::Gui)
+/// Re-quotes one already-split CLI argument so the core parser sees the same
+/// token boundaries the shell produced.
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(char::is_whitespace) && !arg.contains('"') {
+        return arg.to_string();
     }
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('"');
+    for ch in arg.chars() {
+        if ch == '"' || ch == '\\' {
+            quoted.push('\\');
+        }
+        quoted.push(ch);
+    }
+    quoted.push('"');
+    quoted
 }
 
 fn usage() -> &'static str {
     "vvv — local-first 2D numerical dataset visualizer\n\n\
      USAGE:\n    \
-         vvv [OPTIONS]\n\n\
+         vvv [OPTIONS]\n    \
+         vvv <command> [args...]\n    \
+         vvv exec <command> [<command> ...]\n    \
+         vvv --stdin\n\n\
      OPTIONS:\n    \
          -h, --help             Print help information\n    \
-         -V, --version          Print version information\n        \
-         --headless             Run in headless CLI mode without launching GUI\n    \
-         -c, --command <CMD>    Execute a core command in headless mode\n"
+         -V, --version          Print version information\n    \
+         --headless             Run status/--command in headless mode\n    \
+         -c, --command <CMD>    Execute one command line headlessly\n    \
+         --stdin                Read commands from stdin (blank lines and # comments ignored)\n\n\
+     EXAMPLES:\n    \
+         vvv open data/btcusd.csv\n    \
+         vvv exec \"open data/btcusd.csv\" \"range 100 500\" \"status\"\n    \
+         vvv --stdin < session.vvv\n"
 }
 
-fn run<I>(args: I, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode
+fn run_commands(
+    core: &mut CoreState,
+    commands: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let script = if commands.is_empty() {
+        "status".to_string()
+    } else {
+        commands.join("\n")
+    };
+    match core.execute_script(&script) {
+        Ok(outputs) => {
+            for output in outputs {
+                let _ = writeln!(out, "{}", output.message);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            let _ = writeln!(err, "error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run<I, R>(args: I, input: &mut R, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode
 where
     I: IntoIterator<Item = String>,
+    R: Read,
 {
     let action = match parse_args(args) {
         Ok(action) => action,
-        Err(msg) => {
-            let _ = writeln!(err, "error: {msg}");
+        Err(message) => {
+            let _ = writeln!(err, "error: {message}");
             let _ = write!(err, "{}", usage());
             return ExitCode::FAILURE;
         }
@@ -82,24 +158,23 @@ where
             let _ = writeln!(out, "vvv {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        CliAction::Headless { command } => {
-            let core = CoreState::new();
-            let cmd = command.as_deref().unwrap_or("status");
-            match core.execute(cmd) {
-                Ok(result) => {
-                    let _ = writeln!(out, "{result}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    let _ = writeln!(err, "error: {e}");
-                    ExitCode::FAILURE
-                }
+        CliAction::Execute(commands) => {
+            let mut core = CoreState::new();
+            run_commands(&mut core, &commands, out, err)
+        }
+        CliAction::Stdin => {
+            let mut script = String::new();
+            if let Err(error) = input.read_to_string(&mut script) {
+                let _ = writeln!(err, "error: cannot read stdin: {error}");
+                return ExitCode::FAILURE;
             }
+            let mut core = CoreState::new();
+            run_commands(&mut core, &[script], out, err)
         }
         CliAction::Gui => {
             let core = CoreState::new();
-            if let Err(e) = vvv_ui::launch_gui(&core) {
-                let _ = writeln!(err, "error: {e}");
+            if let Err(error) = vvv_ui::launch_gui(&core) {
+                let _ = writeln!(err, "error: {error}");
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
@@ -110,7 +185,8 @@ where
 fn main() -> ExitCode {
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    run(env::args(), &mut stdout, &mut stderr)
+    let mut stdin = io::stdin().lock();
+    run(env::args(), &mut stdin, &mut stdout, &mut stderr)
 }
 
 #[cfg(test)]
@@ -118,7 +194,18 @@ mod tests {
     use super::*;
 
     fn args(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| (*s).to_string()).collect()
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    fn run_with(items: &[&str], input: &mut &[u8]) -> (ExitCode, String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(args(items), input, &mut out, &mut err);
+        (
+            code,
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        )
     }
 
     #[test]
@@ -131,37 +218,84 @@ mod tests {
     }
 
     #[test]
-    fn parses_headless_and_command() {
+    fn parses_exec_bare_and_stdin() {
+        assert_eq!(
+            parse_args(args(&["vvv", "exec", "status", "help zoom"])),
+            Ok(CliAction::Execute(vec![
+                "status".to_string(),
+                "help zoom".to_string()
+            ]))
+        );
+        assert_eq!(
+            parse_args(args(&["vvv", "open", "data.csv"])),
+            Ok(CliAction::Execute(vec!["open data.csv".to_string()]))
+        );
+        assert_eq!(parse_args(args(&["vvv", "--stdin"])), Ok(CliAction::Stdin));
         assert_eq!(
             parse_args(args(&["vvv", "--headless"])),
-            Ok(CliAction::Headless { command: None })
+            Ok(CliAction::Execute(Vec::new()))
         );
-        assert_eq!(
-            parse_args(args(&["vvv", "-c", "status"])),
-            Ok(CliAction::Headless {
-                command: Some("status".to_string()),
-            })
-        );
+    }
+
+    #[test]
+    fn rejects_unknown_and_missing_arguments() {
+        assert!(parse_args(args(&["vvv", "--bogus"])).is_err());
+        assert!(parse_args(args(&["vvv", "-c"])).is_err());
+        assert!(parse_args(args(&["vvv", "exec"])).is_err());
+        assert!(parse_args(args(&["vvv", "--stdin", "extra"])).is_err());
+    }
+
+    #[test]
+    fn bare_command_preserves_arguments_with_spaces() {
+        let (code, stdout, stderr) =
+            run_with(&["vvv", "open", "data/my series.csv"], &mut &b""[..]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(stdout.contains("opened data/my series.csv"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn quote_arg_keeps_parser_tokens_in_tact() {
+        assert_eq!(quote_arg("plain"), "plain");
+        assert_eq!(quote_arg(""), "\"\"");
+        assert_eq!(quote_arg("label=Entry zone"), "\"label=Entry zone\"");
+        assert_eq!(quote_arg("say \"hi\""), "\"say \\\"hi\\\"\"");
     }
 
     #[test]
     fn headless_status_runs_cleanly() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(args(&["vvv", "--headless"]), &mut out, &mut err);
+        let (code, stdout, stderr) = run_with(&["vvv", "--headless"], &mut &b""[..]);
         assert_eq!(code, ExitCode::SUCCESS);
-        let stdout = String::from_utf8_lossy(&out);
-        assert!(stdout.contains("vvv-core"));
-        assert!(err.is_empty());
+        assert!(stdout.contains("dataset:"));
+        assert!(stderr.is_empty());
     }
 
     #[test]
-    fn unknown_argument_fails() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(args(&["vvv", "--bogus"]), &mut out, &mut err);
+    fn exec_runs_commands_in_order() {
+        let (code, stdout, stderr) =
+            run_with(&["vvv", "exec", "open data.csv", "status"], &mut &b""[..]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(stdout.contains("opened data.csv"));
+        assert!(stdout.contains("dataset: data.csv"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn stdin_script_skips_comments_and_quits() {
+        let mut input =
+            b"# session\nopen data.csv\nvline 42 label=\"Breakout\"\nquit\nstatus\n".as_slice();
+        let (code, stdout, stderr) = run_with(&["vvv", "--stdin"], &mut input);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(stdout.contains("vertical line at 42"));
+        assert!(!stdout.contains("dataset:"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn command_failure_goes_to_stderr() {
+        let (code, stdout, stderr) = run_with(&["vvv", "exec", "bogus"], &mut &b""[..]);
         assert_eq!(code, ExitCode::FAILURE);
-        assert!(out.is_empty());
-        assert!(!err.is_empty());
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("unknown command: bogus"));
     }
 }

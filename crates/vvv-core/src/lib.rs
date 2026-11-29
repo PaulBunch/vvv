@@ -3,36 +3,76 @@
 
 //! Domain core for `vvv`: axis model, series, logical annotations, and unified command dispatch.
 
-use std::fmt;
+pub mod command;
 
-/// Error type for domain core operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CoreError {
-    message: String,
+pub use command::{
+    Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
+    catalog, find, parse,
+};
+
+use std::path::{Path, PathBuf};
+
+/// Logical 2D viewport in domain coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    /// Left domain coordinate.
+    pub x_min: f64,
+    /// Right domain coordinate.
+    pub x_max: f64,
+    /// Bottom domain coordinate.
+    pub y_min: f64,
+    /// Top domain coordinate.
+    pub y_max: f64,
 }
 
-impl CoreError {
-    /// Creates a new core error with the given message.
-    #[must_use]
-    pub fn new(message: impl Into<String>) -> Self {
+impl Default for Viewport {
+    fn default() -> Self {
         Self {
-            message: message.into(),
+            x_min: 0.0,
+            x_max: 1.0,
+            y_min: 0.0,
+            y_max: 1.0,
         }
     }
 }
 
-impl fmt::Display for CoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
+/// A user annotation anchored to logical domain coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Annotation {
+    /// Vertical marker line at domain coordinate `x`.
+    VerticalLine {
+        /// Domain X coordinate.
+        x: f64,
+        /// Optional label.
+        label: Option<String>,
+    },
+    /// Horizontal marker line at domain coordinate `y`.
+    HorizontalLine {
+        /// Domain Y coordinate.
+        y: f64,
+        /// Optional label.
+        label: Option<String>,
+    },
+    /// Highlighted interval `[x1, x2]` on the X axis.
+    Zone {
+        /// Interval start.
+        x1: f64,
+        /// Interval end.
+        x2: f64,
+        /// Optional label.
+        label: Option<String>,
+    },
 }
-
-impl std::error::Error for CoreError {}
 
 /// Headless domain core state.
 #[derive(Debug, Default)]
 pub struct CoreState {
-    series_count: usize,
+    pub(crate) dataset: Option<PathBuf>,
+    pub(crate) session_path: Option<PathBuf>,
+    pub(crate) points: usize,
+    pub(crate) series_count: usize,
+    pub(crate) viewport: Viewport,
+    pub(crate) annotations: Vec<Annotation>,
 }
 
 impl CoreState {
@@ -48,23 +88,34 @@ impl CoreState {
         self.series_count
     }
 
-    /// Executes a single core command string in headless mode.
-    ///
-    /// Returns a human-readable status line on success.
-    pub fn execute(&self, command: &str) -> Result<String, CoreError> {
-        let trimmed = command.trim();
-        if trimmed.is_empty() {
-            return Err(CoreError::new("empty command"));
-        }
+    /// Path recorded by `open`, if any.
+    #[must_use]
+    pub fn dataset_path(&self) -> Option<&Path> {
+        self.dataset.as_deref()
+    }
 
-        match trimmed {
-            "status" => Ok(format!(
-                "vvv-core {} (series: {})",
-                env!("CARGO_PKG_VERSION"),
-                self.series_count
-            )),
-            _ => Err(CoreError::new(format!("unknown command: {trimmed}"))),
-        }
+    /// Path recorded by `save` / `load-session`, if any.
+    #[must_use]
+    pub fn session_path(&self) -> Option<&Path> {
+        self.session_path.as_deref()
+    }
+
+    /// Number of points in the active dataset (0 until the CSV loader lands).
+    #[must_use]
+    pub fn point_count(&self) -> usize {
+        self.points
+    }
+
+    /// The current logical viewport.
+    #[must_use]
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    /// Annotations in insertion order.
+    #[must_use]
+    pub fn annotations(&self) -> &[Annotation] {
+        &self.annotations
     }
 }
 
@@ -73,15 +124,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_command_succeeds() {
+    fn default_state_is_empty() {
         let state = CoreState::new();
-        let out = state.execute("status").expect("status should succeed");
-        assert!(out.contains("series: 0"));
-    }
-
-    #[test]
-    fn empty_command_returns_error() {
-        let state = CoreState::new();
-        assert!(state.execute("   ").is_err());
+        assert_eq!(state.series_count(), 0);
+        assert_eq!(state.point_count(), 0);
+        assert!(state.dataset_path().is_none());
+        assert!(state.annotations().is_empty());
+        assert_eq!(state.viewport(), Viewport::default());
     }
 }

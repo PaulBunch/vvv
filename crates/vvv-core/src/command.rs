@@ -1,0 +1,984 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Unified command surface: AST, parser, static catalog, and execution.
+//!
+//! The same parser and executor serve the terminal CLI (`vvv-app`), the
+//! in-GUI command prompt (`vvv-ui`), and later MCP.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::{Annotation, CoreState, Viewport};
+
+/// Catalog grouping shown by `help`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    /// Loading, saving, and sessions.
+    DataSession,
+    /// Ranges, zoom, and panning.
+    Viewport,
+    /// Logical-coordinate annotations.
+    Annotations,
+    /// Introspection and application control.
+    Control,
+}
+
+impl Category {
+    /// Human-readable category name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DataSession => "Data & Session",
+            Self::Viewport => "Viewport & Navigation",
+            Self::Annotations => "Logical Annotations",
+            Self::Control => "Introspection & Control",
+        }
+    }
+}
+
+/// Metadata for one command: name, aliases, syntax, summary, category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandSpec {
+    /// Canonical lowercase command name.
+    pub name: &'static str,
+    /// Alternative names, matched case-insensitively.
+    pub aliases: &'static [&'static str],
+    /// Argument syntax shown in help and completion.
+    pub syntax: &'static str,
+    /// One-line description.
+    pub summary: &'static str,
+    /// Catalog grouping.
+    pub category: Category,
+}
+
+/// The Stage 1 command catalog.
+pub const CATALOG: [CommandSpec; 14] = [
+    CommandSpec {
+        name: "open",
+        aliases: &["o"],
+        syntax: "open <path>",
+        summary: "Load a local CSV dataset and reset the viewport.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "save",
+        aliases: &["w"],
+        syntax: "save [path]",
+        summary: "Save annotations and session state next to the dataset.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "load-session",
+        aliases: &[],
+        syntax: "load-session <path>",
+        summary: "Restore annotations and viewport state from a session file.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "range",
+        aliases: &["r"],
+        syntax: "range <x_min> <x_max>",
+        summary: "Set the visible horizontal domain range explicitly.",
+        category: Category::Viewport,
+    },
+    CommandSpec {
+        name: "zoom",
+        aliases: &["z"],
+        syntax: "zoom <factor>",
+        summary: "Zoom the horizontal viewport around its center.",
+        category: Category::Viewport,
+    },
+    CommandSpec {
+        name: "pan",
+        aliases: &["p"],
+        syntax: "pan <dx> [dy]",
+        summary: "Shift the visible viewport by logical deltas.",
+        category: Category::Viewport,
+    },
+    CommandSpec {
+        name: "reset",
+        aliases: &[],
+        syntax: "reset",
+        summary: "Reset viewport bounds to fit the active series.",
+        category: Category::Viewport,
+    },
+    CommandSpec {
+        name: "vline",
+        aliases: &["vl"],
+        syntax: "vline <x> [label=<text>]",
+        summary: "Place a vertical marker line at logical coordinate x.",
+        category: Category::Annotations,
+    },
+    CommandSpec {
+        name: "hline",
+        aliases: &["hl"],
+        syntax: "hline <y> [label=<text>]",
+        summary: "Place a horizontal marker line at logical coordinate y.",
+        category: Category::Annotations,
+    },
+    CommandSpec {
+        name: "zone",
+        aliases: &["zn"],
+        syntax: "zone <x1> <x2> [label=<text>]",
+        summary: "Highlight a logical X interval [x1, x2].",
+        category: Category::Annotations,
+    },
+    CommandSpec {
+        name: "clear-annotations",
+        aliases: &["ca"],
+        syntax: "clear-annotations",
+        summary: "Remove all user annotations from the active state.",
+        category: Category::Annotations,
+    },
+    CommandSpec {
+        name: "status",
+        aliases: &["info"],
+        syntax: "status",
+        summary: "Report dataset, point count, viewport bounds, and annotations.",
+        category: Category::Control,
+    },
+    CommandSpec {
+        name: "help",
+        aliases: &["?"],
+        syntax: "help [command]",
+        summary: "List available commands or show one command in detail.",
+        category: Category::Control,
+    },
+    CommandSpec {
+        name: "quit",
+        aliases: &["q"],
+        syntax: "quit",
+        summary: "Exit the application or terminate stdin batch execution.",
+        category: Category::Control,
+    },
+];
+
+/// The static command catalog.
+#[must_use]
+pub fn catalog() -> &'static [CommandSpec] {
+    &CATALOG
+}
+
+/// Finds a command by canonical name or alias, case-insensitively.
+#[must_use]
+pub fn find(name: &str) -> Option<&'static CommandSpec> {
+    CATALOG.iter().find(|spec| {
+        spec.name.eq_ignore_ascii_case(name)
+            || spec
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Error from parsing or executing a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// Lexical or grammar error.
+    Parse(String),
+    /// Unknown command or invalid argument for a known command.
+    Execution(String),
+}
+
+impl CommandError {
+    fn parse(message: impl Into<String>) -> Self {
+        Self::Parse(message.into())
+    }
+
+    fn execution(message: impl Into<String>) -> Self {
+        Self::Execution(message.into())
+    }
+
+    fn with_line(self, line: usize) -> Self {
+        match self {
+            Self::Parse(message) => Self::Parse(format!("line {line}: {message}")),
+            Self::Execution(message) => Self::Execution(format!("line {line}: {message}")),
+        }
+    }
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parse(message) | Self::Execution(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// Parsed command AST.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// Lowercase command name (canonical or alias).
+    pub name: String,
+    /// Positional arguments in order.
+    pub positional: Vec<String>,
+    /// `key=value` options with lowercase keys.
+    pub options: BTreeMap<String, String>,
+}
+
+/// Parses one command line into an AST.
+///
+/// # Errors
+///
+/// [`CommandError::Parse`] for an empty line, an unterminated quote, or an
+/// empty option name.
+pub fn parse(line: &str) -> Result<Command, CommandError> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return Err(CommandError::parse("empty command"));
+    }
+
+    let tokens = tokenize(trimmed)?;
+    let Some((verb, rest)) = tokens.split_first() else {
+        return Err(CommandError::parse("empty command"));
+    };
+
+    let mut positional = Vec::new();
+    let mut options = BTreeMap::new();
+    for token in rest {
+        if let Some((key, value)) = token.split_once('=') {
+            if key.is_empty() {
+                return Err(CommandError::parse("empty option name"));
+            }
+            options.insert(key.to_ascii_lowercase(), value.to_string());
+        } else {
+            positional.push(token.clone());
+        }
+    }
+
+    Ok(Command {
+        name: verb.to_ascii_lowercase(),
+        positional,
+        options,
+    })
+}
+
+fn tokenize(line: &str) -> Result<Vec<String>, CommandError> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut chars = line.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(escaped) => current.push(escaped),
+                            None => {
+                                return Err(CommandError::parse("unterminated escape in quote"));
+                            }
+                        },
+                        Some(quoted) => current.push(quoted),
+                        None => return Err(CommandError::parse("unterminated quote")),
+                    }
+                }
+            }
+            ch if ch.is_whitespace() => {
+                if started {
+                    tokens.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            ch => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+
+    if started {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
+/// State-change hints returned by an executed command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Effects {
+    /// The viewport changed.
+    pub viewport_dirty: bool,
+    /// Annotations changed.
+    pub annotations_dirty: bool,
+    /// The caller should exit (or stop script execution).
+    pub quit: bool,
+}
+
+/// Structured status report for the `status` command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusReport {
+    /// Active dataset path.
+    pub dataset: Option<PathBuf>,
+    /// Number of points loaded.
+    pub points: usize,
+    /// Current logical viewport.
+    pub viewport: Viewport,
+    /// Number of user annotations.
+    pub annotations: usize,
+}
+
+/// Structured help payload for the `help` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpReport {
+    /// Requested command name or alias, if any.
+    pub query: Option<String>,
+    /// Matching catalog entries (the whole catalog without a query).
+    pub commands: Vec<&'static CommandSpec>,
+}
+
+/// Optional structured payload accompanying a command message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Payload {
+    /// Result of `status`.
+    Status(StatusReport),
+    /// Result of `help`.
+    Help(HelpReport),
+}
+
+/// Result of one executed command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandOutput {
+    /// Human-readable status line.
+    pub message: String,
+    /// Optional structured data for UI and CLI consumers.
+    pub payload: Option<Payload>,
+    /// State-change hints.
+    pub effects: Effects,
+}
+
+impl CommandOutput {
+    fn new(message: String) -> Self {
+        Self {
+            message,
+            payload: None,
+            effects: Effects::default(),
+        }
+    }
+
+    fn with_effects(message: String, effects: Effects) -> Self {
+        Self {
+            message,
+            payload: None,
+            effects,
+        }
+    }
+}
+
+impl CoreState {
+    /// Executes one command line against this state.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError`] for parse errors, unknown commands, and invalid
+    /// arguments.
+    pub fn execute(&mut self, line: &str) -> Result<CommandOutput, CommandError> {
+        let command = parse(line)?;
+        let spec = find(&command.name)
+            .ok_or_else(|| CommandError::execution(format!("unknown command: {}", command.name)))?;
+        self.execute_command(spec, &command)
+    }
+
+    /// Executes a multi-line script, skipping blank lines and `#` comments.
+    ///
+    /// Stops after a command that requests quit.
+    ///
+    /// # Errors
+    ///
+    /// The first [`CommandError`], prefixed with its line number.
+    pub fn execute_script(&mut self, script: &str) -> Result<Vec<CommandOutput>, CommandError> {
+        let mut outputs = Vec::new();
+        for (index, line) in script.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let output = self
+                .execute(trimmed)
+                .map_err(|error| error.with_line(index + 1))?;
+            let quit = output.effects.quit;
+            outputs.push(output);
+            if quit {
+                break;
+            }
+        }
+        Ok(outputs)
+    }
+
+    fn execute_command(
+        &mut self,
+        spec: &CommandSpec,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        match spec.name {
+            "open" => self.command_open(command),
+            "save" => self.command_save(command),
+            "load-session" => self.command_load_session(command),
+            "range" => self.command_range(command),
+            "zoom" => self.command_zoom(command),
+            "pan" => self.command_pan(command),
+            "reset" => self.command_reset(),
+            "vline" => self.command_vline(command),
+            "hline" => self.command_hline(command),
+            "zone" => self.command_zone(command),
+            "clear-annotations" => self.command_clear_annotations(),
+            "status" => Ok(self.command_status()),
+            "help" => self.command_help(command),
+            "quit" => Ok(CommandOutput::with_effects(
+                "quit".to_string(),
+                Effects {
+                    quit: true,
+                    ..Effects::default()
+                },
+            )),
+            other => Err(CommandError::execution(format!(
+                "command `{other}` is not implemented"
+            ))),
+        }
+    }
+
+    fn command_open(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let raw = required_arg(command, 0, "<path>")?;
+        let path = PathBuf::from(raw);
+        self.dataset = Some(path.clone());
+        self.session_path = None;
+        self.points = 0;
+        self.series_count = 1;
+        self.viewport = Viewport::default();
+        self.annotations.clear();
+        // shortcut: the CSV loader lands in Stage 1 Task 6; only the path and
+        // reset state are recorded here.
+        Ok(CommandOutput::with_effects(
+            format!("opened {}", path.display()),
+            Effects {
+                viewport_dirty: true,
+                annotations_dirty: true,
+                quit: false,
+            },
+        ))
+    }
+
+    fn command_save(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let path = match command.positional.first() {
+            Some(raw) if !raw.is_empty() => PathBuf::from(raw),
+            _ => self
+                .dataset
+                .as_ref()
+                .map(|dataset| dataset.with_extension("session.json"))
+                .ok_or_else(|| {
+                    CommandError::execution("save: no dataset open; pass a session path")
+                })?,
+        };
+        self.session_path = Some(path.clone());
+        // shortcut: session serialization lands with the session format.
+        Ok(CommandOutput::new(format!(
+            "save: session path set to {}",
+            path.display()
+        )))
+    }
+
+    fn command_load_session(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let path = PathBuf::from(required_arg(command, 0, "<path>")?);
+        self.session_path = Some(path.clone());
+        // shortcut: session deserialization lands with the session format.
+        Ok(CommandOutput::new(format!(
+            "load-session: session path set to {}",
+            path.display()
+        )))
+    }
+
+    fn command_range(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let x_min = number_arg(command, 0, "<x_min>")?;
+        let x_max = number_arg(command, 1, "<x_max>")?;
+        if x_min >= x_max {
+            return Err(CommandError::execution(
+                "range: <x_min> must be less than <x_max>",
+            ));
+        }
+        self.viewport.x_min = x_min;
+        self.viewport.x_max = x_max;
+        Ok(CommandOutput::with_effects(
+            format!("range set to [{x_min}, {x_max}]"),
+            Effects {
+                viewport_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_zoom(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let factor = number_arg(command, 0, "<factor>")?;
+        if factor <= 0.0 {
+            return Err(CommandError::execution(
+                "zoom: <factor> must be greater than 0",
+            ));
+        }
+        let center = (self.viewport.x_min + self.viewport.x_max) / 2.0;
+        let half_span = (self.viewport.x_max - self.viewport.x_min) / factor / 2.0;
+        self.viewport.x_min = center - half_span;
+        self.viewport.x_max = center + half_span;
+        Ok(CommandOutput::with_effects(
+            format!(
+                "zoom {factor} applied; range [{}, {}]",
+                self.viewport.x_min, self.viewport.x_max
+            ),
+            Effects {
+                viewport_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let dx = number_arg(command, 0, "<dx>")?;
+        let dy = if command.positional.len() > 1 {
+            number_arg(command, 1, "[dy]")?
+        } else {
+            0.0
+        };
+        self.viewport.x_min += dx;
+        self.viewport.x_max += dx;
+        self.viewport.y_min += dy;
+        self.viewport.y_max += dy;
+        Ok(CommandOutput::with_effects(
+            format!("panned by dx={dx} dy={dy}"),
+            Effects {
+                viewport_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_reset(&mut self) -> Result<CommandOutput, CommandError> {
+        self.viewport = Viewport::default();
+        Ok(CommandOutput::with_effects(
+            "viewport reset".to_string(),
+            Effects {
+                viewport_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let x = number_arg(command, 0, "<x>")?;
+        self.annotations.push(Annotation::VerticalLine {
+            x,
+            label: label_option(command),
+        });
+        Ok(CommandOutput::with_effects(
+            format!("vertical line at {x}"),
+            Effects {
+                annotations_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_hline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let y = number_arg(command, 0, "<y>")?;
+        self.annotations.push(Annotation::HorizontalLine {
+            y,
+            label: label_option(command),
+        });
+        Ok(CommandOutput::with_effects(
+            format!("horizontal line at {y}"),
+            Effects {
+                annotations_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_zone(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let x1 = number_arg(command, 0, "<x1>")?;
+        let x2 = number_arg(command, 1, "<x2>")?;
+        if x1 >= x2 {
+            return Err(CommandError::execution("zone: <x1> must be less than <x2>"));
+        }
+        self.annotations.push(Annotation::Zone {
+            x1,
+            x2,
+            label: label_option(command),
+        });
+        Ok(CommandOutput::with_effects(
+            format!("zone [{x1}, {x2}]"),
+            Effects {
+                annotations_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_clear_annotations(&mut self) -> Result<CommandOutput, CommandError> {
+        self.annotations.clear();
+        Ok(CommandOutput::with_effects(
+            "annotations cleared".to_string(),
+            Effects {
+                annotations_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_status(&self) -> CommandOutput {
+        let Viewport {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+        } = self.viewport;
+        let points = self.points;
+        let annotations = self.annotations.len();
+        let dataset = self
+            .dataset
+            .as_ref()
+            .map_or_else(|| "<none>".to_string(), |path| path.display().to_string());
+        let report = StatusReport {
+            dataset: self.dataset.clone(),
+            points,
+            viewport: self.viewport,
+            annotations,
+        };
+        CommandOutput {
+            message: format!(
+                "dataset: {dataset}, points: {points}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
+            ),
+            payload: Some(Payload::Status(report)),
+            effects: Effects::default(),
+        }
+    }
+
+    fn command_help(&self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let query = command.positional.first().cloned();
+        let commands = match &query {
+            Some(name) => {
+                let spec = find(name).ok_or_else(|| {
+                    CommandError::execution(format!("help: unknown command `{name}`"))
+                })?;
+                vec![spec]
+            }
+            None => catalog().iter().collect(),
+        };
+        let mut text = String::new();
+        for spec in &commands {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(spec.syntax);
+            text.push_str(" - ");
+            text.push_str(spec.summary);
+            text.push_str(" [");
+            text.push_str(spec.category.label());
+            text.push(']');
+        }
+        Ok(CommandOutput {
+            message: text,
+            payload: Some(Payload::Help(HelpReport { query, commands })),
+            effects: Effects::default(),
+        })
+    }
+}
+
+fn required_arg<'a>(
+    command: &'a Command,
+    index: usize,
+    what: &str,
+) -> Result<&'a str, CommandError> {
+    command
+        .positional
+        .get(index)
+        .map(String::as_str)
+        .ok_or_else(|| CommandError::execution(format!("{}: missing {what}", command.name)))
+}
+
+fn number_arg(command: &Command, index: usize, what: &str) -> Result<f64, CommandError> {
+    let raw = required_arg(command, index, what)?;
+    let value = raw.parse::<f64>().map_err(|_| {
+        CommandError::execution(format!("{}: invalid {what} `{raw}`", command.name))
+    })?;
+    if !value.is_finite() {
+        return Err(CommandError::execution(format!(
+            "{}: {what} must be finite",
+            command.name
+        )));
+    }
+    Ok(value)
+}
+
+fn label_option(command: &Command) -> Option<String> {
+    command.options.get("label").cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn parses_quoted_arguments_and_options() -> TestResult {
+        let command = parse("vline 1700000000 label=\"Entry zone\"")?;
+        assert_eq!(command.name, "vline");
+        assert_eq!(command.positional, ["1700000000"]);
+        assert_eq!(
+            command.options.get("label").map(String::as_str),
+            Some("Entry zone")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parses_quoted_token_inside_argument() -> TestResult {
+        let command = parse("open \"data/my series.csv\"")?;
+        assert_eq!(command.positional, ["data/my series.csv"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unterminated_quote() {
+        assert!(matches!(
+            parse("open \"data.csv"),
+            Err(CommandError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn command_names_and_option_keys_are_case_insensitive() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("OPEN data.csv")?;
+        state.execute("VL 10 LABEL=\"Breakout\"")?;
+        assert_eq!(
+            state.dataset_path().and_then(|path| path.to_str()),
+            Some("data.csv")
+        );
+        assert_eq!(
+            state.annotations(),
+            [Annotation::VerticalLine {
+                x: 10.0,
+                label: Some("Breakout".to_string()),
+            }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn aliases_resolve() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("o data.csv")?;
+        state.execute("r 0 100")?;
+        state.execute("z 2")?;
+        state.execute("p 1 -1")?;
+        state.execute("vl 5")?;
+        state.execute("hl 6")?;
+        state.execute("zn 1 2")?;
+        state.execute("info")?;
+        state.execute("ca")?;
+        assert!(state.annotations().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn script_skips_comments_and_stops_at_quit() -> TestResult {
+        let mut state = CoreState::new();
+        let outputs = state.execute_script(
+            "# header\n\nopen data.csv\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
+        )?;
+        assert_eq!(outputs.len(), 3);
+        let last = outputs.last().ok_or("missing output")?;
+        assert!(last.effects.quit);
+        assert_eq!(state.annotations().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn viewport_commands_update_bounds() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("range 10 20")?;
+        assert!(output.effects.viewport_dirty);
+        assert_eq!(state.viewport().x_min, 10.0);
+        assert_eq!(state.viewport().x_max, 20.0);
+
+        state.execute("zoom 2")?;
+        assert!((state.viewport().x_min - 12.5).abs() < 1e-9);
+        assert!((state.viewport().x_max - 17.5).abs() < 1e-9);
+
+        state.execute("pan 5 -3")?;
+        assert!((state.viewport().x_min - 17.5).abs() < 1e-9);
+        assert!((state.viewport().x_max - 22.5).abs() < 1e-9);
+        assert_eq!(state.viewport().y_min, -3.0);
+        assert_eq!(state.viewport().y_max, -2.0);
+
+        state.execute("reset")?;
+        assert_eq!(state.viewport(), Viewport::default());
+        Ok(())
+    }
+
+    #[test]
+    fn annotations_add_and_clear() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("vline 1 label=\"a\"")?;
+        state.execute("hline 2")?;
+        state.execute("zone 3 4 label=\"b\"")?;
+        assert_eq!(
+            state.annotations(),
+            [
+                Annotation::VerticalLine {
+                    x: 1.0,
+                    label: Some("a".to_string()),
+                },
+                Annotation::HorizontalLine {
+                    y: 2.0,
+                    label: None,
+                },
+                Annotation::Zone {
+                    x1: 3.0,
+                    x2: 4.0,
+                    label: Some("b".to_string()),
+                },
+            ]
+        );
+        let output = state.execute("clear-annotations")?;
+        assert!(output.effects.annotations_dirty);
+        assert!(state.annotations().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn open_resets_viewport_and_records_path() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("vline 1")?;
+        state.execute("range 5 10")?;
+        state.execute("open data.csv")?;
+        assert_eq!(state.series_count(), 1);
+        assert_eq!(state.point_count(), 0);
+        assert_eq!(state.viewport(), Viewport::default());
+        assert!(state.annotations().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn save_defaults_to_sidecar_path() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("open data/sample.csv")?;
+        state.execute("save")?;
+        assert_eq!(
+            state.session_path().and_then(|path| path.to_str()),
+            Some("data/sample.session.json")
+        );
+        state.execute("save explicit.session.json")?;
+        assert_eq!(
+            state.session_path().and_then(|path| path.to_str()),
+            Some("explicit.session.json")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn load_session_records_path() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("load-session saved.session.json")?;
+        assert_eq!(
+            state.session_path().and_then(|path| path.to_str()),
+            Some("saved.session.json")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn status_returns_structured_payload() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("open data.csv")?;
+        state.execute("vline 1")?;
+        let output = state.execute("status")?;
+        let Some(Payload::Status(report)) = output.payload else {
+            return Err("missing status payload".into());
+        };
+        assert_eq!(report.points, 0);
+        assert_eq!(report.annotations, 1);
+        assert_eq!(
+            report.dataset.as_deref().and_then(|path| path.to_str()),
+            Some("data.csv")
+        );
+        assert!(output.message.contains("dataset: data.csv"));
+        Ok(())
+    }
+
+    #[test]
+    fn help_lists_catalog_and_single_command() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("help")?;
+        let Some(Payload::Help(report)) = output.payload else {
+            return Err("missing help payload".into());
+        };
+        assert_eq!(report.commands.len(), CATALOG.len());
+
+        let output = state.execute("help zoom")?;
+        let Some(Payload::Help(report)) = output.payload else {
+            return Err("missing help payload".into());
+        };
+        assert_eq!(report.commands.len(), 1);
+        assert_eq!(report.commands[0].name, "zoom");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_arguments_are_reported() {
+        let mut state = CoreState::new();
+        assert!(matches!(
+            state.execute("range 10 10"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("zoom 0"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("zone 5 1"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("vline abc"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("pan"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("save"),
+            Err(CommandError::Execution(_))
+        ));
+    }
+
+    #[test]
+    fn unknown_command_is_reported() {
+        let mut state = CoreState::new();
+        assert!(matches!(
+            state.execute("bogus"),
+            Err(CommandError::Execution(_))
+        ));
+    }
+
+    #[test]
+    fn script_error_reports_line_number() {
+        let mut state = CoreState::new();
+        let error = state.execute_script("# c\nopen data.csv\nbogus\n");
+        assert!(
+            matches!(error, Err(CommandError::Execution(message)) if message.starts_with("line 3:"))
+        );
+    }
+
+    #[test]
+    fn find_matches_aliases_case_insensitively() {
+        assert_eq!(find("INFO").map(|spec| spec.name), Some("status"));
+        assert_eq!(find("?").map(|spec| spec.name), Some("help"));
+        assert!(find("missing").is_none());
+    }
+}

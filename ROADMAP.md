@@ -21,7 +21,7 @@ Goal — one working minimal scenario: full-window chart from a CSV with no unne
 - [x] Initialize Cargo workspace (`vvv-core`, `vvv-chart`, `vvv-ui`, `vvv-app`) with a single binary target and headless CLI support
 - [x] Audit and vendor a narrow slice of FerroChart (`vendor/ferrochart`, core + render only, excluding docs/site/examples) with SPDX headers and upstream attributions in `NOTICE`
 - [x] Verify `eframe` (`wgpu` + `tiny-skia` CPU fallback) integration in `vvv-chart` with a minimal render smoke test before building full UI panels
-- [ ] Unified command surface in `vvv-core`: terminal CLI (args/stdin) + in-GUI command prompt (`:` Helix-style) from the first prototype
+- [x] Unified command surface in `vvv-core`: terminal CLI (args/stdin) + in-GUI command prompt (`:` Helix-style) from the first prototype
 - [ ] Application window (`egui` shell, progressive disclosure around the central chart)
 - [ ] Load a local series (CSV; later Parquet/cache as needed)
 - [ ] Render line and/or candlesticks on a shared axis model
