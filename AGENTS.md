@@ -10,7 +10,7 @@ Rust, edition 2024. Single binary. Chart is the center; UI grows around it (`egu
 
 ## Layout
 
-Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.93`), single binary. Vendored crates are workspace members and are referenced from first-party manifests via `workspace = true`.
+Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single binary. Vendored crates are workspace members and are referenced from first-party manifests via `workspace = true`.
 
 - `crates/` — first-party workspace crates
   - `vvv-core` (Domain Core) — parsing, axis model, series, logical annotations, research sessions, and later stats/similarity/rules

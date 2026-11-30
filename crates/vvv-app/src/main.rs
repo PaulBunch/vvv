@@ -173,7 +173,7 @@ where
         }
         CliAction::Gui => {
             let core = CoreState::new();
-            if let Err(error) = vvv_ui::launch_gui(&core) {
+            if let Err(error) = vvv_ui::launch_gui(core) {
                 let _ = writeln!(err, "error: {error}");
                 return ExitCode::FAILURE;
             }

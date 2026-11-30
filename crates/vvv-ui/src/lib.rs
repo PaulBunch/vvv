@@ -3,13 +3,13 @@
 
 //! Progressive `egui` (`eframe`) UI shell for `vvv`.
 
+pub mod app;
 pub mod prompt;
 
-pub use prompt::{CommandPrompt, filter_candidates, key_hints};
+pub use app::{VvvApp, launch_gui};
+pub use prompt::{CommandPrompt, availability, filter_candidates};
 
 use std::fmt;
-use vvv_chart::ChartViewport;
-use vvv_core::CoreState;
 
 /// Error returned by the UI shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,13 +33,3 @@ impl fmt::Display for UiError {
 }
 
 impl std::error::Error for UiError {}
-
-/// Launches the GUI window.
-///
-/// Currently a placeholder until `eframe` and `vendor/ferrochart` are wired in Stage 1.
-pub fn launch_gui(core: &CoreState) -> Result<(), UiError> {
-    let _ = vvv_chart::summary(core, ChartViewport::default());
-    Err(UiError::new(
-        "GUI shell is not yet initialized; run with --headless or --help",
-    ))
-}

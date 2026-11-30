@@ -1,0 +1,466 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! `eframe` application window: central chart plus a modal `:` command bar.
+//!
+//! The chart is rendered by [`vvv_chart::ChartRenderer`] into an `egui`
+//! texture. The command bar lives in a fixed-height bottom panel; candidate and
+//! detail popups are temporary [`egui::Area`] overlays so the chart viewport
+//! never changes size when they appear.
+
+use eframe::egui;
+
+use vvv_chart::ChartRenderer;
+use vvv_core::CoreState;
+use vvv_core::command::CommandSpec;
+
+use crate::UiError;
+use crate::prompt::CommandPrompt;
+
+/// Height of the bottom panel, in points. Kept constant between idle and
+/// command modes so the chart never jumps.
+const BOTTOM_HEIGHT: f32 = 30.0;
+
+/// `:` command bar plus chart shell.
+pub struct VvvApp {
+    core: CoreState,
+    prompt: CommandPrompt,
+    status: String,
+    renderer: ChartRenderer,
+    texture: Option<egui::TextureHandle>,
+    texture_size: (u32, u32),
+    quit_requested: bool,
+}
+
+impl VvvApp {
+    /// Creates the application with an empty domain state.
+    #[must_use]
+    pub fn new(_cc: &eframe::CreationContext<'_>, core: CoreState) -> Self {
+        Self {
+            core,
+            prompt: CommandPrompt::new(),
+            status: String::new(),
+            renderer: ChartRenderer::new(),
+            texture: None,
+            texture_size: (0, 0),
+            quit_requested: false,
+        }
+    }
+
+    fn apply_navigation(&mut self, keys: CommandKeys) {
+        if keys.tab || keys.ctrl_n {
+            self.prompt.cycle_next();
+        }
+        if keys.shift_tab || keys.ctrl_p {
+            self.prompt.cycle_previous();
+        }
+        if keys.up {
+            self.prompt.history_previous();
+        }
+        if keys.down {
+            self.prompt.history_next();
+        }
+    }
+
+    fn run_line(&mut self, line: &str) {
+        self.quit_requested = apply_line(&mut self.core, &mut self.status, line);
+    }
+
+    fn run_quiet(&mut self, line: &str) {
+        let _ = self.core.execute(line);
+    }
+
+    /// Keyboard and wheel navigation when the command bar does not own focus.
+    fn handle_chart_input(&mut self, ctx: &egui::Context) {
+        if self.prompt.is_active() {
+            return;
+        }
+
+        if ctx.input(|input| input.key_pressed(egui::Key::Colon)) {
+            self.prompt.activate();
+            return;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::Questionmark)) {
+            self.run_line("help");
+            return;
+        }
+
+        if ctx.input(|input| {
+            input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals)
+        }) {
+            self.run_quiet("zoom 1.25");
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::Minus)) {
+            self.run_quiet("zoom 0.8");
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::Num0)) {
+            self.run_quiet("reset");
+        }
+
+        let viewport = self.core.viewport();
+        let dx = (viewport.x_max - viewport.x_min) * 0.1;
+        if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
+            self.run_quiet(&format!("pan {}", -dx));
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
+            self.run_quiet(&format!("pan {dx}"));
+        }
+
+        let scroll = ctx.input(|input| input.smooth_scroll_delta.y);
+        if scroll.abs() > f32::EPSILON {
+            let factor = if scroll > 0.0 { 1.1 } else { 1.0 / 1.1 };
+            self.run_quiet(&format!("zoom {factor}"));
+        }
+    }
+
+    fn bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let keys = if self.prompt.is_active() {
+            CommandKeys::read(ctx)
+        } else {
+            CommandKeys::default()
+        };
+
+        if keys.escape {
+            self.prompt.cancel();
+        }
+        if self.prompt.is_active() {
+            self.apply_navigation(keys);
+        }
+
+        egui::Panel::bottom("vvv-bottom")
+            .exact_size(BOTTOM_HEIGHT)
+            .show(ui, |ui| {
+                if self.prompt.is_active() {
+                    self.command_line(ui);
+                } else {
+                    self.status_bar(ui);
+                }
+            });
+
+        if keys.enter
+            && self.prompt.is_active()
+            && let Some(line) = self.prompt.take_line()
+        {
+            self.run_line(&line);
+        }
+    }
+
+    fn status_bar(&self, ui: &mut egui::Ui) {
+        let message = if self.status.is_empty() {
+            "ready".to_string()
+        } else {
+            self.status.replace('\n', " | ")
+        };
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(context_text(&self.core)).truncate());
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(message).truncate());
+            });
+        });
+    }
+
+    fn command_line(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(":").monospace().strong());
+            let mut line = self.prompt.input().to_string();
+            let width = ui.available_width();
+            let response = ui.add_sized(
+                [width, 20.0],
+                egui::TextEdit::singleline(&mut line)
+                    .id(egui::Id::unique("vvv-command-input"))
+                    .lock_focus(true),
+            );
+            if line != self.prompt.input() {
+                self.prompt.set_input(&line);
+            }
+            // Keep keyboard focus in the command line while it is open.
+            response.request_focus();
+        });
+    }
+
+    fn chart_panel(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let rect = ui.max_rect();
+            let pixels_per_point = ui.ctx().pixels_per_point();
+            let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
+            let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
+
+            if self.texture.is_none() || self.texture_size != (width, height) {
+                self.render_chart(ui.ctx(), width, height);
+            }
+
+            if let Some(texture) = &self.texture {
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter()
+                    .image(texture.id(), rect, uv, egui::Color32::WHITE);
+            }
+
+            if self.core.dataset_path().is_none() {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "No dataset loaded - press : to open a CSV",
+                    egui::FontId::proportional(16.0),
+                    ui.visuals().text_color(),
+                );
+            }
+        });
+    }
+
+    fn render_chart(&mut self, ctx: &egui::Context, width: u32, height: u32) {
+        let max_side = ctx.input(|input| input.max_texture_side).max(1) as u32;
+        let width = width.clamp(1, max_side);
+        let height = height.clamp(1, max_side);
+
+        if self.renderer.render_empty(width, height).is_err() {
+            return;
+        }
+        let Ok(rgba) = self.renderer.rgba() else {
+            return;
+        };
+        let expected = width as usize * height as usize * 4;
+        if rgba.len() != expected {
+            return;
+        }
+
+        let image =
+            egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &rgba);
+        self.texture = Some(ctx.load_texture("vvv-chart", image, egui::TextureOptions::LINEAR));
+        self.texture_size = (width, height);
+    }
+
+    fn command_overlay(&self, ctx: &egui::Context) {
+        let candidates = self.prompt.candidates();
+        let selected = self.prompt.selected_index();
+        let highlighted = self.prompt.highlighted();
+        let width = (ctx.content_rect().width() - 24.0).clamp(240.0, 720.0);
+
+        egui::Area::new(egui::Id::unique("vvv-command-overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(
+                egui::Align2::LEFT_BOTTOM,
+                egui::vec2(12.0, -(BOTTOM_HEIGHT + 8.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                if let Some(spec) = highlighted {
+                    self.level2_card(ui, spec, width);
+                }
+                self.level1_grid(ui, &candidates, selected, width);
+            });
+    }
+
+    fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
+        egui::Frame::NONE
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(width - 16.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(spec.name).strong());
+                    ui.label(egui::RichText::new(spec.category.label()).weak());
+                });
+                ui.label(spec.summary);
+                ui.label(egui::RichText::new(spec.syntax).monospace());
+                if !spec.aliases.is_empty() {
+                    ui.label(format!("aliases: {}", spec.aliases.join(", ")));
+                }
+                if spec.syntax.contains("label=") {
+                    ui.label("options: label=<text>");
+                }
+                if let Some(reason) = crate::prompt::availability(spec, &self.core) {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("unavailable: {reason}"));
+                }
+            });
+    }
+
+    fn level1_grid(
+        &self,
+        ui: &mut egui::Ui,
+        candidates: &[&'static CommandSpec],
+        selected: usize,
+        width: f32,
+    ) {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_min_width(width - 16.0);
+            if candidates.is_empty() {
+                ui.label(egui::RichText::new("no matching commands").weak());
+                return;
+            }
+
+            let columns = ((width / 160.0).floor() as usize).clamp(1, 6);
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("vvv-candidates")
+                        .num_columns(columns)
+                        .spacing(egui::vec2(16.0, 4.0))
+                        .show(ui, |ui| {
+                            for (index, spec) in candidates.iter().enumerate() {
+                                let dimmed =
+                                    crate::prompt::availability(spec, &self.core).is_some();
+                                let mut text = egui::RichText::new(spec.name);
+                                if dimmed {
+                                    text = text.weak();
+                                }
+                                let _ = ui.selectable_label(index == selected, text);
+                                if (index + 1) % columns == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+        });
+    }
+}
+
+impl eframe::App for VvvApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.handle_chart_input(&ctx);
+        self.bottom_panel(ui, &ctx);
+        self.chart_panel(ui);
+        if self.prompt.is_active() {
+            self.command_overlay(&ctx);
+        }
+        if self.quit_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+/// Applies one command line and stores its human-readable outcome in `status`.
+///
+/// Returns `true` when the command asked the application to quit.
+fn apply_line(core: &mut CoreState, status: &mut String, line: &str) -> bool {
+    match core.execute(line) {
+        Ok(output) => {
+            status.clone_from(&output.message);
+            output.effects.quit
+        }
+        Err(error) => {
+            *status = format!("error: {error}");
+            false
+        }
+    }
+}
+
+/// Compact right-side context for the status bar.
+fn context_text(core: &CoreState) -> String {
+    let dataset = core
+        .dataset_path()
+        .map_or_else(|| "<none>".to_string(), |path| path.display().to_string());
+    let viewport = core.viewport();
+    let mut text = format!(
+        "{} | points {} | x [{:.3}, {:.3}] y [{:.3}, {:.3}]",
+        dataset,
+        core.point_count(),
+        viewport.x_min,
+        viewport.x_max,
+        viewport.y_min,
+        viewport.y_max
+    );
+    let annotations = core.annotations().len();
+    if annotations > 0 {
+        text.push_str(&format!(" | annotations {annotations}"));
+    }
+    text
+}
+
+/// Keys the command bar consumes before the text field sees them.
+#[derive(Debug, Default, Clone, Copy)]
+struct CommandKeys {
+    escape: bool,
+    enter: bool,
+    tab: bool,
+    shift_tab: bool,
+    ctrl_n: bool,
+    ctrl_p: bool,
+    up: bool,
+    down: bool,
+}
+
+impl CommandKeys {
+    fn read(ctx: &egui::Context) -> Self {
+        Self {
+            escape: ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)),
+            enter: ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)),
+            tab: ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)),
+            shift_tab: ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)),
+            ctrl_n: ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::N)),
+            ctrl_p: ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::P)),
+            up: ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)),
+            down: ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)),
+        }
+    }
+}
+
+/// Launches the GUI window.
+///
+/// # Errors
+///
+/// A [`UiError`] when the native window or graphics context cannot be created.
+pub fn launch_gui(core: CoreState) -> Result<(), UiError> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("vvv")
+            .with_inner_size([960.0, 600.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "vvv",
+        options,
+        Box::new(move |cc| Ok(Box::new(VvvApp::new(cc, core)) as Box<dyn eframe::App>)),
+    )
+    .map_err(|error| UiError::new(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_line_reports_success_and_quit() {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+
+        assert!(!apply_line(&mut core, &mut status, "open data.csv"));
+        assert_eq!(status, "opened data.csv");
+
+        assert!(apply_line(&mut core, &mut status, "quit"));
+        assert_eq!(status, "quit");
+    }
+
+    #[test]
+    fn apply_line_reports_errors() {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+
+        assert!(!apply_line(&mut core, &mut status, "bogus"));
+        assert!(status.starts_with("error:"));
+    }
+
+    #[test]
+    fn context_text_summarises_core_state() {
+        let core = CoreState::new();
+        let text = context_text(&core);
+        assert!(text.contains("<none>"));
+        assert!(text.contains("points 0"));
+        assert!(!text.contains("annotations"));
+    }
+
+    #[test]
+    fn context_text_lists_annotations_when_present() {
+        let mut core = CoreState::new();
+        let _ = core.execute("vline 42");
+        let text = context_text(&core);
+        assert!(text.contains("annotations 1"));
+    }
+}

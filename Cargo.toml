@@ -18,7 +18,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-rust-version = "1.93"
+rust-version = "1.95"
 repository = "https://github.com/PaulBunch/vvv"
 keywords = ["charting", "visualization", "time-series", "egui", "local-first"]
 categories = ["visualization", "gui", "science", "command-line-utilities"]
@@ -65,3 +65,4 @@ tiny-skia = "0.12"
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 proptest = "1"
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }

@@ -6,28 +6,36 @@
 //! This module is UI-state only: it filters the catalog from
 //! [`vvv_core::command`] and tracks input, history, and selection. Dispatching
 //! the submitted line is the caller's job, so no `eframe` window is required.
+//!
+//! The input buffer stores the command text without the leading `:`. The UI
+//! draws that glyph separately, so it can never be deleted with `Backspace`.
 
-use vvv_core::command::{CommandSpec, catalog};
+use vvv_core::CoreState;
+use vvv_core::command::{CommandSpec, catalog, find};
 
-/// Contextual key hints shown in the footer (Helix-style).
-pub const KEY_HINTS: [(&str, &str); 5] = [
-    (":", "command"),
-    ("+/-", "zoom"),
-    ("0", "reset"),
-    ("?", "help"),
-    ("Esc", "cancel"),
-];
-
-/// The footer key hints for the current context.
+/// Why a command cannot run against the current [`CoreState`], or `None` when
+/// the command is currently usable.
+///
+/// Unavailable commands stay visible and selectable; the reason is shown in
+/// the Level-2 card and the core still reports an error on execution.
 #[must_use]
-pub fn key_hints() -> &'static [(&'static str, &'static str)] {
-    &KEY_HINTS
+pub fn availability(spec: &CommandSpec, core: &CoreState) -> Option<&'static str> {
+    match spec.name {
+        "save" if core.dataset_path().is_none() => Some("No dataset loaded"),
+        "clear-annotations" if core.annotations().is_empty() => Some("No annotations to clear"),
+        _ => None,
+    }
 }
 
-/// Filters the catalog for the command verb being typed.
+/// Filters and ranks the catalog for the command text being typed.
 ///
-/// Prefix matches come first, then substring matches across canonical names and
-/// aliases. The query may include the leading `:`.
+/// Matching priority (first match wins):
+/// 1. prefix on the canonical name,
+/// 2. prefix on any alias,
+/// 3. substring on the canonical name or any alias.
+///
+/// An empty query returns the whole catalog in catalog order. Ties keep catalog
+/// order.
 #[must_use]
 pub fn filter_candidates(query: &str) -> Vec<&'static CommandSpec> {
     let verb = query
@@ -37,24 +45,29 @@ pub fn filter_candidates(query: &str) -> Vec<&'static CommandSpec> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let mut matches: Vec<&'static CommandSpec> = catalog()
-        .iter()
-        .filter(|spec| starts_with(spec, &verb))
-        .collect();
-    for spec in catalog() {
-        if !matches.contains(&spec) && contains(spec, &verb) {
-            matches.push(spec);
-        }
+    if verb.is_empty() {
+        return catalog().iter().collect();
     }
-    matches
+
+    let mut ranked: Vec<(u8, usize, &'static CommandSpec)> = catalog()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, spec)| rank(spec, &verb).map(|tier| (tier, index, spec)))
+        .collect();
+    ranked.sort_by_key(|(tier, index, _)| (*tier, *index));
+    ranked.into_iter().map(|(_, _, spec)| spec).collect()
 }
 
-fn starts_with(spec: &CommandSpec, verb: &str) -> bool {
-    spec.name.starts_with(verb) || spec.aliases.iter().any(|alias| alias.starts_with(verb))
-}
-
-fn contains(spec: &CommandSpec, verb: &str) -> bool {
-    spec.name.contains(verb) || spec.aliases.iter().any(|alias| alias.contains(verb))
+fn rank(spec: &CommandSpec, verb: &str) -> Option<u8> {
+    if spec.name.starts_with(verb) {
+        Some(0)
+    } else if spec.aliases.iter().any(|alias| alias.starts_with(verb)) {
+        Some(1)
+    } else if spec.name.contains(verb) || spec.aliases.iter().any(|alias| alias.contains(verb)) {
+        Some(2)
+    } else {
+        None
+    }
 }
 
 /// State of the modal `:` command prompt.
@@ -65,6 +78,10 @@ pub struct CommandPrompt {
     history: Vec<String>,
     history_index: Option<usize>,
     selected: usize,
+    /// Snapshot of the candidate list while `Tab` cycling is in progress. The
+    /// snapshot keeps the popup stable even though every substitution changes
+    /// the filter input. Any text edit clears it.
+    completion: Option<Vec<&'static CommandSpec>>,
 }
 
 impl CommandPrompt {
@@ -80,12 +97,13 @@ impl CommandPrompt {
         self.active
     }
 
-    /// Opens the prompt with empty input.
+    /// Opens the prompt with an empty input buffer.
     pub fn activate(&mut self) {
         self.active = true;
         self.input.clear();
         self.history_index = None;
         self.selected = 0;
+        self.completion = None;
     }
 
     /// Closes the prompt and clears the draft.
@@ -94,19 +112,21 @@ impl CommandPrompt {
         self.input.clear();
         self.history_index = None;
         self.selected = 0;
+        self.completion = None;
     }
 
-    /// The current input line.
+    /// The current command line (without the leading `:`).
     #[must_use]
     pub fn input(&self) -> &str {
         &self.input
     }
 
-    /// Replaces the input line and resets selection/history navigation.
+    /// Replaces the input line and resets completion/history navigation.
     pub fn set_input(&mut self, input: impl Into<String>) {
         self.input = input.into();
         self.history_index = None;
         self.selected = 0;
+        self.completion = None;
     }
 
     /// Appends a printable character while the prompt is open.
@@ -115,21 +135,30 @@ impl CommandPrompt {
             self.input.push(ch);
             self.history_index = None;
             self.selected = 0;
+            self.completion = None;
         }
     }
 
     /// Removes the last character while the prompt is open.
+    ///
+    /// The leading `:` is drawn by the UI and is not in the buffer, so pressing
+    /// `Backspace` on an empty buffer never removes it.
     pub fn backspace(&mut self) {
         if self.active {
             self.input.pop();
+            self.history_index = None;
             self.selected = 0;
+            self.completion = None;
         }
     }
 
-    /// Completion candidates for the current input.
+    /// Candidates for the current input, or the stable snapshot while cycling.
     #[must_use]
     pub fn candidates(&self) -> Vec<&'static CommandSpec> {
-        filter_candidates(&self.input)
+        match &self.completion {
+            Some(list) => list.clone(),
+            None => filter_candidates(&self.input),
+        }
     }
 
     /// Index of the highlighted candidate.
@@ -138,7 +167,7 @@ impl CommandPrompt {
         self.selected
     }
 
-    /// Moves the highlight to the next candidate, wrapping around.
+    /// Moves the highlight to the next candidate without touching the input.
     pub fn select_next(&mut self) {
         let count = self.candidates().len();
         if count > 0 {
@@ -146,7 +175,7 @@ impl CommandPrompt {
         }
     }
 
-    /// Moves the highlight to the previous candidate, wrapping around.
+    /// Moves the highlight to the previous candidate without touching the input.
     pub fn select_previous(&mut self) {
         let count = self.candidates().len();
         if count > 0 {
@@ -160,13 +189,71 @@ impl CommandPrompt {
         self.candidates().get(self.selected).copied()
     }
 
-    /// Completes the command verb to the highlighted candidate, adding a space.
-    pub fn accept_candidate(&mut self) {
-        if let Some(spec) = self.selected_candidate() {
-            self.input = format!("{} ", spec.name);
-            self.history_index = None;
-            self.selected = 0;
+    /// Selects the next candidate and substitutes its canonical name into the
+    /// input, keeping any arguments typed after the verb.
+    pub fn cycle_next(&mut self) {
+        if !self.active {
+            return;
         }
+        let list = self.candidates();
+        if list.is_empty() {
+            return;
+        }
+        if self.completion.is_some() {
+            self.selected = (self.selected + 1) % list.len();
+        } else {
+            self.selected = 0;
+            self.completion = Some(list);
+        }
+        self.apply_selected();
+    }
+
+    /// Selects the previous candidate and substitutes its canonical name into
+    /// the input. The first `Shift+Tab` starts at the last candidate.
+    pub fn cycle_previous(&mut self) {
+        if !self.active {
+            return;
+        }
+        let list = self.candidates();
+        if list.is_empty() {
+            return;
+        }
+        if self.completion.is_some() {
+            self.selected = (self.selected + list.len() - 1) % list.len();
+        } else {
+            self.selected = list.len() - 1;
+            self.completion = Some(list);
+        }
+        self.apply_selected();
+    }
+
+    fn apply_selected(&mut self) {
+        let Some(spec) = self.selected_candidate() else {
+            return;
+        };
+        let rest = self
+            .input
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, rest)| rest.trim_start());
+        if rest.is_empty() {
+            self.input = spec.name.to_string();
+        } else {
+            self.input = format!("{} {}", spec.name, rest);
+        }
+        self.history_index = None;
+    }
+
+    /// The command to describe in the Level-2 card: an exact match on the typed
+    /// verb (canonical name or alias), otherwise the highlighted candidate.
+    #[must_use]
+    pub fn highlighted(&self) -> Option<&'static CommandSpec> {
+        let verb = self.input.split_whitespace().next().unwrap_or("");
+        if !verb.is_empty()
+            && let Some(spec) = find(verb)
+        {
+            return Some(spec);
+        }
+        self.selected_candidate()
     }
 
     /// Remembers a submitted line in the history (bounded to 100 entries).
@@ -200,6 +287,7 @@ impl CommandPrompt {
         self.history_index = Some(index);
         self.input.clone_from(&self.history[index]);
         self.selected = 0;
+        self.completion = None;
         Some(&self.input)
     }
 
@@ -210,11 +298,13 @@ impl CommandPrompt {
             self.history_index = Some(current + 1);
             self.input.clone_from(&self.history[current + 1]);
             self.selected = 0;
+            self.completion = None;
             Some(&self.input)
         } else {
             self.history_index = None;
             self.input.clear();
             self.selected = 0;
+            self.completion = None;
             None
         }
     }
@@ -237,32 +327,44 @@ impl CommandPrompt {
 mod tests {
     use super::*;
 
+    fn spec(name: &'static str) -> Option<&'static CommandSpec> {
+        catalog().iter().find(|spec| spec.name == name)
+    }
+
     #[test]
     fn prefix_matches_come_before_substring_matches() {
         let candidates = filter_candidates("o");
         assert_eq!(candidates.first().map(|spec| spec.name), Some("open"));
         assert!(candidates.iter().any(|spec| spec.name == "zoom"));
+        let open = candidates.iter().position(|spec| spec.name == "open");
+        let zoom = candidates.iter().position(|spec| spec.name == "zoom");
+        assert!(matches!((open, zoom), (Some(open), Some(zoom)) if open < zoom));
+    }
+
+    #[test]
+    fn alias_prefix_ranks_before_substring() {
+        let candidates = filter_candidates("ca");
+        assert_eq!(
+            candidates.first().map(|spec| spec.name),
+            Some("clear-annotations")
+        );
     }
 
     #[test]
     fn filters_by_substring_and_alias() {
         let candidates = filter_candidates("ve");
-        assert!(candidates.iter().any(|spec| spec.name == "save"));
+        assert_eq!(candidates.first().map(|spec| spec.name), Some("save"));
 
         let candidates = filter_candidates("?");
         assert_eq!(candidates.first().map(|spec| spec.name), Some("help"));
     }
 
     #[test]
-    fn empty_query_lists_whole_catalog() {
-        assert_eq!(
-            filter_candidates("").len(),
-            vvv_core::command::catalog().len()
-        );
-        assert_eq!(
-            filter_candidates(":").len(),
-            vvv_core::command::catalog().len()
-        );
+    fn empty_query_lists_catalog_in_order() {
+        let candidates = filter_candidates("");
+        assert_eq!(candidates.len(), catalog().len());
+        assert_eq!(candidates.first().map(|spec| spec.name), Some("open"));
+        assert_eq!(filter_candidates(":").len(), catalog().len());
     }
 
     #[test]
@@ -279,12 +381,44 @@ mod tests {
     }
 
     #[test]
-    fn accepting_candidate_completes_verb() {
+    fn tab_cycle_substitutes_canonical_names() {
         let mut prompt = CommandPrompt::new();
         prompt.activate();
-        prompt.set_input("he");
-        prompt.accept_candidate();
-        assert_eq!(prompt.input(), "help ");
+        prompt.cycle_next();
+        assert_eq!(prompt.input(), "open");
+        prompt.cycle_next();
+        assert_eq!(prompt.input(), "save");
+        prompt.cycle_previous();
+        assert_eq!(prompt.input(), "open");
+    }
+
+    #[test]
+    fn shift_tab_starts_at_last_candidate() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.cycle_previous();
+        assert_eq!(prompt.input(), "quit");
+    }
+
+    #[test]
+    fn tab_substitution_keeps_typed_arguments() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.set_input("he 42");
+        prompt.cycle_next();
+        assert_eq!(prompt.input(), "help 42");
+    }
+
+    #[test]
+    fn typing_after_cycling_restarts_filtering() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.cycle_next();
+        assert_eq!(prompt.input(), "open");
+        prompt.insert_char(' ');
+        assert_eq!(prompt.input(), "open ");
+        assert_eq!(prompt.candidates().len(), 1);
+        assert_eq!(prompt.candidates()[0].name, "open");
     }
 
     #[test]
@@ -314,6 +448,16 @@ mod tests {
     }
 
     #[test]
+    fn backspace_never_removes_the_prefix_glyph() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.backspace();
+        prompt.backspace();
+        assert_eq!(prompt.input(), "");
+        assert!(!prompt.input().contains(':'));
+    }
+
+    #[test]
     fn typing_requires_active_prompt() {
         let mut prompt = CommandPrompt::new();
         prompt.insert_char(':');
@@ -327,8 +471,35 @@ mod tests {
     }
 
     #[test]
-    fn key_hints_cover_core_bindings() {
-        assert!(key_hints().contains(&(":", "command")));
-        assert!(key_hints().contains(&("?", "help")));
+    fn highlighted_prefers_exact_command_or_alias() {
+        let mut prompt = CommandPrompt::new();
+        prompt.set_input("s");
+        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("save"));
+        prompt.set_input("q");
+        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("quit"));
+        prompt.set_input("info");
+        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("status"));
+    }
+
+    #[test]
+    fn availability_follows_core_state() {
+        let core = CoreState::new();
+        let save = spec("save");
+        assert!(save.is_some());
+        if let Some(save) = save {
+            assert_eq!(availability(save, &core), Some("No dataset loaded"));
+        }
+
+        let mut core = CoreState::new();
+        let _ = core.execute("vline 1");
+        let clear = spec("clear-annotations");
+        assert!(clear.is_some());
+        if let Some(clear) = clear {
+            assert_eq!(availability(clear, &core), None);
+            assert_eq!(
+                availability(clear, &CoreState::new()),
+                Some("No annotations to clear")
+            );
+        }
     }
 }

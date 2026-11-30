@@ -21,7 +21,9 @@
 //! Both backends produce the same premultiplied RGBA8 bytes for the same
 //! frame.
 
+use ferrochart_core::ChartOptions;
 use ferrochart_core::chart::Chart;
+use ferrochart_core::geom::SizeCss;
 use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_render_cpu::CpuRenderer;
@@ -102,6 +104,27 @@ impl ChartRenderer {
             BackendImpl::Wgpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
             BackendImpl::Cpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
         }
+    }
+
+    /// Renders an empty chart (axes and background, no series) at the given
+    /// physical pixel size.
+    ///
+    /// The UI shell uses this as a placeholder until the CSV loader can supply
+    /// real series, keeping the chart render path exercised end to end.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the backend cannot draw the frame.
+    pub fn render_empty(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        let mut chart = Chart::new(ChartOptions::default());
+        chart.resize(
+            SizeCss {
+                w: width as f32,
+                h: height as f32,
+            },
+            1.0,
+        );
+        self.render(&mut chart, 0.0)
     }
 
     /// Size of the last rendered frame in physical pixels.
@@ -217,6 +240,16 @@ mod tests {
         assert_eq!(renderer.backend(), Backend::Cpu);
         renderer.render(&mut chart, 0.0)?;
         assert_frame(&renderer)
+    }
+
+    #[test]
+    fn empty_chart_renders() -> TestResult {
+        let mut renderer = ChartRenderer::cpu();
+        renderer.render_empty(64, 48)?;
+        assert_eq!(renderer.dimensions(), Some((64, 48)));
+        let rgba = renderer.rgba()?;
+        assert_eq!(rgba.len(), 64 * 48 * 4);
+        Ok(())
     }
 
     #[test]
