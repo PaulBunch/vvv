@@ -320,6 +320,8 @@ pub struct StatusReport {
     pub points: usize,
     /// Current logical viewport.
     pub viewport: Viewport,
+    /// Exact domain bounds of the loaded series, if any.
+    pub data_range: Option<Viewport>,
     /// Number of user annotations.
     pub annotations: usize,
 }
@@ -446,14 +448,18 @@ impl CoreState {
     fn command_open(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         let raw = required_arg(command, 0, "<path>")?;
         let path = PathBuf::from(raw);
+        let series = crate::csv::load(&path)
+            .map_err(|error| CommandError::execution(format!("open: {error}")))?;
+        let range = series.bounds().ok_or_else(|| {
+            CommandError::execution(format!("open: {}: no data rows", path.display()))
+        })?;
+
         self.dataset = Some(path.clone());
         self.session_path = None;
-        self.points = 0;
+        self.series = Some(series);
         self.series_count = 1;
-        self.viewport = Viewport::default();
+        self.viewport = fitted(range);
         self.annotations.clear();
-        // shortcut: the CSV loader lands in Stage 1 Task 6; only the path and
-        // reset state are recorded here.
         Ok(CommandOutput::with_effects(
             format!("opened {}", path.display()),
             Effects {
@@ -556,7 +562,7 @@ impl CoreState {
     }
 
     fn command_reset(&mut self) -> Result<CommandOutput, CommandError> {
-        self.viewport = Viewport::default();
+        self.viewport = self.data_range().map_or_else(Viewport::default, fitted);
         Ok(CommandOutput::with_effects(
             "viewport reset".to_string(),
             Effects {
@@ -634,7 +640,8 @@ impl CoreState {
             y_min,
             y_max,
         } = self.viewport;
-        let points = self.points;
+        let points = self.point_count();
+        let data_range = self.data_range();
         let annotations = self.annotations.len();
         let dataset = self
             .dataset
@@ -644,12 +651,20 @@ impl CoreState {
             dataset: self.dataset.clone(),
             points,
             viewport: self.viewport,
+            data_range,
             annotations,
         };
+        let mut message = format!(
+            "dataset: {dataset}, points: {points}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
+        );
+        if let Some(range) = data_range {
+            message.push_str(&format!(
+                ", data: x [{}, {}] y [{}, {}]",
+                range.x_min, range.x_max, range.y_min, range.y_max
+            ));
+        }
         CommandOutput {
-            message: format!(
-                "dataset: {dataset}, points: {points}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
-            ),
+            message,
             payload: Some(Payload::Status(report)),
             effects: Effects::default(),
         }
@@ -716,11 +731,47 @@ fn label_option(command: &Command) -> Option<String> {
     command.options.get("label").cloned()
 }
 
+/// Expands a degenerate data range so charts always have a visible span.
+fn fitted(range: Viewport) -> Viewport {
+    let mut fitted = range;
+    if fitted.x_min == fitted.x_max {
+        fitted.x_min -= 0.5;
+        fitted.x_max += 0.5;
+    }
+    if fitted.y_min == fitted.y_max {
+        fitted.y_min -= 0.5;
+        fitted.y_max += 0.5;
+    }
+    fitted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn fixture(name: &str) -> PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    fn open_command(path: &std::path::Path) -> String {
+        format!("open {}", quote(&path.to_string_lossy()))
+    }
+
+    fn quote(value: &str) -> String {
+        let mut quoted = String::from("\"");
+        for ch in value.chars() {
+            if ch == '"' || ch == '\\' {
+                quoted.push('\\');
+            }
+            quoted.push(ch);
+        }
+        quoted.push('"');
+        quoted
+    }
 
     #[test]
     fn parses_quoted_arguments_and_options() -> TestResult {
@@ -752,12 +803,10 @@ mod tests {
     #[test]
     fn command_names_and_option_keys_are_case_insensitive() -> TestResult {
         let mut state = CoreState::new();
-        state.execute("OPEN data.csv")?;
+        let path = fixture("simple.csv");
+        state.execute(&open_command(&path))?;
         state.execute("VL 10 LABEL=\"Breakout\"")?;
-        assert_eq!(
-            state.dataset_path().and_then(|path| path.to_str()),
-            Some("data.csv")
-        );
+        assert_eq!(state.dataset_path(), Some(path.as_path()));
         assert_eq!(
             state.annotations(),
             [Annotation::VerticalLine {
@@ -771,7 +820,7 @@ mod tests {
     #[test]
     fn aliases_resolve() -> TestResult {
         let mut state = CoreState::new();
-        state.execute("o data.csv")?;
+        state.execute(&open_command(&fixture("simple.csv")))?;
         state.execute("r 0 100")?;
         state.execute("z 2")?;
         state.execute("p 1 -1")?;
@@ -787,9 +836,11 @@ mod tests {
     #[test]
     fn script_skips_comments_and_stops_at_quit() -> TestResult {
         let mut state = CoreState::new();
-        let outputs = state.execute_script(
-            "# header\n\nopen data.csv\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
-        )?;
+        let script = format!(
+            "# header\n\n{}\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
+            open_command(&fixture("simple.csv"))
+        );
+        let outputs = state.execute_script(&script)?;
         assert_eq!(outputs.len(), 3);
         let last = outputs.last().ok_or("missing output")?;
         assert!(last.effects.quit);
@@ -855,23 +906,68 @@ mod tests {
         let mut state = CoreState::new();
         state.execute("vline 1")?;
         state.execute("range 5 10")?;
-        state.execute("open data.csv")?;
+        let path = fixture("simple.csv");
+        state.execute(&open_command(&path))?;
         assert_eq!(state.series_count(), 1);
-        assert_eq!(state.point_count(), 0);
-        assert_eq!(state.viewport(), Viewport::default());
+        assert_eq!(state.point_count(), 3);
+        assert_eq!(state.dataset_path(), Some(path.as_path()));
+        let range = Viewport {
+            x_min: 0.0,
+            x_max: 2.0,
+            y_min: 1.0,
+            y_max: 5.0,
+        };
+        assert_eq!(state.data_range(), Some(range));
+        assert_eq!(state.viewport(), range);
         assert!(state.annotations().is_empty());
         Ok(())
     }
 
     #[test]
+    fn failed_open_keeps_previous_state() -> TestResult {
+        let mut state = CoreState::new();
+        let path = fixture("simple.csv");
+        state.execute(&open_command(&path))?;
+        state.execute("vline 1")?;
+        let before = state.viewport();
+
+        let missing = fixture("missing.csv");
+        assert!(matches!(
+            state.execute(&open_command(&missing)),
+            Err(CommandError::Execution(_))
+        ));
+        assert_eq!(state.dataset_path(), Some(path.as_path()));
+        assert_eq!(state.point_count(), 3);
+        assert_eq!(state.viewport(), before);
+        assert_eq!(state.annotations().len(), 1);
+
+        let empty = fixture("empty.csv");
+        assert!(matches!(
+            state.execute(&open_command(&empty)),
+            Err(CommandError::Execution(_))
+        ));
+        assert_eq!(state.dataset_path(), Some(path.as_path()));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_csv_is_reported_with_line_number() {
+        let mut state = CoreState::new();
+        let error = state.execute(&open_command(&fixture("invalid.csv")));
+        assert!(
+            matches!(error, Err(CommandError::Execution(message)) if message.contains("line 3"))
+        );
+        assert!(state.dataset_path().is_none());
+    }
+
+    #[test]
     fn save_defaults_to_sidecar_path() -> TestResult {
         let mut state = CoreState::new();
-        state.execute("open data/sample.csv")?;
+        let path = fixture("simple.csv");
+        state.execute(&open_command(&path))?;
         state.execute("save")?;
-        assert_eq!(
-            state.session_path().and_then(|path| path.to_str()),
-            Some("data/sample.session.json")
-        );
+        let expected = path.with_extension("session.json");
+        assert_eq!(state.session_path(), Some(expected.as_path()));
         state.execute("save explicit.session.json")?;
         assert_eq!(
             state.session_path().and_then(|path| path.to_str()),
@@ -894,19 +990,27 @@ mod tests {
     #[test]
     fn status_returns_structured_payload() -> TestResult {
         let mut state = CoreState::new();
-        state.execute("open data.csv")?;
+        let path = fixture("simple.csv");
+        state.execute(&open_command(&path))?;
         state.execute("vline 1")?;
         let output = state.execute("status")?;
         let Some(Payload::Status(report)) = output.payload else {
             return Err("missing status payload".into());
         };
-        assert_eq!(report.points, 0);
+        assert_eq!(report.points, 3);
         assert_eq!(report.annotations, 1);
+        assert_eq!(report.dataset.as_deref(), Some(path.as_path()));
         assert_eq!(
-            report.dataset.as_deref().and_then(|path| path.to_str()),
-            Some("data.csv")
+            report.data_range,
+            Some(Viewport {
+                x_min: 0.0,
+                x_max: 2.0,
+                y_min: 1.0,
+                y_max: 5.0,
+            })
         );
-        assert!(output.message.contains("dataset: data.csv"));
+        assert!(output.message.contains("points: 3"));
+        assert!(output.message.contains("data: x [0, 2] y [1, 5]"));
         Ok(())
     }
 
@@ -969,7 +1073,8 @@ mod tests {
     #[test]
     fn script_error_reports_line_number() {
         let mut state = CoreState::new();
-        let error = state.execute_script("# c\nopen data.csv\nbogus\n");
+        let script = format!("# c\n{}\nbogus\n", open_command(&fixture("simple.csv")));
+        let error = state.execute_script(&script);
         assert!(
             matches!(error, Err(CommandError::Execution(message)) if message.starts_with("line 3:"))
         );

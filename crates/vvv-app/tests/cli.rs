@@ -4,10 +4,33 @@
 //! Headless CLI integration tests: argument mode and stdin batch mode.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn vvv() -> Command {
     Command::new(env!("CARGO_BIN_EXE_vvv"))
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn open_command(path: &Path) -> String {
+    format!("open {}", quote(&path.to_string_lossy()))
+}
+
+fn quote(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    for ch in value.chars() {
+        if ch == '"' || ch == '\\' {
+            quoted.push('\\');
+        }
+        quoted.push(ch);
+    }
+    quoted.push('"');
+    quoted
 }
 
 #[test]
@@ -22,20 +45,28 @@ fn version_prints_package_version() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn exec_runs_commands_in_order() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("series.csv");
+    let open = open_command(&path);
     let output = vvv()
-        .args(["exec", "open data.csv", "vline 42", "status"])
+        .args(["exec", open.as_str(), "vline 42", "status"])
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("opened data.csv"));
+    assert!(stdout.contains(&format!("opened {}", path.display())));
     assert!(stdout.contains("vertical line at 42"));
-    assert!(stdout.contains("dataset: data.csv"));
+    assert!(stdout.contains(&format!("dataset: {}", path.display())));
+    assert!(stdout.contains("points: 3"));
     assert!(output.stderr.is_empty());
     Ok(())
 }
 
 #[test]
 fn stdin_batch_skips_comments_and_stops_at_quit() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("series.csv");
+    let script = format!(
+        "# session\n\n{}\nzone 10 20 label=\"Entry zone\"\nquit\nstatus\n",
+        open_command(&path)
+    );
     let mut child = vvv()
         .arg("--stdin")
         .stdin(Stdio::piped())
@@ -43,15 +74,13 @@ fn stdin_batch_skips_comments_and_stops_at_quit() -> Result<(), Box<dyn std::err
         .stderr(Stdio::piped())
         .spawn()?;
     let mut stdin = child.stdin.take().ok_or("child stdin unavailable")?;
-    stdin.write_all(
-        b"# session\n\nopen data.csv\nzone 10 20 label=\"Entry zone\"\nquit\nstatus\n",
-    )?;
+    stdin.write_all(script.as_bytes())?;
     drop(stdin);
 
     let output = child.wait_with_output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("opened data.csv"));
+    assert!(stdout.contains(&format!("opened {}", path.display())));
     assert!(stdout.contains("zone [10, 20]"));
     assert!(!stdout.contains("dataset:"));
     assert!(output.stderr.is_empty());
@@ -78,10 +107,24 @@ fn bare_command_is_executed() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn bare_command_keeps_path_with_spaces() -> Result<(), Box<dyn std::error::Error>> {
-    let output = vvv().args(["open", "data/my series.csv"]).output()?;
+    let path = fixture("my series.csv");
+    let output = vvv().arg("open").arg(path.as_os_str()).output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("opened data/my series.csv"));
+    assert!(stdout.contains(&format!("opened {}", path.display())));
     assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn open_reports_a_missing_file() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("missing.csv");
+    let output = vvv().arg("open").arg(path.as_os_str()).output()?;
+    assert!(!output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("open:"));
+    assert!(stderr.contains("cannot read"));
     Ok(())
 }

@@ -23,7 +23,7 @@ Goal — one working minimal scenario: full-window chart from a CSV with no unne
 - [x] Verify `eframe` (`wgpu` + `tiny-skia` CPU fallback) integration in `vvv-chart` with a minimal render smoke test before building full UI panels
 - [x] Unified command surface in `vvv-core`: terminal CLI (args/stdin) + in-GUI command prompt (`:` Helix-style) from the first prototype
 - [x] Application window (`egui` shell, progressive disclosure around the central chart)
-- [ ] Load a local series (CSV; later Parquet/cache as needed)
+- [x] Load a local series (CSV; later Parquet/cache as needed)
 - [ ] Render line and/or candlesticks on a shared axis model
 - [ ] Pan / zoom at hundreds of thousands of points with allocation-light viewport slicing and viewport-width LOD/decimation
 - [ ] Save and restore simple annotations in logical domain coordinates (domain keys/timestamps, not pixels or raw row indices)

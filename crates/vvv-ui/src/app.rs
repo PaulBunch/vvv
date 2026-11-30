@@ -426,13 +426,31 @@ pub fn launch_gui(core: CoreState) -> Result<(), UiError> {
 mod tests {
     use super::*;
 
+    fn quote(value: &str) -> String {
+        let mut quoted = String::from("\"");
+        for ch in value.chars() {
+            if ch == '"' || ch == '\\' {
+                quoted.push('\\');
+            }
+            quoted.push(ch);
+        }
+        quoted.push('"');
+        quoted
+    }
+
     #[test]
     fn apply_line_reports_success_and_quit() {
         let mut core = CoreState::new();
         let mut status = String::new();
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
 
-        assert!(!apply_line(&mut core, &mut status, "open data.csv"));
-        assert_eq!(status, "opened data.csv");
+        assert!(!apply_line(
+            &mut core,
+            &mut status,
+            &format!("open {}", quote(&path))
+        ));
+        assert_eq!(status, format!("opened {path}"));
+        assert_eq!(core.point_count(), 3);
 
         assert!(apply_line(&mut core, &mut status, "quit"));
         assert_eq!(status, "quit");

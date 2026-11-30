@@ -197,6 +197,10 @@ mod tests {
         items.iter().map(|item| (*item).to_string()).collect()
     }
 
+    fn fixture(name: &str) -> String {
+        format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
     fn run_with(items: &[&str], input: &mut &[u8]) -> (ExitCode, String, String) {
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -247,10 +251,10 @@ mod tests {
 
     #[test]
     fn bare_command_preserves_arguments_with_spaces() {
-        let (code, stdout, stderr) =
-            run_with(&["vvv", "open", "data/my series.csv"], &mut &b""[..]);
+        let path = fixture("my series.csv");
+        let (code, stdout, stderr) = run_with(&["vvv", "open", path.as_str()], &mut &b""[..]);
         assert_eq!(code, ExitCode::SUCCESS);
-        assert!(stdout.contains("opened data/my series.csv"));
+        assert!(stdout.contains(&format!("opened {path}")));
         assert!(stderr.is_empty());
     }
 
@@ -272,20 +276,38 @@ mod tests {
 
     #[test]
     fn exec_runs_commands_in_order() {
+        let path = fixture("series.csv");
+        let open = format!("open {}", quote_arg(&path));
         let (code, stdout, stderr) =
-            run_with(&["vvv", "exec", "open data.csv", "status"], &mut &b""[..]);
+            run_with(&["vvv", "exec", open.as_str(), "status"], &mut &b""[..]);
         assert_eq!(code, ExitCode::SUCCESS);
-        assert!(stdout.contains("opened data.csv"));
-        assert!(stdout.contains("dataset: data.csv"));
+        assert!(stdout.contains(&format!("opened {path}")));
+        assert!(stdout.contains(&format!("dataset: {path}")));
+        assert!(stdout.contains("points: 3"));
         assert!(stderr.is_empty());
     }
 
     #[test]
+    fn open_reports_missing_file() {
+        let path = fixture("missing.csv");
+        let (code, stdout, stderr) = run_with(&["vvv", "open", path.as_str()], &mut &b""[..]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("open:"));
+        assert!(stderr.contains("cannot read"));
+    }
+
+    #[test]
     fn stdin_script_skips_comments_and_quits() {
-        let mut input =
-            b"# session\nopen data.csv\nvline 42 label=\"Breakout\"\nquit\nstatus\n".as_slice();
+        let path = fixture("series.csv");
+        let script = format!(
+            "# session\nopen {}\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
+            quote_arg(&path)
+        );
+        let mut input = script.as_bytes();
         let (code, stdout, stderr) = run_with(&["vvv", "--stdin"], &mut input);
         assert_eq!(code, ExitCode::SUCCESS);
+        assert!(stdout.contains(&format!("opened {path}")));
         assert!(stdout.contains("vertical line at 42"));
         assert!(!stdout.contains("dataset:"));
         assert!(stderr.is_empty());

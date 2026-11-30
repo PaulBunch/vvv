@@ -68,6 +68,11 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
   If the file has none, rely on the corresponding entry in `REUSE.toml`
   (`path = "vendor/ferrochart/**"` etc.) and do **not** invent a header.
 
+- **Test data fixtures** (`**/tests/fixtures/**/*.csv` etc.): do **not** add SPDX
+  headers. Real-world CSV samples normally have none, and adding them changes
+  the data (line numbers, header detection). They are covered by the `**`
+  annotation in `REUSE.toml`.
+
 - **Modified vendored files** (any change, even one line):
   Always use **two** copyright lines + an explicit modification notice:
 
