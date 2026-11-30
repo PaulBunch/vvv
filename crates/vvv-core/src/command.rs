@@ -384,7 +384,9 @@ impl CoreState {
         let command = parse(line)?;
         let spec = find(&command.name)
             .ok_or_else(|| CommandError::execution(format!("unknown command: {}", command.name)))?;
-        self.execute_command(spec, &command)
+        let output = self.execute_command(spec, &command)?;
+        self.generation = self.generation.wrapping_add(1);
+        Ok(output)
     }
 
     /// Executes a multi-line script, skipping blank lines and `#` comments.

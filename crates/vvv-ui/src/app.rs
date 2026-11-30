@@ -21,6 +21,14 @@ use crate::prompt::CommandPrompt;
 /// command modes so the chart never jumps.
 const BOTTOM_HEIGHT: f32 = 30.0;
 
+/// Inputs the cached chart texture was rendered from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RenderState {
+    width: u32,
+    height: u32,
+    generation: u64,
+}
+
 /// `:` command bar plus chart shell.
 pub struct VvvApp {
     core: CoreState,
@@ -28,7 +36,7 @@ pub struct VvvApp {
     status: String,
     renderer: ChartRenderer,
     texture: Option<egui::TextureHandle>,
-    texture_size: (u32, u32),
+    rendered: Option<RenderState>,
     quit_requested: bool,
 }
 
@@ -42,7 +50,7 @@ impl VvvApp {
             status: String::new(),
             renderer: ChartRenderer::new(),
             texture: None,
-            texture_size: (0, 0),
+            rendered: None,
             quit_requested: false,
         }
     }
@@ -186,7 +194,12 @@ impl VvvApp {
             let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
             let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
 
-            if self.texture.is_none() || self.texture_size != (width, height) {
+            let state = RenderState {
+                width,
+                height,
+                generation: self.core.generation(),
+            };
+            if self.rendered != Some(state) {
                 self.render_chart(ui.ctx(), width, height);
             }
 
@@ -196,7 +209,7 @@ impl VvvApp {
                     .image(texture.id(), rect, uv, egui::Color32::WHITE);
             }
 
-            if self.core.dataset_path().is_none() {
+            if self.core.point_count() == 0 {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -212,8 +225,16 @@ impl VvvApp {
         let max_side = ctx.input(|input| input.max_texture_side).max(1) as u32;
         let width = width.clamp(1, max_side);
         let height = height.clamp(1, max_side);
+        let generation = self.core.generation();
 
-        if self.renderer.render_empty(width, height).is_err() {
+        let result = match self.core.series() {
+            Some(series) if !series.is_empty() => {
+                self.renderer
+                    .render_series(series.points(), self.core.viewport(), width, height)
+            }
+            _ => self.renderer.render_empty(width, height),
+        };
+        if result.is_err() {
             return;
         }
         let Ok(rgba) = self.renderer.rgba() else {
@@ -227,7 +248,11 @@ impl VvvApp {
         let image =
             egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &rgba);
         self.texture = Some(ctx.load_texture("vvv-chart", image, egui::TextureOptions::LINEAR));
-        self.texture_size = (width, height);
+        self.rendered = Some(RenderState {
+            width,
+            height,
+            generation,
+        });
     }
 
     fn command_overlay(&self, ctx: &egui::Context) {
@@ -480,5 +505,52 @@ mod tests {
         let _ = core.execute("vline 42");
         let text = context_text(&core);
         assert!(text.contains("annotations 1"));
+    }
+
+    #[test]
+    fn render_state_invalidates_on_size_or_generation() {
+        let base = RenderState {
+            width: 100,
+            height: 50,
+            generation: 1,
+        };
+        assert_eq!(
+            Some(base),
+            Some(RenderState {
+                width: 100,
+                height: 50,
+                generation: 1,
+            })
+        );
+        assert_ne!(
+            Some(base),
+            Some(RenderState {
+                width: 101,
+                height: 50,
+                generation: 1,
+            })
+        );
+        assert_ne!(
+            Some(base),
+            Some(RenderState {
+                width: 100,
+                height: 50,
+                generation: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn generation_changes_on_open_and_viewport() {
+        let mut core = CoreState::new();
+        let initial = core.generation();
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+
+        assert!(core.execute(&format!("open {}", quote(&path))).is_ok());
+        let opened = core.generation();
+        assert!(opened > initial);
+
+        assert!(core.execute("zoom 1.5").is_ok());
+        assert!(core.generation() > opened);
     }
 }

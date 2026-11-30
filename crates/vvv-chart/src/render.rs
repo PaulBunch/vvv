@@ -22,12 +22,16 @@
 //! frame.
 
 use ferrochart_core::ChartOptions;
-use ferrochart_core::chart::Chart;
+use ferrochart_core::chart::{Chart, SeriesData, SeriesOptions};
+use ferrochart_core::data::ValueColumns;
+use ferrochart_core::frame::SeriesKind;
 use ferrochart_core::geom::SizeCss;
+use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
+use vvv_core::{Point, Viewport};
 
 /// Which renderer a [`ChartRenderer`] chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,8 +113,8 @@ impl ChartRenderer {
     /// Renders an empty chart (axes and background, no series) at the given
     /// physical pixel size.
     ///
-    /// The UI shell uses this as a placeholder until the CSV loader can supply
-    /// real series, keeping the chart render path exercised end to end.
+    /// The UI shell uses this while no series is loaded or the loaded series is
+    /// empty, keeping the chart render path exercised end to end.
     ///
     /// # Errors
     ///
@@ -124,6 +128,69 @@ impl ChartRenderer {
             },
             1.0,
         );
+        self.render(&mut chart, 0.0)
+    }
+
+    /// Renders a loaded series as a line on the chart's discrete X axis, with
+    /// the visible X span and Y range taken from `viewport`.
+    ///
+    /// Each series point occupies one logical X slot in file order; the
+    /// viewport's `x_min..x_max` selects the slots to show and `y_min..y_max`
+    /// fixes the price scale. An empty `points` slice falls back to
+    /// [`render_empty`](Self::render_empty).
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the series is rejected or the backend cannot draw
+    /// the frame.
+    pub fn render_series(
+        &mut self,
+        points: &[Point],
+        viewport: Viewport,
+        width: u32,
+        height: u32,
+    ) -> Result<(), RenderError> {
+        if points.is_empty() {
+            return self.render_empty(width, height);
+        }
+
+        let mut chart = Chart::new(ChartOptions::default());
+        chart.resize(
+            SizeCss {
+                w: width as f32,
+                h: height as f32,
+            },
+            1.0,
+        );
+        let pane = chart.main_pane();
+        let id = chart
+            .add_series(pane, SeriesKind::Line, SeriesOptions::default())
+            .map_err(|_| RenderError::Backend("chart rejected the series"))?;
+
+        // The engine's X axis is discrete, so point order maps to slot index.
+        let time: Vec<i64> = (0..points.len() as i64).collect();
+        let value: Vec<f64> = points.iter().map(|point| point.y).collect();
+        chart
+            .set_data(
+                id,
+                SeriesData::Value(ValueColumns {
+                    time,
+                    value,
+                    color: None,
+                }),
+            )
+            .map_err(|_| RenderError::Backend("chart rejected the series"))?;
+
+        let (from, to) = visible_span(points, viewport);
+        chart
+            .time_scale()
+            .set_visible_range(from, to)
+            .map_err(|_| RenderError::Backend("chart rejected the visible range"))?;
+        if let Some(scale) = chart.price_scale(pane, ScaleSide::Right) {
+            // An invalid Y viewport keeps the automatic scale.
+            let _ = scale.set_range(viewport.y_min, viewport.y_max);
+        }
+
         self.render(&mut chart, 0.0)
     }
 
@@ -187,6 +254,23 @@ fn draw<R: BackendRenderer>(
 ) -> Result<(), RenderError> {
     chart.build_frame(now_ms, &renderer.measurer());
     renderer.render(chart.frame(), &chart.data_view())
+}
+
+/// Logical slot span `from..to` covering `viewport.x_min..x_max`.
+///
+/// Points are expected in ascending X order (the CSV loader keeps file order).
+/// The span always has `from < to`, even when the viewport lies between points
+/// or outside the data.
+fn visible_span(points: &[Point], viewport: Viewport) -> (f64, f64) {
+    let last = points.len() - 1;
+    let start = points
+        .partition_point(|point| point.x < viewport.x_min)
+        .min(last);
+    let end = points
+        .partition_point(|point| point.x <= viewport.x_max)
+        .max(start + 1)
+        .min(points.len());
+    (start as f64, end as f64)
 }
 
 #[cfg(test)]
@@ -259,5 +343,99 @@ mod tests {
         renderer.render(&mut chart, 0.0)?;
         eprintln!("automatic renderer backend: {:?}", renderer.backend());
         assert_frame(&renderer)
+    }
+
+    fn sample_points() -> Vec<Point> {
+        (0..64)
+            .map(|i| Point {
+                x: i as f64,
+                y: (i as f64 * 0.2).sin(),
+            })
+            .collect()
+    }
+
+    const FULL: Viewport = Viewport {
+        x_min: 0.0,
+        x_max: 63.0,
+        y_min: -1.1,
+        y_max: 1.1,
+    };
+
+    #[test]
+    fn renders_series_line() -> TestResult {
+        let points = sample_points();
+        let mut renderer = ChartRenderer::cpu();
+        renderer.render_empty(320, 200)?;
+        let empty = renderer.rgba()?;
+
+        renderer.render_series(&points, FULL, 320, 200)?;
+        assert_frame(&renderer)?;
+        assert_ne!(empty, renderer.rgba()?);
+        Ok(())
+    }
+
+    #[test]
+    fn changing_viewport_changes_the_frame() -> TestResult {
+        let points = sample_points();
+        let mut renderer = ChartRenderer::cpu();
+        renderer.render_series(&points, FULL, 320, 200)?;
+        let full = renderer.rgba()?;
+
+        let zoned = Viewport {
+            x_min: 10.0,
+            x_max: 30.0,
+            ..FULL
+        };
+        renderer.render_series(&points, zoned, 320, 200)?;
+        let zoomed = renderer.rgba()?;
+        assert_ne!(full, zoomed);
+
+        let taller = Viewport {
+            y_min: -2.0,
+            y_max: 2.0,
+            ..FULL
+        };
+        renderer.render_series(&points, taller, 320, 200)?;
+        assert_ne!(zoomed, renderer.rgba()?);
+        Ok(())
+    }
+
+    #[test]
+    fn visible_span_tracks_the_x_viewport() {
+        let points = sample_points();
+        assert_eq!(
+            visible_span(
+                &points,
+                Viewport {
+                    x_min: 10.0,
+                    x_max: 20.0,
+                    ..FULL
+                }
+            ),
+            (10.0, 21.0)
+        );
+        // Outside the data on the right and on the left: one slot at the edge.
+        assert_eq!(
+            visible_span(
+                &points,
+                Viewport {
+                    x_min: 100.0,
+                    x_max: 200.0,
+                    ..FULL
+                }
+            ),
+            (63.0, 64.0)
+        );
+        assert_eq!(
+            visible_span(
+                &points,
+                Viewport {
+                    x_min: -200.0,
+                    x_max: -100.0,
+                    ..FULL
+                }
+            ),
+            (0.0, 1.0)
+        );
     }
 }
