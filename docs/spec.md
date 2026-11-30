@@ -109,8 +109,8 @@ Stage 1 must already rest on the explicit axis model (`continuous`, `discrete`, 
 
 ### Interface & Control Surfaces
 
-1. **Unified command surface (Terminal CLI & In-GUI Prompt):** core operations (loading data, changing views, managing annotations, querying statistics) are driven by a single command engine available from the first prototype both via **terminal CLI** (arguments/stdin for scripting and headless execution) and via an **in-GUI modal command line** (triggered by `:` as in Helix or direct typing as in SolidCraft/OpenCADStudio). The grammar, Stage 1 command catalog, and completion behavior are specified in [commands.md](commands.md).
-2. **Progressive UI:** minimal sufficient GUI (`egui`) centered on the chart and command prompt, growing around the chart as panels and inspectors are needed.
+1. **Unified command surface (Terminal CLI & In-GUI Prompt):** core operations (loading data, changing views, managing annotations, querying statistics) are driven by a single command engine available from the first prototype both via **terminal CLI** (arguments/stdin for scripting and headless execution) and via an **in-GUI modal command line** opened with `:` (single activation key; direct typing is a possible future setting). The grammar, Stage 1 command catalog, and completion behavior are specified in [commands.md](commands.md).
+2. **Progressive UI:** minimal sufficient GUI (`egui`) centered on the chart and command prompt, growing around the chart as panels and inspectors are needed. Command bar layout, overlays, and key handling are specified in [command-bar-ui.md](command-bar-ui.md).
 3. **Cross-platform:** Linux and Windows at minimum.
 
 ### LLM Integration (MCP)

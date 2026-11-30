@@ -21,7 +21,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.93`), single 
   - Each vendor tree has a `VENDOR.md` recording upstream URL, version, commit, snapshot date, what was removed, and how manifests were adapted (`vendor/ferrochart/VENDOR.md`).
   - Holds only original code and its internal refactoring/splits (preserving upstream copyright headers).
   - New domain-agnostic features and high-level chart logic go into `vvv-chart`, gradually replacing vendored parts over time.
-- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review)
+- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `command-bar-ui.md` (in-GUI command bar UI/UX), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review)
 - `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules), `clippy.toml` (workspace lint config)
 
 ## Commands
@@ -42,8 +42,8 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.93`), single 
 - **Chart engine is stateless w.r.t. files and history:** it receives a prepared series slice + viewport and only renders / navigates (pan, zoom, LOD).
 - **Domain Core is the single source of truth:** owns CSV (later Parquet/cache) parsing, explicit axis model (`continuous X`, `discrete/indexed X`, `X–Y`, `categorical X`), series presentation, logical-coordinate annotations, and sessions.
 - **Logical domain coordinates for all markup:** annotations must survive pan/zoom, resolution changes, and prepending historical data (on discrete axes, anchor to the underlying domain key/timestamp, never pixels or fragile row indices).
-- **UI shell (`egui`) is progressive:** chart first, panels appear as needed. Architecture must allow UI growth without rewriting core or chart layers.
-- **Unified command surface from the first prototype:** `vvv-core` defines a single command parser/dispatcher shared by the terminal CLI (args/stdin), the in-GUI command prompt (`:` Helix/SolidCraft/OpenCADStudio-style), and later MCP. Grammar and Stage 1 catalog: [docs/commands.md](docs/commands.md).
+- **UI shell (`egui`) is progressive:** chart first, panels appear as needed. Architecture must allow UI growth without rewriting core or chart layers. Command bar layout, states, and key handling: [docs/command-bar-ui.md](docs/command-bar-ui.md).
+- **Unified command surface from the first prototype:** `vvv-core` defines a single command parser/dispatcher shared by the terminal CLI (args/stdin), the in-GUI command prompt (`:` Helix-style), and later MCP. Grammar and Stage 1 catalog: [docs/commands.md](docs/commands.md).
 - **MCP (Stage 4):** a thin wrapper over the same core/CLI operations, never separate business logic.
 - **Vendoring:** prefer vendoring a narrow slice of the chart engine over a heavy external dependency when control over interaction, overlays, or the axis model is needed.
 

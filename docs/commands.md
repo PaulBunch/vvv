@@ -13,7 +13,7 @@ All user and programmatic operations go through a single command engine in `vvv-
 
 ```text
 Terminal CLI (args / stdin) ──┐
-In-GUI Prompt (`:` / direct) ─┼──→ vvv_core::command::parse & execute ──→ CommandOutcome
+In-GUI Prompt (`:`) ──────────┼──→ vvv_core::command::parse & execute ──→ CommandOutcome
 MCP Adapter (Stage 4) ────────┘
 ```
 
@@ -93,20 +93,20 @@ The Stage 1 catalog covers the minimal prototype scenario (loading a series, nav
   ```
 - **Exit codes:** `0` when all commands succeed; non-zero on parse/execution failure (printing the error message to `stderr`).
 
-## 5. In-GUI Command Prompt & Key Hints (`vvv-ui`)
+## 5. In-GUI Command Prompt (`vvv-ui`)
 
-To keep the interface unobtrusive while avoiding memorization overhead, `vvv-ui` follows two UX patterns inspired by Helix and keyboard-driven CAD tools:
+The command bar is the `vvv-ui` presentation of the same engine. Its layout, states, candidate popup, detail card, and key handling are specified in [command-bar-ui.md](command-bar-ui.md); this section summarizes the contract.
 
 1. **Modal Command Bar (`:`):**
-   - Pressing `:` when the chart has focus opens the bottom command prompt (and optional direct-typing mode can route printable characters into the prompt when configured).
+   - Pressing `:` when the chart has focus opens the command line. `:` is the single activation key.
    - `Esc` cancels and closes the prompt without modifying state; `Enter` executes the line and records it in session command history (`Up` / `Down` cycles history).
-2. **Live Command Completion Popup:**
-   - As the user types after `:`, a compact completion list appears directly above the command bar, filtered against `vvv_core::command::catalog()` by prefix first, then substring match across canonical names and aliases.
-   - Each row displays: **`<name>`** (`<alias>`), **`<syntax>`**, and a one-line description.
-   - `Tab` (or `Ctrl+N` / `Ctrl+P`) cycles candidates and completes the command verb + trailing space; argument hints remain visible in the status line while typing arguments.
-3. **Contextual Key Hints (Helix-style):**
-   - A lightweight footer bar shows only high-frequency context bindings (e.g., `:` command, `+`/`-` zoom, `0` reset, `?` help).
-   - Pressing `?` (or a modal leader prefix) opens a compact, non-blocking overlay listing active keyboard shortcuts and common commands, dismissed automatically on the next action or `Esc`.
+2. **Candidate Popup and Detail Card:**
+   - As the user types after `:`, a multi-column candidate popup appears above the bottom panel. Level-1 entries show only canonical command names; aliases, syntax, and descriptions live in the Level-2 detail card.
+   - Candidates are filtered against `vvv_core::command::catalog()` by prefix first, then substring match across canonical names and aliases.
+   - `Tab` / `Shift+Tab` (also `Ctrl+N` / `Ctrl+P`) select the next/previous candidate and substitute its canonical name into the input. There is no separate accept step: continue with a space and arguments, or press `Enter`.
+3. **Status and Help:**
+   - The status bar shows the last command outcome and live chart context; it does not permanently display key-binding hints.
+   - `?` / `help` provides the command and key reference when needed.
 
 ## 6. Stage 1 Implementation Boundaries
 
