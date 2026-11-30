@@ -139,6 +139,23 @@ impl CommandPrompt {
         }
     }
 
+    /// Appends pasted text while the prompt is open.
+    ///
+    /// The command line is single-line, so `\r` and `\n` are folded into
+    /// spaces. Like [`Self::insert_char`], this resets history navigation and
+    /// the Tab-completion snapshot. The UI inserts at the text cursor through
+    /// its `TextEdit` and syncs via [`Self::set_input`]; this method is for
+    /// paste paths driven by the command bar itself.
+    pub fn insert_text(&mut self, text: &str) {
+        if self.active && !text.is_empty() {
+            let single_line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.input.push_str(&single_line);
+            self.history_index = None;
+            self.selected = 0;
+            self.completion = None;
+        }
+    }
+
     /// Removes the last character while the prompt is open.
     ///
     /// The leading `:` is drawn by the UI and is not in the buffer, so pressing
@@ -468,6 +485,41 @@ mod tests {
         assert_eq!(prompt.input(), ":q");
         prompt.backspace();
         assert_eq!(prompt.input(), ":");
+    }
+
+    #[test]
+    fn insert_text_folds_newlines_and_resets_completion() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.set_input("o");
+        prompt.cycle_next();
+        assert_eq!(prompt.input(), "open");
+
+        prompt.insert_text("ne\r\nline\nend");
+        assert_eq!(prompt.input(), "openne line end");
+        // The completion snapshot is gone, so the filter follows the new text.
+        assert!(prompt.candidates().is_empty());
+    }
+
+    #[test]
+    fn insert_text_resets_history_navigation() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.remember("status");
+        assert_eq!(prompt.history_previous(), Some("status"));
+
+        prompt.insert_text(" x");
+        assert_eq!(prompt.input(), "status x");
+        // History navigation was reset, so `history_next` no longer clears it.
+        assert_eq!(prompt.history_next(), None);
+        assert_eq!(prompt.input(), "status x");
+    }
+
+    #[test]
+    fn insert_text_requires_active_prompt() {
+        let mut prompt = CommandPrompt::new();
+        prompt.insert_text("x");
+        assert_eq!(prompt.input(), "");
     }
 
     #[test]

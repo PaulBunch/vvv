@@ -135,7 +135,7 @@ impl VvvApp {
             self.apply_navigation(keys);
         }
 
-        egui::Panel::bottom("vvv-bottom")
+        let panel = egui::Panel::bottom("vvv-bottom")
             .exact_size(BOTTOM_HEIGHT)
             .show(ui, |ui| {
                 if self.prompt.is_active() {
@@ -145,12 +145,42 @@ impl VvvApp {
                 }
             });
 
+        if !self.prompt.is_active() {
+            self.handle_idle_clipboard(ctx, panel.response.rect);
+        } else if self.status_copy_requested(ctx) {
+            ctx.copy_text(status_clipboard_text(&self.status, &self.core));
+        }
+
         if keys.enter
             && self.prompt.is_active()
             && let Some(line) = self.prompt.take_line()
         {
             self.run_line(&line);
         }
+    }
+
+    /// Handles clipboard actions for the bottom bar.
+    ///
+    /// Middle-click pastes the X11/Wayland PRIMARY selection into a closed
+    /// command bar. `Ctrl+C` copies the status line only when no text selection
+    /// already owns the copy; `TextEdit` and selectable labels handle their own
+    /// selections natively.
+    fn handle_idle_clipboard(&mut self, ctx: &egui::Context, panel_rect: egui::Rect) {
+        if let Some(text) = ctx.input(|input| middle_click_paste(&input.events, panel_rect)) {
+            self.prompt.activate();
+            self.prompt.insert_text(&text);
+            return;
+        }
+
+        if self.status_copy_requested(ctx) {
+            ctx.copy_text(status_clipboard_text(&self.status, &self.core));
+        }
+    }
+
+    /// Whether `Ctrl+C` should copy the status line instead of a selection.
+    fn status_copy_requested(&self, ctx: &egui::Context) -> bool {
+        let copy = ctx.input(|input| copy_requested(&input.events));
+        copy && !has_label_selection(ctx) && !command_input_has_selection(ctx)
     }
 
     fn status_bar(&self, ui: &mut egui::Ui) {
@@ -176,7 +206,7 @@ impl VvvApp {
             let response = ui.add_sized(
                 [width, 20.0],
                 egui::TextEdit::singleline(&mut line)
-                    .id(egui::Id::unique("vvv-command-input"))
+                    .id(command_input_id())
                     .lock_focus(true),
             );
             if line != self.prompt.input() {
@@ -394,6 +424,48 @@ fn context_text(core: &CoreState) -> String {
     text
 }
 
+/// Text copied by `Ctrl+C` when no text selection owns the copy.
+fn status_clipboard_text(status: &str, core: &CoreState) -> String {
+    let message = if status.is_empty() { "ready" } else { status };
+    format!("{} | {}", message.replace('\n', " | "), context_text(core))
+}
+
+/// Whether this pass saw a copy request. `egui-winit` turns `Ctrl+C` into
+/// [`egui::Event::Copy`] before the text field sees a key event.
+fn copy_requested(events: &[egui::Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Copy))
+}
+
+/// PRIMARY-selection text from a middle click inside `rect`.
+fn middle_click_paste(events: &[egui::Event], rect: egui::Rect) -> Option<String> {
+    events.iter().find_map(|event| match event {
+        egui::Event::MiddleClickPaste { pos, text } if rect.contains(*pos) && !text.is_empty() => {
+            Some(text.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Whether the user has a label text selection that owns the copy request.
+fn has_label_selection(ctx: &egui::Context) -> bool {
+    ctx.plugin_opt::<egui::text_selection::LabelSelectionState>()
+        .is_some_and(|plugin| plugin.lock().has_selection())
+}
+
+/// Stable id of the command input widget.
+fn command_input_id() -> egui::Id {
+    egui::Id::unique("vvv-command-input")
+}
+
+/// Whether the command input holds a non-empty text selection.
+fn command_input_has_selection(ctx: &egui::Context) -> bool {
+    egui::widgets::text_edit::TextEditState::load(ctx, command_input_id())
+        .and_then(|state| state.cursor.char_range())
+        .is_some_and(|range| !range.is_empty())
+}
+
 /// Keys the command bar consumes before the text field sees them.
 #[derive(Debug, Default, Clone, Copy)]
 struct CommandKeys {
@@ -552,5 +624,38 @@ mod tests {
 
         assert!(core.execute("zoom 1.5").is_ok());
         assert!(core.generation() > opened);
+    }
+
+    #[test]
+    fn status_clipboard_text_includes_status_and_context() {
+        let core = CoreState::new();
+        let ready = status_clipboard_text("", &core);
+        assert!(ready.starts_with("ready | "));
+        assert!(ready.contains("<none>"));
+
+        let text = status_clipboard_text("error: bad\nsecond", &core);
+        assert!(text.contains("error: bad | second"));
+    }
+
+    #[test]
+    fn clipboard_event_helpers_filter_events() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(10.0, 10.0));
+        let inside = egui::Event::MiddleClickPaste {
+            pos: egui::pos2(5.0, 5.0),
+            text: "hello".to_owned(),
+        };
+        let outside = egui::Event::MiddleClickPaste {
+            pos: egui::pos2(50.0, 5.0),
+            text: "ignored".to_owned(),
+        };
+
+        assert_eq!(
+            middle_click_paste(&[inside, outside], rect).as_deref(),
+            Some("hello")
+        );
+        assert_eq!(middle_click_paste(&[], rect), None);
+
+        assert!(!copy_requested(&[egui::Event::Paste("x".to_owned())]));
+        assert!(copy_requested(&[egui::Event::Copy]));
     }
 }
