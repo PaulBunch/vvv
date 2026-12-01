@@ -42,8 +42,11 @@ High-level layer separation. Concrete details (types, file formats, APIs) are re
                     ↓                  │ hover events
 ┌──────────────────────────────────────┴───────────────────┐
 │  Vendored Chart Engine (`vendor/ferrochart`)             │
+│  • `ferrochart-plot`: numeric/log/category/date axes,    │
+│    line/area/scatter/bars/heatmap, rules & labels        │
+│  • `ferrochart-core`: time-indexed OHLC `Chart`, panes   │
 │  • Rendering (`wgpu` GPU + `tiny-skia` CPU fallback)     │
-│  • Pan / zoom / navigation events (stateless wrt files)  │
+│  • Pan / zoom / hit-test / crosshair (files-agnostic)    │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -67,20 +70,26 @@ Independent of the GUI and of any specific chart backend.
 
 ### 2. Chart Layer (`vvv-chart`) & Vendored Engine (`vendor/ferrochart`)
 
-- **`vvv-chart` (first-party):** bridges `vvv-core` and the rendering engine. Owns domain-to-render adapters, viewport-width LOD/decimation (critical for keeping the `tiny-skia` CPU fallback responsive on hundreds of thousands of points), domain overlays (annotations, trade markers, indicators), and the `egui` rendering boundary (`egui_wgpu` `PaintCallback` or RGBA texture upload for CPU fallback).
-- **`vendor/ferrochart` (narrow vendored slice: core + render):**
-  - Accepts prepared data + current viewport
-  - Low-level series rendering, pan/zoom, GPU (`wgpu`) + CPU fallback (`tiny-skia`)
-  - Knows nothing about files, parsing profiles, sessions, commands, or MCP
+- **`vvv-chart` (first-party):** bridges `vvv-core` and the rendering engine. Owns domain-to-render adapters, the `Plot`/`Chart` view objects, domain overlays (annotations, trade markers, indicators, screenshot layer), and the `egui` rendering boundary (`egui_wgpu` `PaintCallback` or RGBA texture upload for CPU fallback).
+- **`vendor/ferrochart` (vendored slice: core + text + both renderers + plot):**
+  - `ferrochart-plot` — `Plot` for generic 2D charts: continuous numeric X, continuous date X, logarithmic X/Y, categorical X/Y, X–Y scatter, lines, areas, bars, histograms/heatmaps, rules (vertical/horizontal lines and bands) and labels. Built-in pan/zoom, axis scaling, hit-testing, crosshair and per-pixel-column line decimation.
+  - `ferrochart-core` — `Chart` for time-indexed financial series (candlesticks, OHLC bars, volume, transforms, indicators, bands, price lines, markers, drawings), panes, sync groups and chart state.
+  - `ferrochart-text`, `ferrochart-render-cpu`, `ferrochart-render-wgpu` — text, CPU (`tiny-skia`) and GPU (`wgpu`) `Frame` renderers.
+  - All of it accepts prepared data + a viewport; knows nothing about files, parsing profiles, sessions, commands, or MCP.
 
-Contract with the core: pass borrowed slices or shared immutable buffers (`Arc`) + viewport range (avoiding per-frame allocations/cloning on pan/zoom) → render and return navigation events to the core/shell.
+The split follows the axis model in [spec.md](spec.md): use `Plot` for continuous numeric/date, X–Y and categorical charts; use `Chart` for the discrete, bar-indexed market axis with OHLC/volume and financial drawing tools.
+
+Contract with the core: pass prepared columns once (avoid rebuilding mark data per frame), change only the viewport through `Plot::set_view` / `Chart::time_scale` / `handle_input`, and return navigation, hover and click events to the core/shell. One `Plot` or `Chart` stays alive per renderer so layer caches and internal LOD state remain valid.
+
+Host decision: the UI host is `egui`/`eframe`; `ferrochart-winit` is deliberately not vendored. Rationale and the `egui` vs `winit` comparison: [ferrochart-audit.ru.md](ferrochart-audit.ru.md) (RU).
 
 ### 3. UI Shell
 
-Separate layer (tentatively `egui`).
+`egui`/`eframe` (decided after the FerroChart audit, see [ferrochart-audit.ru.md](ferrochart-audit.ru.md) (RU)).
 
 - Application window
-- Progressive UI: chart + minimal controls first; panels, tabs, and inspectors appear as needed
+- Progressive UI: chart + minimal controls first; panels, tables, inspectors and dialogs appear as needed
+- Converts `egui` input into engine `InputEvent`s and applies `InputResult::cursor`; does not compute pan/zoom/viewport itself
 - Does not own the data model — only displays core state and dispatches commands
 
 The architecture must allow adding UI without rewriting the data or chart layers.
@@ -108,12 +117,13 @@ A thin wrapper over the same set of core/CLI operations, not separate business l
 ## Deliberately Deferred
 
 - Concrete working cache and session file formats
-- API details of the vendored FerroChart slice
+- Screenshot-overlay rendering: the engine has no image-underlay draw command; the layer will be first-party (`vvv-chart`) or composed in `egui`, anchored via `Plot::value_to_px` / `px_to_value`
 - Streaming disk reads on pan (start with "series in RAM + LOD")
-- Image/screenshot overlay layer positioning and rendering
+- Generic-`Plot` multi-panel synchronization (several `Plot` instances or `Chart` panes)
 
 ## Related Documents
 
 - [spec.md](spec.md) — requirements and axis model
+- [ferrochart-audit.ru.md](ferrochart-audit.ru.md) — upstream crate audit and UI host decision (RU)
 - [tech-choice.ru.md](tech-choice.ru.md) — chart layer choice and boundaries (RU)
 - [../ROADMAP.md](../ROADMAP.md) — stages

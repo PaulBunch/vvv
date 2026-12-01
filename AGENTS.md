@@ -10,18 +10,18 @@ Rust, edition 2024. Single binary. Chart is the center; UI grows around it (`egu
 
 ## Layout
 
-Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single binary. Vendored crates are workspace members and are referenced from first-party manifests via `workspace = true`.
+Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single binary. Vendored crates are workspace members; a vendored member is added to `[workspace.dependencies]` when a first-party crate starts using it, and referenced from that manifest via `workspace = true`.
 
 - `crates/` — first-party workspace crates
   - `vvv-core` (Domain Core) — parsing, axis model, series, logical annotations, research sessions, and later stats/similarity/rules
   - `vvv-chart` — first-party chart layer: adapters, domain series/trade overlays, custom indicators, and new rendering modules built on top of the engine
   - `vvv-ui` — `egui` (`eframe`) shell and progressive panels
   - `vvv-app` — single binary entry point: CLI command surface, headless execution, and GUI launcher (same operations for CLI, GUI, and future MCP)
-- `vendor/` — isolated third-party slices (`vendor/ferrochart/` for the `wgpu` + `tiny-skia` rendering core: `ferrochart-core`, `-text`, `-render-cpu`, `-render-wgpu`)
+- `vendor/` — isolated third-party slices (`vendor/ferrochart/` for the `wgpu` + `tiny-skia` rendering core and the generic plot layer: `ferrochart-core`, `-text`, `-render-cpu`, `-render-wgpu`, `-plot`)
   - Each vendor tree has a `VENDOR.md` recording upstream URL, version, commit, snapshot date, what was removed, and how manifests were adapted (`vendor/ferrochart/VENDOR.md`).
   - Holds only original code and its internal refactoring/splits (preserving upstream copyright headers).
   - New domain-agnostic features and high-level chart logic go into `vvv-chart`, gradually replacing vendored parts over time.
-- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `command-bar-ui.md` (in-GUI command bar UI/UX), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review)
+- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `command-bar-ui.md` (in-GUI command bar UI/UX), `ferrochart-audit.ru.md` (RU, upstream crate audit and host decision), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review), `tasks/` (atomic execution checklists; `ROADMAP.md` remains the status source)
 - `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules), `clippy.toml` (workspace lint config)
 
 ## Commands
@@ -34,13 +34,17 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 ## Architecture Constraints
 
 - **Chart engine is stateless w.r.t. files and history:** it receives a prepared series slice + viewport and only renders / navigates (pan, zoom, LOD).
-- **One `Chart` per `ChartRenderer`:** create the chart once and update its series/viewport across frames instead of rebuilding it. The vendored GPU backend caches background/main layers by frame layer revisions; a fresh `Chart` restarts them, so the cache looks valid and replays stale pixels (blank chart).
+- **`Plot` for generic axes, `Chart` for the market axis:** use vendored `ferrochart-plot` for continuous numeric/date X, X–Y, logarithmic and categorical charts; use `ferrochart-core::Chart` for time-indexed OHLC/volume, panes and financial drawing tools. Do not emulate numeric X by filling a time axis with `0..N-1`.
+- **One `Chart` per `ChartRenderer`:** create the chart once and update its series/viewport across frames instead of rebuilding it. The vendored GPU backend caches background/main layers by frame layer revisions; a fresh `Chart` restarts them, so the cache looks valid and replays stale pixels (blank chart). The same rule applies to `Plot` and its internal LOD/hit-test state.
+- **Set data once, change only the viewport:** converting core columns into `MarkData`/`SeriesData` every frame is prohibited on the pan/zoom path. Data conversion happens on dataset changes; navigation uses `Plot::set_view` / `handle_input` or `Chart::time_scale` / `price_scale`.
+- **Input belongs to the engine:** `vvv-ui` converts `egui` events to `InputEvent`, passes them to `handle_input`, and applies `InputResult::cursor`. Pan/zoom/axis-scaling/hit-testing math stays in the vendored engine, not in the shell.
+- **UI host is `egui`/`eframe`:** `ferrochart-winit` is not vendored; see [docs/ferrochart-audit.ru.md](docs/ferrochart-audit.ru.md) (RU).
 - **Domain Core is the single source of truth:** owns CSV (later Parquet/cache) parsing, explicit axis model (`continuous X`, `discrete/indexed X`, `X–Y`, `categorical X`), series presentation, logical-coordinate annotations, and sessions.
 - **Logical domain coordinates for all markup:** annotations must survive pan/zoom, resolution changes, and prepending historical data (on discrete axes, anchor to the underlying domain key/timestamp, never pixels or fragile row indices).
 - **UI shell (`egui`) is progressive:** chart first, panels appear as needed. Architecture must allow UI growth without rewriting core or chart layers. Command bar layout, states, and key handling: [docs/command-bar-ui.md](docs/command-bar-ui.md).
 - **Unified command surface from the first prototype:** `vvv-core` defines a single command parser/dispatcher shared by the terminal CLI (args/stdin), the in-GUI command prompt (`:` Helix-style), and later MCP. Grammar and Stage 1 catalog: [docs/commands.md](docs/commands.md).
 - **MCP (Stage 4):** a thin wrapper over the same core/CLI operations, never separate business logic.
-- **Vendoring:** prefer vendoring a narrow slice of the chart engine over a heavy external dependency when control over interaction, overlays, or the axis model is needed.
+- **Vendoring:** prefer vendoring a narrow slice of the chart engine over a heavy external dependency when control over interaction, overlays, or the axis model is needed. Keep the vendored set minimal: `ferrochart-indicators` and `-orderflow` are deferred until a concrete stage needs them.
 
 ## Rust Rules
 
