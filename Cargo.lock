@@ -802,6 +802,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrochart-plot"
+version = "0.1.0"
+dependencies = [
+ "ferrochart-core",
+ "proptest",
+]
+
+[[package]]
 name = "ferrochart-render-cpu"
 version = "0.1.0"
 dependencies = [

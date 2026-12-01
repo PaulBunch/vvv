@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: FerroChart contributors
+# SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Modified from FerroChart 0.6.0.
+# See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
+[package]
+name = "ferrochart-plot"
+description = "Non-time charts for FerroChart: numeric, category and date axes, lines, scatter, bars, waterfalls and heatmaps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://ferrochart.com"
+keywords = ["plot", "chart", "visualization", "finance", "heatmap"]
+categories = ["visualization", "finance"]
+readme = "../../README.md"
+
+[dependencies]
+ferrochart-core.workspace = true
+
+[dev-dependencies]
+ferrochart-core = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -12,6 +12,7 @@ members = [
     "vendor/ferrochart/crates/ferrochart-text",
     "vendor/ferrochart/crates/ferrochart-render-cpu",
     "vendor/ferrochart/crates/ferrochart-render-wgpu",
+    "vendor/ferrochart/crates/ferrochart-plot",
 ]
 
 [workspace.package]
