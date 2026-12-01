@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Paul Bunch
+# SPDX-License-Identifier: Apache-2.0
+
+# The workspace may live on NTFS/FAT/exFAT, where Cargo's incremental cache is
+# unreliable and rustc can ICE while decoding a corrupted dep graph.
+# Keep incremental off by default; override with CARGO_INCREMENTAL=1 if needed.
+[build]
+incremental = false
