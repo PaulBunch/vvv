@@ -25,6 +25,21 @@ Goal — one working minimal scenario: full-window chart from a CSV with no unne
 - [x] Application window (`egui` shell, progressive disclosure around the central chart)
 - [x] Load a local series (CSV; later Parquet/cache as needed)
 - [x] Render line series on a shared axis model
+
+## Stage 1.a. FerroChart Audit & Architecture Re-alignment
+
+Goal — verify the vendored crate slice and UI host choice against upstream FerroChart before building interaction, LOD, and annotations.
+
+- [ ] Audit full upstream `ferrochart` repository against `vvv` requirements and document crate responsibilities in `docs/`
+- [ ] Compare `egui` (`vvv-ui`) shell vs. native `winit` (`ferrochart-winit`) host for input handling, cursors, command prompt `:`, and progressive UI panels
+- [ ] Vendor required upstream crates into `vendor/ferrochart` (excluding examples, benchmarks, binaries, and test artifacts per `AGENTS.md` rules)
+- [ ] Re-evaluate workspace crate boundaries (`vvv-core`, `vvv-chart`, `vvv-ui`, `vvv-app`) and `docs/architecture.md` to eliminate redundant adapter layers
+- [ ] Refine remaining Stage 1 and Stage 2 tasks in `ROADMAP.md` based on audit findings
+
+Criterion: architecture and vendored crate set are aligned in `docs/architecture.md`, `AGENTS.md`, and `vendor/ferrochart/VENDOR.md`.
+
+## Stage 1 (Continued). Minimal Visualization Prototype
+
 - [ ] Numeric X-axis formatting and domain X coordinates (replace default `00:00:00` time labels with actual numeric `x` values)
 - [ ] Chart pointer & keyboard interaction in `vvv-ui` (drag-to-pan, cursor-anchored wheel zoom, axis/plot hit-testing and contextual mouse cursors)
 - [ ] Pan / zoom at hundreds of thousands of points with allocation-light viewport slicing and viewport-width LOD/decimation
