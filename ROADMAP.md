@@ -24,16 +24,20 @@ Goal — one working minimal scenario: full-window chart from a CSV with no unne
 - [x] Unified command surface in `vvv-core`: terminal CLI (args/stdin) + in-GUI command prompt (`:` Helix-style) from the first prototype
 - [x] Application window (`egui` shell, progressive disclosure around the central chart)
 - [x] Load a local series (CSV; later Parquet/cache as needed)
-- [ ] Render line and/or candlesticks on a shared axis model
+- [x] Render line series on a shared axis model
+- [ ] Numeric X-axis formatting and domain X coordinates (replace default `00:00:00` time labels with actual numeric `x` values)
+- [ ] Chart pointer & keyboard interaction in `vvv-ui` (drag-to-pan, cursor-anchored wheel zoom, axis/plot hit-testing and contextual mouse cursors)
 - [ ] Pan / zoom at hundreds of thousands of points with allocation-light viewport slicing and viewport-width LOD/decimation
 - [ ] Save and restore simple annotations in logical domain coordinates (domain keys/timestamps, not pixels or raw row indices)
+- [ ] First-prototype UI/UX polish: readable spacing, typography/palette contrast, non-clipped command bar overlays, clear empty/status feedback, and responsive chart layout
 - [ ] Stage 1 tests: `vvv-core` unit/integration tests (CSV parsing, axis mapping, logical annotation anchoring across prepend/pan/zoom, command parser) and `vvv-chart` LOD/render smoke test
 
 Criterion: [minimal acceptance scenario](docs/spec.md#minimal-acceptance-scenario-stage-1-prototype) passes.
 
 ## Stage 2. Data and Verification
 
-- [ ] Parsing profiles for "raw" CSVs (date/time, delimiters), smoother than typical `binjr` workflow
+- [ ] Parsing profiles for "raw" CSVs (date/time, delimiters, column mapping), smoother than typical `binjr` workflow
+- [ ] Candlestick (OHLC) series rendering using mapped columns on the shared axis model
 - [ ] Working cache for large series (columnar binary: Parquet / Arrow / custom)
 - [ ] Screenshot-overlay: image underlay, scaling and anchoring to axes/reference point
 - [ ] Multiple series / panels, basic X-axis sync where appropriate
