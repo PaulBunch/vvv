@@ -30,12 +30,6 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 - Test: `cargo test --workspace`
 - Clippy: `cargo clippy --workspace --all-targets -- -D warnings` (after non-trivial changes)
 - Release build: `cargo build --release -p vvv-app`
-- License check: `reuse lint` (if installed)
-
-## Tooling
-
-- Search: always `rg`
-- File discovery: `fd` if available, else `rg --files`
 
 ## Architecture Constraints
 
@@ -58,21 +52,18 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 
 ## SPDX headers
 
-- **First-party** (`crates/**`, `docs/**` that are ours, etc.):
+- **First-party code and config files** (`crates/**/*.rs`, `Cargo.toml`, `.github/**/*.yml`, scripts, etc.):
 
-  ```
+  ```rust
   // SPDX-FileCopyrightText: 2026 Paul Bunch
   // SPDX-License-Identifier: Apache-2.0
   ```
 
-- **Unmodified vendored files**: prefer leaving upstream headers intact.
-  If the file has none, rely on the corresponding entry in `REUSE.toml`
-  (`path = "vendor/ferrochart/**"` etc.) and do **not** invent a header.
+- **Markdown documentation** (`*.md`): do **not** add inline SPDX headers; they are covered by the `**` annotation in `REUSE.toml`.
 
-- **Test data fixtures** (`**/tests/fixtures/**/*.csv` etc.): do **not** add SPDX
-  headers. Real-world CSV samples normally have none, and adding them changes
-  the data (line numbers, header detection). They are covered by the `**`
-  annotation in `REUSE.toml`.
+- **Test data fixtures** (`**/tests/fixtures/**/*.csv` etc.): do **not** add SPDX headers. Real-world CSV samples normally have none, and adding them changes the data (line numbers, header detection). They are covered by the `**` annotation in `REUSE.toml`.
+
+- **Unmodified vendored files**: prefer leaving upstream headers intact. If the file has none, rely on the corresponding entry in `REUSE.toml` (`path = "vendor/ferrochart/**"` etc.) and do **not** invent a header.
 
 - **Modified vendored files** (any change, even one line):
   Always use **two** copyright lines + an explicit modification notice:
@@ -88,32 +79,33 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
   ```
 
   Replace the placeholders:
-  - `<Upstream Project contributors>` → e.g. `FerroChart contributors`
-    (or the exact copyright string if the upstream file already has one)
+  - `<Upstream Project contributors>` → e.g. `FerroChart contributors` (or the exact copyright string if the upstream file already has one)
   - `<Upstream Project> <version>` → e.g. `FerroChart 0.6.0`
   - Use the correct comment style for the file (`//`, `#`, `/* */`, etc.)
 
   Never replace upstream attribution with only your own copyright.
 
 - **Adding a new third-party / vendored component** (`vendor/<name>/…`):
-  1. Add `vendor/<name>/VENDOR.md`: upstream URL, version, commit SHA, snapshot date,
-     removed files, and manifest adaptations. Update it when the snapshot changes.
+  1. Add `vendor/<name>/VENDOR.md`: upstream URL, version, commit SHA, snapshot date, removed files, and manifest adaptations. Update it when the snapshot changes.
   2. Register the upstream attribution in `NOTICE` (project name, URL, license, copyright holders if known).
-  3. Add a corresponding `[[annotations]]` entry in `REUSE.toml` with
-     `precedence = "closest"`, the correct `SPDX-FileCopyrightText` and
-     `SPDX-License-Identifier`.
-  4. If you modify any of the newly added files, apply the **Modified vendored files**
-     header rules above.
+  3. Add a corresponding `[[annotations]]` entry in `REUSE.toml` with `precedence = "closest"`, the correct `SPDX-FileCopyrightText` and `SPDX-License-Identifier`.
+  4. If you modify any of the newly added files, apply the **Modified vendored files** header rules above.
 
   Do not leave a new vendor tree without `VENDOR.md` and entries in both `NOTICE` and `REUSE.toml`.
 
+- Do not run `reuse lint` in sandboxed agent environments; maintain header formatting manually according to the rules above.
+
 ## Workflow
 
-1. Read relevant docs (`AGENTS.md`, `ROADMAP.md`, `docs/`) and existing modules with `rg` / file tools before editing
+1. Read relevant docs (`AGENTS.md`, `ROADMAP.md`, `docs/`) and existing modules before editing
 2. Make minimal, targeted changes aligned with the current stage in `ROADMAP.md`
-3. Run `cargo check` and `cargo test` (plus `cargo clippy -- -D warnings` for non-trivial edits)
+3. Run the verification commands from **Commands** (`cargo check`, `cargo test`, and `cargo clippy` for non-trivial edits)
 4. Fix any errors or warnings before ending the turn
 
 ## Language
 
-Code, comments, CLI messages, and user-visible strings stay in English. Write commit messages in English following the **Conventional Commits** specification (e.g., `feat(core): ...`, `fix(chart): ...`, `docs: ...`). Core documentation (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`) is in English; secondary/research docs (`docs/*.ru.md`) may remain in Russian with clear `(RU)` links.
+- Code, comments, CLI messages, and user-visible strings stay in English.
+- Write commit messages in English following the **Conventional Commits** specification (`<type>(<scope>): <summary>`).
+  - Prefer short, lowercase scopes matching the affected crate or subsystem (e.g., `core`, `chart`, `ui`, `app`, `csv`, `command`, `vendor`, `workspace`, `docs`, `license`), or omit the scope for cross-cutting changes.
+  - For non-trivial commits, include a concise bulleted body summarizing the concrete changes (`- ...`).
+- Core documentation (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`, etc.) is in English; secondary/research docs (`docs/*.ru.md`) may remain in Russian with clear `(RU)` links.
