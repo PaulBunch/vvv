@@ -10,6 +10,12 @@
 
 use eframe::egui;
 
+use ferrochart_core::geom::{Css, PointCss};
+use ferrochart_core::interaction::{
+    Button, CursorIcon, GesturePhase, InputEvent, Key as EngineKey, Modifiers, PointerKind,
+    WheelDelta,
+};
+
 use vvv_chart::ChartRenderer;
 use vvv_core::CoreState;
 use vvv_core::command::CommandSpec;
@@ -38,6 +44,10 @@ pub struct VvvApp {
     texture: Option<egui::TextureHandle>,
     rendered: Option<RenderState>,
     quit_requested: bool,
+    /// A drag started on the chart keeps receiving pointer events outside it.
+    chart_capture: bool,
+    /// The pointer is currently over the chart (avoids repeated leaves).
+    chart_pointer_inside: bool,
 }
 
 impl VvvApp {
@@ -52,6 +62,8 @@ impl VvvApp {
             texture: None,
             rendered: None,
             quit_requested: false,
+            chart_capture: false,
+            chart_pointer_inside: false,
         }
     }
 
@@ -74,11 +86,8 @@ impl VvvApp {
         self.quit_requested = apply_line(&mut self.core, &mut self.status, line);
     }
 
-    fn run_quiet(&mut self, line: &str) {
-        let _ = self.core.execute(line);
-    }
-
-    /// Keyboard and wheel navigation when the command bar does not own focus.
+    /// Opens the command bar from the `:` key; chart navigation is forwarded
+    /// to the engine in [`VvvApp::update_chart`].
     fn handle_chart_input(&mut self, ctx: &egui::Context) {
         if self.prompt.is_active() {
             return;
@@ -90,34 +99,6 @@ impl VvvApp {
         }
         if ctx.input(|input| input.key_pressed(egui::Key::Questionmark)) {
             self.run_line("help");
-            return;
-        }
-
-        if ctx.input(|input| {
-            input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals)
-        }) {
-            self.run_quiet("zoom 1.25");
-        }
-        if ctx.input(|input| input.key_pressed(egui::Key::Minus)) {
-            self.run_quiet("zoom 0.8");
-        }
-        if ctx.input(|input| input.key_pressed(egui::Key::Num0)) {
-            self.run_quiet("reset");
-        }
-
-        let viewport = self.core.viewport();
-        let dx = (viewport.x_max - viewport.x_min) * 0.1;
-        if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
-            self.run_quiet(&format!("pan {}", -dx));
-        }
-        if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
-            self.run_quiet(&format!("pan {dx}"));
-        }
-
-        let scroll = ctx.input(|input| input.smooth_scroll_delta.y);
-        if scroll.abs() > f32::EPSILON {
-            let factor = if scroll > 0.0 { 1.1 } else { 1.0 / 1.1 };
-            self.run_quiet(&format!("zoom {factor}"));
         }
     }
 
@@ -224,14 +205,7 @@ impl VvvApp {
             let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
             let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
 
-            let state = RenderState {
-                width,
-                height,
-                generation: self.core.generation(),
-            };
-            if self.rendered != Some(state) {
-                self.render_chart(ui.ctx(), width, height);
-            }
+            self.update_chart(ui.ctx(), rect, width, height);
 
             if let Some(texture) = &self.texture {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -251,41 +225,129 @@ impl VvvApp {
         });
     }
 
-    fn render_chart(&mut self, ctx: &egui::Context, width: u32, height: u32) {
+    /// Synchronizes the desired core viewport, forwards input, renders when
+    /// needed and reads the live engine viewport back.
+    fn update_chart(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        width: u32,
+        height: u32,
+    ) -> bool {
         let max_side = ctx.input(|input| input.max_texture_side).max(1) as u32;
         let width = width.clamp(1, max_side);
         let height = height.clamp(1, max_side);
-        let generation = self.core.generation();
-
-        let result = match self.core.series() {
-            Some(series) if !series.is_empty() => self.renderer.render_plot(
-                series,
-                self.core.viewport(),
-                self.core.data_generation(),
-                width,
-                height,
-            ),
-            _ => self.renderer.render_empty(width, height),
+        let events = self.collect_chart_events(ctx, rect, ctx.pixels_per_point());
+        let state = RenderState {
+            width,
+            height,
+            generation: self.core.generation(),
         };
-        if result.is_err() {
-            return;
+        if self.rendered == Some(state) && events.is_empty() && !self.renderer.needs_redraw() {
+            return false;
         }
+
+        let now_ms = ctx.input(|input| input.time * 1000.0);
+        let has_data = self.core.series().is_some_and(|series| !series.is_empty());
+        if has_data {
+            if let Some(series) = self.core.series()
+                && self
+                    .renderer
+                    .prepare_plot(series, self.core.data_generation(), width, height)
+                    .is_err()
+            {
+                return false;
+            }
+            if self
+                .renderer
+                .apply_core_view(self.core.viewport(), self.core.viewport_revision())
+                .is_err()
+            {
+                return false;
+            }
+            for event in events {
+                let result = self.renderer.handle_input(event);
+                apply_cursor(ctx, result.cursor);
+            }
+            if self.renderer.render_frame(now_ms).is_err() {
+                return false;
+            }
+            if let Some(live) = self.renderer.take_engine_view() {
+                self.core.record_engine_viewport(live);
+                ctx.request_repaint();
+            }
+        } else {
+            self.chart_capture = false;
+            self.chart_pointer_inside = false;
+            if self.renderer.render_empty(width, height).is_err() {
+                return false;
+            }
+        }
+
         let Ok(rgba) = self.renderer.rgba() else {
-            return;
+            return false;
         };
         let expected = width as usize * height as usize * 4;
         if rgba.len() != expected {
-            return;
+            return false;
         }
 
         let image =
             egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &rgba);
         self.texture = Some(ctx.load_texture("vvv-chart", image, egui::TextureOptions::LINEAR));
-        self.rendered = Some(RenderState {
-            width,
-            height,
-            generation,
+        self.rendered = Some(state);
+        if self.renderer.needs_redraw() {
+            ctx.request_repaint();
+        }
+        true
+    }
+
+    /// Converts this frame's `egui` events over the chart into engine input.
+    fn collect_chart_events(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        pixels_per_point: f32,
+    ) -> Vec<InputEvent> {
+        let mut events = Vec::new();
+        if self.prompt.is_active() {
+            if self.chart_capture {
+                events.push(InputEvent::PointerCancel { id: 0 });
+                self.chart_capture = false;
+            }
+            self.chart_pointer_inside = false;
+            return events;
+        }
+
+        let time_ms = ctx.input(|input| input.time * 1000.0);
+        ctx.input(|input| {
+            let mods = map_modifiers(input.modifiers);
+            let pointer = input.pointer.hover_pos();
+            for event in &input.events {
+                map_chart_event(
+                    event,
+                    rect,
+                    pixels_per_point,
+                    time_ms,
+                    mods,
+                    pointer,
+                    &mut self.chart_capture,
+                    &mut self.chart_pointer_inside,
+                    &mut events,
+                );
+            }
+            if input
+                .pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+                && let Some(pos) = pointer.filter(|pos| rect.contains(*pos))
+            {
+                events.push(InputEvent::DoubleClick {
+                    pos: map_pos(pos, rect, pixels_per_point),
+                    button: Button::Left,
+                });
+            }
         });
+        events
     }
 
     fn command_overlay(&self, ctx: &egui::Context) {
@@ -387,6 +449,201 @@ impl eframe::App for VvvApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// Converts one `egui` event over the chart into zero or more engine events.
+#[allow(clippy::too_many_arguments)]
+fn map_chart_event(
+    event: &egui::Event,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    time_ms: f64,
+    current_mods: Modifiers,
+    pointer: Option<egui::Pos2>,
+    capture: &mut bool,
+    inside: &mut bool,
+    out: &mut Vec<InputEvent>,
+) {
+    match event {
+        egui::Event::PointerMoved(pos) => {
+            let within = rect.contains(*pos);
+            if within {
+                *inside = true;
+            }
+            if within || *capture {
+                out.push(InputEvent::PointerMove {
+                    id: 0,
+                    kind: PointerKind::Mouse,
+                    pos: map_pos(*pos, rect, pixels_per_point),
+                    mods: current_mods,
+                    time_ms,
+                });
+            } else if *inside {
+                *inside = false;
+                out.push(InputEvent::PointerLeave);
+            }
+        }
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        } => {
+            let within = rect.contains(*pos);
+            if !within && !*capture {
+                return;
+            }
+            let Some(button) = map_button(*button) else {
+                return;
+            };
+            let point = map_pos(*pos, rect, pixels_per_point);
+            let mods = map_modifiers(*modifiers);
+            if *pressed {
+                if within {
+                    *inside = true;
+                }
+                *capture = true;
+                out.push(InputEvent::PointerDown {
+                    id: 0,
+                    kind: PointerKind::Mouse,
+                    pos: point,
+                    button,
+                    mods,
+                    time_ms,
+                });
+            } else {
+                *capture = false;
+                out.push(InputEvent::PointerUp {
+                    id: 0,
+                    kind: PointerKind::Mouse,
+                    pos: point,
+                    button,
+                    mods,
+                    time_ms,
+                });
+            }
+        }
+        egui::Event::PointerGone => {
+            *inside = false;
+            if *capture {
+                *capture = false;
+                out.push(InputEvent::PointerCancel { id: 0 });
+            } else {
+                out.push(InputEvent::PointerLeave);
+            }
+        }
+        egui::Event::MouseWheel {
+            unit,
+            delta,
+            modifiers,
+            ..
+        } => {
+            if let Some(pos) = pointer.filter(|pos| rect.contains(*pos)) {
+                out.push(InputEvent::Wheel {
+                    pos: map_pos(pos, rect, pixels_per_point),
+                    delta: map_wheel(*unit, *delta),
+                    mods: map_modifiers(*modifiers),
+                });
+            }
+        }
+        egui::Event::Zoom(scale) => {
+            if let Some(pos) = pointer.filter(|pos| rect.contains(*pos)) {
+                out.push(InputEvent::Pinch {
+                    phase: GesturePhase::Update,
+                    center: map_pos(pos, rect, pixels_per_point),
+                    scale: *scale,
+                });
+            }
+        }
+        egui::Event::Key {
+            key,
+            pressed,
+            modifiers,
+            ..
+        } => {
+            if let Some(key) = map_key(*key) {
+                out.push(InputEvent::Key {
+                    key,
+                    pressed: *pressed,
+                    mods: map_modifiers(*modifiers),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn map_pos(pos: egui::Pos2, rect: egui::Rect, pixels_per_point: f32) -> PointCss {
+    PointCss {
+        x: (pos.x - rect.min.x) * pixels_per_point,
+        y: (pos.y - rect.min.y) * pixels_per_point,
+    }
+}
+
+fn map_modifiers(mods: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: mods.shift,
+        ctrl: mods.ctrl,
+        alt: mods.alt,
+        meta: mods.command,
+    }
+}
+
+fn map_button(button: egui::PointerButton) -> Option<Button> {
+    match button {
+        egui::PointerButton::Primary => Some(Button::Left),
+        egui::PointerButton::Secondary => Some(Button::Right),
+        egui::PointerButton::Middle => Some(Button::Middle),
+        egui::PointerButton::Extra1 | egui::PointerButton::Extra2 => None,
+    }
+}
+
+fn map_key(key: egui::Key) -> Option<EngineKey> {
+    match key {
+        egui::Key::ArrowLeft => Some(EngineKey::ArrowLeft),
+        egui::Key::ArrowRight => Some(EngineKey::ArrowRight),
+        egui::Key::ArrowUp => Some(EngineKey::ArrowUp),
+        egui::Key::ArrowDown => Some(EngineKey::ArrowDown),
+        egui::Key::Home => Some(EngineKey::Home),
+        egui::Key::End => Some(EngineKey::End),
+        egui::Key::Escape => Some(EngineKey::Escape),
+        egui::Key::Delete => Some(EngineKey::Delete),
+        egui::Key::Enter => Some(EngineKey::Enter),
+        _ => None,
+    }
+}
+
+/// `egui` scroll deltas point in the content direction; the engine's wheel
+/// convention is DOM-like (positive y scrolls down).
+fn map_wheel(unit: egui::MouseWheelUnit, delta: egui::Vec2) -> WheelDelta {
+    match unit {
+        egui::MouseWheelUnit::Point => WheelDelta::Pixels {
+            x: Css(delta.x),
+            y: Css(-delta.y),
+        },
+        egui::MouseWheelUnit::Line => WheelDelta::Lines {
+            x: delta.x,
+            y: -delta.y,
+        },
+        egui::MouseWheelUnit::Page => WheelDelta::Lines {
+            x: delta.x * 10.0,
+            y: -delta.y * 10.0,
+        },
+    }
+}
+
+fn apply_cursor(ctx: &egui::Context, cursor: CursorIcon) {
+    ctx.set_cursor_icon(match cursor {
+        CursorIcon::Default => egui::CursorIcon::Default,
+        CursorIcon::Crosshair => egui::CursorIcon::Crosshair,
+        CursorIcon::Grab => egui::CursorIcon::Grab,
+        CursorIcon::Grabbing => egui::CursorIcon::Grabbing,
+        CursorIcon::EwResize => egui::CursorIcon::ResizeHorizontal,
+        CursorIcon::NsResize => egui::CursorIcon::ResizeVertical,
+        CursorIcon::Pointer => egui::CursorIcon::PointingHand,
+        CursorIcon::Move => egui::CursorIcon::Move,
+        _ => egui::CursorIcon::Default,
+    });
 }
 
 /// Applies one command line and stores its human-readable outcome in `status`.
@@ -639,6 +896,8 @@ mod tests {
             texture: None,
             rendered: None,
             quit_requested: false,
+            chart_capture: false,
+            chart_pointer_inside: false,
         };
         let ctx = egui::Context::default();
         let raw_input = || egui::RawInput {
@@ -728,5 +987,245 @@ mod tests {
 
         assert!(!copy_requested(&[egui::Event::Paste("x".to_owned())]));
         assert!(copy_requested(&[egui::Event::Copy]));
+    }
+
+    fn chart_rect() -> egui::Rect {
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0))
+    }
+
+    fn test_app() -> VvvApp {
+        VvvApp {
+            core: CoreState::new(),
+            prompt: CommandPrompt::new(),
+            status: String::new(),
+            renderer: ChartRenderer::cpu(),
+            texture: None,
+            rendered: None,
+            quit_requested: false,
+            chart_capture: false,
+            chart_pointer_inside: false,
+        }
+    }
+
+    #[test]
+    fn wheel_mapping_negates_vertical_delta() {
+        assert_eq!(
+            map_wheel(egui::MouseWheelUnit::Line, egui::vec2(1.0, 2.0)),
+            WheelDelta::Lines { x: 1.0, y: -2.0 }
+        );
+        assert_eq!(
+            map_wheel(egui::MouseWheelUnit::Point, egui::vec2(3.0, -4.0)),
+            WheelDelta::Pixels {
+                x: Css(3.0),
+                y: Css(4.0)
+            }
+        );
+    }
+
+    #[test]
+    fn modifiers_map_command_to_meta() {
+        let mods = egui::Modifiers {
+            alt: true,
+            ctrl: true,
+            shift: true,
+            mac_cmd: false,
+            command: true,
+        };
+        assert_eq!(
+            map_modifiers(mods),
+            Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: true,
+                meta: true,
+            }
+        );
+    }
+
+    #[test]
+    fn navigation_keys_map_to_engine_keys() {
+        assert_eq!(map_key(egui::Key::ArrowLeft), Some(EngineKey::ArrowLeft));
+        assert_eq!(map_key(egui::Key::ArrowRight), Some(EngineKey::ArrowRight));
+        assert_eq!(map_key(egui::Key::ArrowUp), Some(EngineKey::ArrowUp));
+        assert_eq!(map_key(egui::Key::ArrowDown), Some(EngineKey::ArrowDown));
+        assert_eq!(map_key(egui::Key::Home), Some(EngineKey::Home));
+        assert_eq!(map_key(egui::Key::End), Some(EngineKey::End));
+        assert_eq!(map_key(egui::Key::Space), None);
+    }
+
+    #[test]
+    fn chart_capture_keeps_dragging_outside() {
+        let rect = chart_rect();
+        let mut capture = false;
+        let mut inside = false;
+        let mut out = Vec::new();
+
+        map_chart_event(
+            &egui::Event::PointerButton {
+                pos: egui::pos2(10.0, 10.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+            rect,
+            1.0,
+            0.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(capture);
+        assert!(matches!(out.as_slice(), [InputEvent::PointerDown { .. }]));
+
+        out.clear();
+        map_chart_event(
+            &egui::Event::PointerMoved(egui::pos2(200.0, 200.0)),
+            rect,
+            1.0,
+            1.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(capture);
+        assert!(matches!(out.as_slice(), [InputEvent::PointerMove { .. }]));
+
+        out.clear();
+        map_chart_event(
+            &egui::Event::PointerButton {
+                pos: egui::pos2(200.0, 200.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            },
+            rect,
+            1.0,
+            2.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(!capture);
+        assert!(matches!(out.as_slice(), [InputEvent::PointerUp { .. }]));
+    }
+
+    #[test]
+    fn pointer_leave_is_sent_once_after_leaving_the_chart() {
+        let rect = chart_rect();
+        let mut capture = false;
+        let mut inside = false;
+        let mut out = Vec::new();
+
+        map_chart_event(
+            &egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            rect,
+            1.0,
+            0.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(inside);
+
+        out.clear();
+        map_chart_event(
+            &egui::Event::PointerMoved(egui::pos2(200.0, 200.0)),
+            rect,
+            1.0,
+            1.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(!inside);
+        assert!(matches!(out.as_slice(), [InputEvent::PointerLeave]));
+
+        out.clear();
+        map_chart_event(
+            &egui::Event::PointerMoved(egui::pos2(220.0, 220.0)),
+            rect,
+            1.0,
+            2.0,
+            Modifiers::default(),
+            None,
+            &mut capture,
+            &mut inside,
+            &mut out,
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn prompt_focus_blocks_chart_input() {
+        let mut app = test_app();
+        app.prompt.activate();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::ArrowLeft,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+                egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            ],
+            ..egui::RawInput::default()
+        };
+
+        let mut collected = Vec::new();
+        let mut output = ctx.run_ui(raw, |ui| {
+            collected = app.collect_chart_events(ui.ctx(), chart_rect(), 1.0);
+        });
+        output.textures_delta.clear();
+        assert!(collected.is_empty());
+    }
+
+    #[test]
+    fn chart_events_reach_the_engine_when_the_prompt_is_closed() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::ArrowLeft,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+                egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            ],
+            ..egui::RawInput::default()
+        };
+
+        let mut collected = Vec::new();
+        let mut output = ctx.run_ui(raw, |ui| {
+            collected = app.collect_chart_events(ui.ctx(), chart_rect(), 1.0);
+        });
+        output.textures_delta.clear();
+        assert!(collected.iter().any(|event| matches!(
+            event,
+            InputEvent::Key {
+                key: EngineKey::ArrowLeft,
+                ..
+            }
+        )));
+        assert!(
+            collected
+                .iter()
+                .any(|event| matches!(event, InputEvent::PointerMove { .. }))
+        );
     }
 }

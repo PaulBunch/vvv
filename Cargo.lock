@@ -2832,6 +2832,7 @@ name = "vvv-ui"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "ferrochart-core",
  "vvv-chart",
  "vvv-core",
 ]

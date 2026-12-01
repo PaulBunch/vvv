@@ -24,6 +24,7 @@
 use std::fmt;
 
 use ferrochart_core::chart::ChartDataView;
+use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_plot::Plot;
@@ -112,37 +113,73 @@ impl ChartRenderer {
         }
     }
 
-    /// Renders `series` on the continuous X axis with real numeric or timestamp
-    /// values.
+    /// Resizes the target and installs the series when `data_revision`
+    /// changes.
     ///
-    /// Mark data is rebuilt only when `data_revision` changes; a viewport-only
-    /// change calls `Plot::set_view`. An empty series renders an empty plot.
+    /// Mark data is rebuilt only on a new dataset; the viewport is applied
+    /// separately by [`apply_core_view`](Self::apply_core_view).
     ///
     /// # Errors
     ///
-    /// A [`RenderError`] if the plot rejects the data or the viewport, or the
-    /// backend cannot draw the frame.
-    pub fn render_plot(
+    /// A [`RenderError`] if the plot rejects the data.
+    pub fn prepare_plot(
         &mut self,
         series: &Series,
-        viewport: Viewport,
         data_revision: u64,
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
-        if series.is_empty() {
-            return self.render_empty(width, height);
-        }
-
         self.plot.resize(width, height);
         self.plot
             .set_data(series, data_revision)
             .map_err(|_| RenderError::Backend("plot rejected the data"))?;
+        Ok(())
+    }
+
+    /// Applies the core desired viewport once per `revision`.
+    ///
+    /// Interactive pan/zoom changes only the plot's live view; the UI reads it
+    /// back with [`take_engine_view`](Self::take_engine_view).
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the plot rejects the viewport.
+    pub fn apply_core_view(
+        &mut self,
+        viewport: Viewport,
+        revision: u64,
+    ) -> Result<(), RenderError> {
         self.plot
-            .set_view(viewport)
-            .map_err(|_| RenderError::Backend("plot rejected the viewport"))?;
+            .apply_core_view(viewport, revision)
+            .map(|_| ())
+            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
+    }
+
+    /// Forwards a host input event to the plot.
+    pub fn handle_input(&mut self, event: InputEvent) -> InputResult {
+        self.plot.handle_input(event)
+    }
+
+    /// The live viewport when interaction changed it since the last sync.
+    pub fn take_engine_view(&mut self) -> Option<Viewport> {
+        self.plot.take_engine_view()
+    }
+
+    /// Whether the plot has pending redraw work (input or kinetic panning).
+    #[must_use]
+    pub fn needs_redraw(&self) -> bool {
+        self.plot.needs_redraw()
+    }
+
+    /// Builds and draws a frame. `now_ms` drives kinetic panning and must use
+    /// the same clock as the input events' `time_ms`.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the backend cannot draw the frame.
+    pub fn render_frame(&mut self, now_ms: f64) -> Result<(), RenderError> {
         let plot = self.plot.plot_mut();
-        draw_plot(plot, 0.0, &mut self.backend)
+        draw_plot(plot, now_ms, &mut self.backend)
     }
 
     /// Renders an empty plot (axes and background, no series) at the given
@@ -157,8 +194,7 @@ impl ChartRenderer {
     pub fn render_empty(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
         self.plot.clear();
         self.plot.resize(width, height);
-        let plot = self.plot.plot_mut();
-        draw_plot(plot, 0.0, &mut self.backend)
+        self.render_frame(0.0)
     }
 
     /// Size of the last rendered frame in physical pixels.
@@ -233,6 +269,8 @@ fn draw<R: BackendRenderer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferrochart_core::geom::PointCss;
+    use ferrochart_core::interaction::{Modifiers, WheelDelta};
     use vvv_core::{AxisKind, KeyKind, Point};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -281,7 +319,9 @@ mod tests {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
         assert_eq!(renderer.backend(), Backend::Cpu);
-        renderer.render_plot(&series, FULL, 1, 320, 200)?;
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
 
@@ -300,7 +340,9 @@ mod tests {
         let _guard = gpu_lock();
         let series = sample_series();
         let mut renderer = ChartRenderer::new();
-        renderer.render_plot(&series, FULL, 1, 320, 200)?;
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
         eprintln!("automatic renderer backend: {:?}", renderer.backend());
         assert_frame(&renderer)
     }
@@ -313,7 +355,9 @@ mod tests {
         if renderer.backend() != Backend::Wgpu {
             return Ok(());
         }
-        renderer.render_plot(&series, FULL, 1, 320, 200)?;
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
 
@@ -325,7 +369,9 @@ mod tests {
         renderer.render_empty(320, 200)?;
         let empty = renderer.rgba()?;
 
-        renderer.render_plot(&series, FULL, 1, 320, 200)?;
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
         let full = renderer.rgba()?;
         assert_ne!(empty, full, "series replayed the cached empty frame");
 
@@ -335,7 +381,8 @@ mod tests {
             ..FULL
         };
         // Same data revision: only the view moves.
-        renderer.render_plot(&series, zoomed, 1, 320, 200)?;
+        renderer.apply_core_view(zoomed, 2)?;
+        renderer.render_frame(16.0)?;
         assert_ne!(full, renderer.rgba()?, "viewport replayed the cached frame");
         Ok(())
     }
@@ -357,7 +404,30 @@ mod tests {
             y_max: 1.1,
         };
         let mut renderer = ChartRenderer::cpu();
-        renderer.render_plot(&series, viewport, 1, 320, 200)?;
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(viewport, 1)?;
+        renderer.render_frame(0.0)?;
         assert_frame(&renderer)
+    }
+
+    #[test]
+    fn wheel_input_zooms_the_live_view() -> TestResult {
+        let series = sample_series();
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
+
+        let result = renderer.handle_input(InputEvent::Wheel {
+            pos: PointCss { x: 160.0, y: 100.0 },
+            delta: WheelDelta::Lines { x: 0.0, y: -1.0 },
+            mods: Modifiers::default(),
+        });
+        assert!(result.consumed);
+
+        renderer.render_frame(16.0)?;
+        let live = renderer.take_engine_view().ok_or("view did not change")?;
+        assert!(live.x_max - live.x_min < FULL.x_max - FULL.x_min);
+        Ok(())
     }
 }

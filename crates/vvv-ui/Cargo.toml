@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 vvv-core.workspace = true
 vvv-chart.workspace = true
+ferrochart-core.workspace = true
 eframe.workspace = true
 
 [lints]

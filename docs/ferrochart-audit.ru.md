@@ -272,7 +272,7 @@ vvv-core
 | Вендоринг `ferrochart-plot`                     | `(выполнено)`                   |
 | Типизированные якоря и `AxisKind` в `vvv-core`  | `(выполнено)` — Stage 1, task 1.1 |
 | `PlotView`, `set_data` один раз, удаление `ChartViewport`/`summary`/`visible_span` | `(выполнено)` — Stage 1, task 1.2 |
-| Передача ввода в `handle_input`, `InputResult.cursor`, отказ от ручного zoom/pan   | `(открыто)` — Stage 1, task 1.3 |
+| Передача ввода в `handle_input`, `InputResult.cursor`, отказ от ручного zoom/pan   | `(выполнено)` — Stage 1, task 1.3 |
 | Аннотации через `RuleOptions`/`LabelOptions`    | `(открыто)` — Stage 1, task 1.4 |
 | Децимация и производительность на больших рядах | `(открыто)` — Stage 1, task 1.5 |
 | Zero-copy `egui_wgpu::CallbackTrait`            | `(открыто)` — Stage 1, task 1.6 |

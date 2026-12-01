@@ -256,6 +256,7 @@ pub struct CoreState {
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
+    pub(crate) viewport_revision: u64,
 }
 
 impl CoreState {
@@ -314,9 +315,31 @@ impl CoreState {
     }
 
     /// The current logical viewport.
+    ///
+    /// This is the desired/persisted viewport. Interactive pan/zoom updates it
+    /// through [`record_engine_viewport`](Self::record_engine_viewport) without
+    /// bumping [`viewport_revision`](Self::viewport_revision).
     #[must_use]
     pub fn viewport(&self) -> Viewport {
         self.viewport
+    }
+
+    /// Monotonic counter bumped only when a command changes the desired
+    /// viewport (`open`, `range`, `zoom`, `pan`, `reset`, session load).
+    ///
+    /// The UI applies the core viewport to the plot once per revision; engine
+    /// pan/zoom does not bump it.
+    #[must_use]
+    pub fn viewport_revision(&self) -> u64 {
+        self.viewport_revision
+    }
+
+    /// Stores the live viewport reported by the chart engine.
+    ///
+    /// Deliberately does not bump `viewport_revision` (no echo back into the
+    /// plot) or `generation` (the texture already shows this view).
+    pub fn record_engine_viewport(&mut self, viewport: Viewport) {
+        self.viewport = viewport;
     }
 
     /// Monotonic counter bumped after every successfully executed command.
@@ -362,6 +385,7 @@ mod tests {
         assert_eq!(state.viewport(), Viewport::default());
         assert_eq!(state.generation(), 0);
         assert_eq!(state.data_generation(), 0);
+        assert_eq!(state.viewport_revision(), 0);
     }
 
     #[test]

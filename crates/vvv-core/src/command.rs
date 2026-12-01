@@ -464,6 +464,7 @@ impl CoreState {
         self.series_count = 1;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
+        self.touch_viewport();
         self.annotations.clear();
         Ok(CommandOutput::with_effects(
             format!("opened {}", path.display()),
@@ -497,6 +498,7 @@ impl CoreState {
     fn command_load_session(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         let path = PathBuf::from(required_arg(command, 0, "<path>")?);
         self.session_path = Some(path.clone());
+        self.touch_viewport();
         // shortcut: session deserialization lands with the session format.
         Ok(CommandOutput::new(format!(
             "load-session: session path set to {}",
@@ -514,6 +516,7 @@ impl CoreState {
         }
         self.viewport.x_min = x_min;
         self.viewport.x_max = x_max;
+        self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!("range set to [{x_min}, {x_max}]"),
             Effects {
@@ -534,6 +537,7 @@ impl CoreState {
         let half_span = (self.viewport.x_max - self.viewport.x_min) / factor / 2.0;
         self.viewport.x_min = center - half_span;
         self.viewport.x_max = center + half_span;
+        self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!(
                 "zoom {factor} applied; range [{}, {}]",
@@ -557,6 +561,7 @@ impl CoreState {
         self.viewport.x_max += dx;
         self.viewport.y_min += dy;
         self.viewport.y_max += dy;
+        self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!("panned by dx={dx} dy={dy}"),
             Effects {
@@ -568,6 +573,7 @@ impl CoreState {
 
     fn command_reset(&mut self) -> Result<CommandOutput, CommandError> {
         self.viewport = self.data_range().map_or_else(Viewport::default, fitted);
+        self.touch_viewport();
         Ok(CommandOutput::with_effects(
             "viewport reset".to_string(),
             Effects {
@@ -684,6 +690,10 @@ impl CoreState {
             Some(KeyKind::Category) => Anchor::Category(x.to_string()),
             Some(KeyKind::Number) | None => Anchor::Continuous(x),
         }
+    }
+
+    fn touch_viewport(&mut self) {
+        self.viewport_revision = self.viewport_revision.wrapping_add(1);
     }
 
     fn command_help(&self, command: &Command) -> Result<CommandOutput, CommandError> {
@@ -960,6 +970,43 @@ mod tests {
 
         state.execute(&open_command(&fixture("timestamp.csv")))?;
         assert_eq!(state.data_generation(), opened + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn viewport_revision_tracks_desired_viewport_only() -> TestResult {
+        let mut state = CoreState::new();
+        assert_eq!(state.viewport_revision(), 0);
+
+        state.execute(&open_command(&fixture("simple.csv")))?;
+        assert_eq!(state.viewport_revision(), 1);
+
+        state.execute("vline 1")?;
+        state.execute("status")?;
+        assert_eq!(state.viewport_revision(), 1);
+
+        state.execute("range 0 1")?;
+        assert_eq!(state.viewport_revision(), 2);
+        state.execute("zoom 2")?;
+        assert_eq!(state.viewport_revision(), 3);
+        state.execute("pan 1")?;
+        assert_eq!(state.viewport_revision(), 4);
+        state.execute("reset")?;
+        assert_eq!(state.viewport_revision(), 5);
+        state.execute("load-session saved.session.json")?;
+        assert_eq!(state.viewport_revision(), 6);
+
+        let generation = state.generation();
+        let live = Viewport {
+            x_min: 11.0,
+            x_max: 22.0,
+            y_min: -1.0,
+            y_max: 1.0,
+        };
+        state.record_engine_viewport(live);
+        assert_eq!(state.viewport(), live);
+        assert_eq!(state.viewport_revision(), 6);
+        assert_eq!(state.generation(), generation);
         Ok(())
     }
 

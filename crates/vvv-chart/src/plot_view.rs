@@ -8,9 +8,12 @@
 //! redraws on pan/zoom do not allocate new `MarkData`.
 
 use ferrochart_core::Error;
+use ferrochart_core::frame::Invalidation;
 use ferrochart_core::geom::SizeCss;
-use ferrochart_plot::PlotOptions;
-use ferrochart_plot::{AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot};
+use ferrochart_core::interaction::{InputEvent, InputResult};
+use ferrochart_plot::{
+    AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions,
+};
 use vvv_core::{AxisKind, KeyKind, Series, Viewport};
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
@@ -19,7 +22,10 @@ pub struct PlotView {
     plot: Plot,
     mark: Option<MarkId>,
     data_revision: Option<u64>,
-    view: Option<Viewport>,
+    /// Core viewport revision already applied to the plot.
+    applied_revision: Option<u64>,
+    /// Core viewport matching the last applied or read-back live view.
+    synced_view: Option<Viewport>,
     /// Core timestamps are Unix seconds; `Plot` date axes expect UTC ms.
     x_scale: f64,
 }
@@ -35,10 +41,14 @@ impl PlotView {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            plot: Plot::new(PlotOptions::default()),
+            plot: Plot::new(PlotOptions {
+                crosshair: true,
+                ..PlotOptions::default()
+            }),
             mark: None,
             data_revision: None,
-            view: None,
+            applied_revision: None,
+            synced_view: None,
             x_scale: 1.0,
         }
     }
@@ -90,18 +100,22 @@ impl PlotView {
         self.plot.set_data(id, MarkData::xy(x, y))?;
         self.data_revision = Some(revision);
         // The axis reset above dropped the explicit view.
-        self.view = None;
+        self.applied_revision = None;
+        self.synced_view = None;
         Ok(true)
     }
 
-    /// Shows `viewport`; no-op when the viewport is unchanged.
+    /// Applies the core desired viewport once per `revision`.
+    ///
+    /// Returns whether the plot view was moved. Commands bump the core
+    /// revision; interactive pan/zoom bumps only the plot's live view.
     ///
     /// # Errors
     ///
     /// A [`ferrochart_core::Error`] if the viewport is not finite and increasing.
-    pub fn set_view(&mut self, viewport: Viewport) -> Result<(), Error> {
-        if self.view == Some(viewport) {
-            return Ok(());
+    pub fn apply_core_view(&mut self, viewport: Viewport, revision: u64) -> Result<bool, Error> {
+        if self.applied_revision == Some(revision) {
+            return Ok(false);
         }
         self.plot.set_view(
             AxisId::X,
@@ -110,8 +124,47 @@ impl PlotView {
         )?;
         self.plot
             .set_view(AxisId::Right, viewport.y_min, viewport.y_max)?;
-        self.view = Some(viewport);
-        Ok(())
+        self.applied_revision = Some(revision);
+        self.synced_view = Some(viewport);
+        Ok(true)
+    }
+
+    /// The live viewport, translated from `Plot` units back to core units.
+    #[must_use]
+    pub fn live_view(&self) -> Viewport {
+        let (x_min, x_max) = self.plot.view(AxisId::X);
+        let (y_min, y_max) = self.plot.view(AxisId::Right);
+        Viewport {
+            x_min: x_min / self.x_scale,
+            x_max: x_max / self.x_scale,
+            y_min,
+            y_max,
+        }
+    }
+
+    /// Returns the live viewport when it differs from the last synced one.
+    ///
+    /// The UI writes the returned value into the core without bumping the
+    /// desired-viewport revision, so it is not applied back to the plot.
+    pub fn take_engine_view(&mut self) -> Option<Viewport> {
+        self.mark?;
+        let live = self.live_view();
+        if self.synced_view == Some(live) {
+            return None;
+        }
+        self.synced_view = Some(live);
+        Some(live)
+    }
+
+    /// Forwards a host event to the plot.
+    pub fn handle_input(&mut self, event: InputEvent) -> InputResult {
+        self.plot.handle_input(event)
+    }
+
+    /// Whether the plot has pending redraw work (input, kinetic, data).
+    #[must_use]
+    pub fn needs_redraw(&self) -> bool {
+        self.plot.needs_redraw() != Invalidation::None
     }
 
     /// Removes the mark and restores default axes, keeping the `Plot` itself.
@@ -123,7 +176,8 @@ impl PlotView {
             let _ = self.plot.set_axis(AxisId::X, AxisOptions::default());
             self.x_scale = 1.0;
         }
-        self.view = None;
+        self.applied_revision = None;
+        self.synced_view = None;
     }
 
     /// Resizes the plot; CSS pixels equal physical pixels (device ratio 1).
@@ -185,15 +239,28 @@ mod tests {
         assert!(view.set_data(&series, 1)?);
         assert!(!view.set_data(&series, 1)?);
 
-        for viewport in [
-            full(),
+        assert!(view.apply_core_view(full(), 1)?);
+        assert!(!view.apply_core_view(
             Viewport {
                 x_min: 10.0,
                 x_max: 20.0,
                 ..full()
             },
+            1
+        )?);
+
+        for (revision, viewport) in [
+            (2, full()),
+            (
+                3,
+                Viewport {
+                    x_min: 10.0,
+                    x_max: 20.0,
+                    ..full()
+                },
+            ),
         ] {
-            view.set_view(viewport)?;
+            view.apply_core_view(viewport, revision)?;
             assert!(!view.set_data(&series, 1)?);
         }
         assert!(view.set_data(&series, 2)?);
@@ -206,15 +273,40 @@ mod tests {
         let mut view = PlotView::new();
         view.set_data(&series, 1)?;
 
-        view.set_view(full())?;
+        view.apply_core_view(full(), 1)?;
         assert_eq!(view.plot().view(AxisId::X), (0.0, 63.0));
 
-        view.set_view(Viewport {
-            x_min: 10.0,
-            x_max: 20.0,
-            ..full()
-        })?;
+        view.apply_core_view(
+            Viewport {
+                x_min: 10.0,
+                x_max: 20.0,
+                ..full()
+            },
+            2,
+        )?;
         assert_eq!(view.plot().view(AxisId::X), (10.0, 20.0));
+        Ok(())
+    }
+
+    #[test]
+    fn engine_view_is_read_back_once() -> TestResult {
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.set_data(&series, 1)?;
+        view.apply_core_view(full(), 1)?;
+        assert_eq!(view.take_engine_view(), None);
+
+        // Simulate an interactive pan inside the engine.
+        view.plot_mut().set_view(AxisId::X, 5.0, 12.0)?;
+        assert_eq!(
+            view.take_engine_view(),
+            Some(Viewport {
+                x_min: 5.0,
+                x_max: 12.0,
+                ..full()
+            })
+        );
+        assert_eq!(view.take_engine_view(), None);
         Ok(())
     }
 
@@ -240,12 +332,15 @@ mod tests {
             AxisFormat::Date { utc_offset_min: 0 }
         );
 
-        view.set_view(Viewport {
-            x_min: seconds,
-            x_max: seconds + 86_400.0,
-            y_min: 0.0,
-            y_max: 3.0,
-        })?;
+        view.apply_core_view(
+            Viewport {
+                x_min: seconds,
+                x_max: seconds + 86_400.0,
+                y_min: 0.0,
+                y_max: 3.0,
+            },
+            1,
+        )?;
         assert_eq!(
             view.plot().view(AxisId::X),
             (seconds * 1000.0, (seconds + 86_400.0) * 1000.0)
