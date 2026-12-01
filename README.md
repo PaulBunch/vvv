@@ -25,15 +25,19 @@ Priority is to build on existing open-source components (such as the chart engin
 - **Extensible geometry:** treat market candlesticks as an important special case within a general axis and series model.
 - **Command-driven & agent-ready:** core operations share a unified command surface across terminal CLI, an in-GUI command prompt, and future MCP—never locked inside GUI-only workflows.
 
-## Structure
+## Project map
 
-- `docs/` — project documentation
-  - [spec.md](docs/spec.md) — functional requirements and axis model
-  - [architecture.md](docs/architecture.md) — high-level layers and data flow
-  - [commands.md](docs/commands.md) — command grammar and Stage 1 catalog
-  - [command-bar-ui.md](docs/command-bar-ui.md) — in-GUI command bar UI/UX
-- [ROADMAP.md](ROADMAP.md) — development stages and current progress
-- [AGENTS.md](AGENTS.md) — engineering guidelines and constraints for coding agents
+- [`crates/`](crates/) — first-party workspace: domain core, chart layer, `egui` shell and the single binary.
+- [`vendor/`](vendor/) — pinned upstream slices of the FerroChart chart/render engine; attribution is recorded in [`NOTICE`](NOTICE).
+- [`docs/`](docs/) — long-form documentation:
+  - [spec.md](docs/spec.md) — requirements and axis model
+  - [architecture.md](docs/architecture.md) — layers, data flow and engine boundaries
+  - [commands.md](docs/commands.md) — command grammar and catalog
+  - [command-bar-ui.md](docs/command-bar-ui.md) — in-GUI command bar behavior
+- [ROADMAP.md](ROADMAP.md) — stages, current progress and next work
+- [AGENTS.md](AGENTS.md) — engineering rules for contributors and coding agents
+
+Research notes and atomic task checklists live inside `docs/`; start with the documents above.
 
 ## Status
 
