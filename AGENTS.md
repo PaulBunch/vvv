@@ -109,3 +109,4 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
   - Prefer short, lowercase scopes matching the affected crate or subsystem (e.g., `core`, `chart`, `ui`, `app`, `csv`, `command`, `vendor`, `workspace`, `docs`, `license`), or omit the scope for cross-cutting changes.
   - For non-trivial commits, include a concise bulleted body summarizing the concrete changes (`- ...`).
 - Core documentation (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`, etc.) is in English; secondary/research docs (`docs/*.ru.md`) may remain in Russian with clear `(RU)` links.
+- Reply to the user in the same language as their prompt.
