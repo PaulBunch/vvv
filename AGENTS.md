@@ -26,9 +26,11 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 
 ## Commands
 
-- Check: `cargo check --workspace`
-- Test: `cargo test --workspace`
-- Clippy: `cargo clippy --workspace --all-targets -- -D warnings` (after non-trivial changes)
+This workspace may live on NTFS/FAT/exFAT mounts, where Cargo's incremental cache is unreliable. Prefix workspace check/test/clippy commands with `CARGO_INCREMENTAL=0` (as shown) to avoid stale-cache build failures and repeated retries. Release builds do not use incremental compilation by default.
+
+- Check: `CARGO_INCREMENTAL=0 cargo check --workspace`
+- Test: `CARGO_INCREMENTAL=0 cargo test --workspace`
+- Clippy: `CARGO_INCREMENTAL=0 cargo clippy --workspace --all-targets -- -D warnings` (after non-trivial changes)
 - Release build: `cargo build --release -p vvv-app`
 
 ## Architecture Constraints
