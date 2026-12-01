@@ -627,6 +627,74 @@ mod tests {
     }
 
     #[test]
+    fn chart_panel_redraws_after_open() {
+        let mut app = VvvApp {
+            core: CoreState::new(),
+            prompt: CommandPrompt::new(),
+            status: String::new(),
+            renderer: ChartRenderer::new(),
+            texture: None,
+            rendered: None,
+            quit_requested: false,
+        };
+        let ctx = egui::Context::default();
+        let raw_input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        // First frame: no dataset, so the chart is empty.
+        let mut first = ctx.run_ui(raw_input(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.handle_chart_input(&ctx);
+            app.bottom_panel(ui, &ctx);
+            app.chart_panel(ui);
+        });
+        first.textures_delta.clear();
+        assert!(app.texture.is_some(), "empty chart texture missing");
+
+        // `:open` in the command bar, then the next frame must show the series.
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+        assert!(app.core.execute(&format!("open {}", quote(&path))).is_ok());
+        let mut second = ctx.run_ui(raw_input(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.handle_chart_input(&ctx);
+            app.bottom_panel(ui, &ctx);
+            app.chart_panel(ui);
+        });
+
+        let texture = app.texture.as_ref().expect("chart texture");
+        let deltas = second
+            .textures_delta
+            .set
+            .get(&texture.id())
+            .expect("texture upload");
+        let image = deltas.last().expect("image delta");
+        assert!(
+            image.image.size()[0] > 100 && image.image.size()[1] > 100,
+            "chart texture is too small: {:?}",
+            image.image.size()
+        );
+        let egui::ImageData::Color(color) = &image.image;
+        let blue = color
+            .pixels
+            .iter()
+            .filter(|p| p.b() as i32 > p.r() as i32 + 40 && p.b() > 120)
+            .count();
+        assert!(blue > 0, "chart texture has no series pixels");
+
+        let painted = second.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Mesh(mesh)
+                if mesh.texture_id == texture.id() && mesh.vertices.len() == 4)
+        });
+        assert!(painted, "chart texture is not painted");
+        second.textures_delta.clear();
+    }
+
+    #[test]
     fn status_clipboard_text_includes_status_and_context() {
         let core = CoreState::new();
         let ready = status_clipboard_text("", &core);

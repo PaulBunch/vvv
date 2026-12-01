@@ -40,6 +40,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 ## Architecture Constraints
 
 - **Chart engine is stateless w.r.t. files and history:** it receives a prepared series slice + viewport and only renders / navigates (pan, zoom, LOD).
+- **One `Chart` per `ChartRenderer`:** create the chart once and update its series/viewport across frames instead of rebuilding it. The vendored GPU backend caches background/main layers by frame layer revisions; a fresh `Chart` restarts them, so the cache looks valid and replays stale pixels (blank chart).
 - **Domain Core is the single source of truth:** owns CSV (later Parquet/cache) parsing, explicit axis model (`continuous X`, `discrete/indexed X`, `X–Y`, `categorical X`), series presentation, logical-coordinate annotations, and sessions.
 - **Logical domain coordinates for all markup:** annotations must survive pan/zoom, resolution changes, and prepending historical data (on discrete axes, anchor to the underlying domain key/timestamp, never pixels or fragile row indices).
 - **UI shell (`egui`) is progressive:** chart first, panels appear as needed. Architecture must allow UI growth without rewriting core or chart layers. Command bar layout, states, and key handling: [docs/command-bar-ui.md](docs/command-bar-ui.md).

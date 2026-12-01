@@ -21,9 +21,11 @@
 //! Both backends produce the same premultiplied RGBA8 bytes for the same
 //! frame.
 
+use std::fmt;
+
 use ferrochart_core::ChartOptions;
 use ferrochart_core::chart::{Chart, SeriesData, SeriesOptions};
-use ferrochart_core::data::ValueColumns;
+use ferrochart_core::data::{SeriesId, ValueColumns};
 use ferrochart_core::frame::SeriesKind;
 use ferrochart_core::geom::SizeCss;
 use ferrochart_core::price_scale::ScaleSide;
@@ -47,9 +49,27 @@ enum BackendImpl {
 }
 
 /// Owns the selected renderer and draws chart frames with it.
-#[derive(Debug)]
 pub struct ChartRenderer {
     backend: BackendImpl,
+    /// Chart reused by [`render_series`](Self::render_series) and
+    /// [`render_empty`](Self::render_empty).
+    ///
+    /// The GPU backend caches its background and main layers by the frame's
+    /// layer revisions. A freshly built chart restarts those revisions, so
+    /// rendering a new chart every frame would make the cache look valid and
+    /// replay stale pixels; one persistent chart keeps them increasing.
+    chart: Option<Chart>,
+    series: Option<SeriesId>,
+}
+
+impl fmt::Debug for ChartRenderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChartRenderer")
+            .field("backend", &self.backend)
+            .field("has_chart", &self.chart.is_some())
+            .field("series", &self.series)
+            .finish()
+    }
 }
 
 impl Default for ChartRenderer {
@@ -71,6 +91,8 @@ impl ChartRenderer {
     pub fn cpu() -> Self {
         Self {
             backend: BackendImpl::Cpu(Box::new(CpuRenderer::new())),
+            chart: None,
+            series: None,
         }
     }
 
@@ -82,6 +104,8 @@ impl ChartRenderer {
         if prefer_gpu && let Ok(ctx) = GpuContext::headless() {
             return Self {
                 backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
+                chart: None,
+                series: None,
             };
         }
         #[cfg(target_arch = "wasm32")]
@@ -100,14 +124,17 @@ impl ChartRenderer {
 
     /// Builds the chart frame and draws it.
     ///
+    /// The caller owns `chart`; a renderer draws one chart's frames in
+    /// sequence (the GPU backend caches layers by the frame revisions). Use
+    /// [`render_series`](Self::render_series) or
+    /// [`render_empty`](Self::render_empty) when the chart belongs to the
+    /// renderer.
+    ///
     /// # Errors
     ///
     /// A [`RenderError`] if the backend cannot draw the frame.
     pub fn render(&mut self, chart: &mut Chart, now_ms: f64) -> Result<(), RenderError> {
-        match &mut self.backend {
-            BackendImpl::Wgpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
-            BackendImpl::Cpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
-        }
+        render_backend(&mut self.backend, chart, now_ms)
     }
 
     /// Renders an empty chart (axes and background, no series) at the given
@@ -120,7 +147,9 @@ impl ChartRenderer {
     ///
     /// A [`RenderError`] if the backend cannot draw the frame.
     pub fn render_empty(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
-        let mut chart = Chart::new(ChartOptions::default());
+        let chart = self
+            .chart
+            .get_or_insert_with(|| Chart::new(ChartOptions::default()));
         chart.resize(
             SizeCss {
                 w: width as f32,
@@ -128,7 +157,12 @@ impl ChartRenderer {
             },
             1.0,
         );
-        self.render(&mut chart, 0.0)
+        if let Some(id) = self.series.take() {
+            chart
+                .remove_series(id)
+                .map_err(|_| RenderError::Backend("chart rejected the series"))?;
+        }
+        render_backend(&mut self.backend, chart, 0.0)
     }
 
     /// Renders a loaded series as a line on the chart's discrete X axis, with
@@ -154,7 +188,9 @@ impl ChartRenderer {
             return self.render_empty(width, height);
         }
 
-        let mut chart = Chart::new(ChartOptions::default());
+        let chart = self
+            .chart
+            .get_or_insert_with(|| Chart::new(ChartOptions::default()));
         chart.resize(
             SizeCss {
                 w: width as f32,
@@ -162,10 +198,17 @@ impl ChartRenderer {
             },
             1.0,
         );
-        let pane = chart.main_pane();
-        let id = chart
-            .add_series(pane, SeriesKind::Line, SeriesOptions::default())
-            .map_err(|_| RenderError::Backend("chart rejected the series"))?;
+        let id = match self.series {
+            Some(id) => id,
+            None => {
+                let pane = chart.main_pane();
+                let id = chart
+                    .add_series(pane, SeriesKind::Line, SeriesOptions::default())
+                    .map_err(|_| RenderError::Backend("chart rejected the series"))?;
+                self.series = Some(id);
+                id
+            }
+        };
 
         // The engine's X axis is discrete, so point order maps to slot index.
         let time: Vec<i64> = (0..points.len() as i64).collect();
@@ -186,12 +229,13 @@ impl ChartRenderer {
             .time_scale()
             .set_visible_range(from, to)
             .map_err(|_| RenderError::Backend("chart rejected the visible range"))?;
+        let pane = chart.main_pane();
         if let Some(scale) = chart.price_scale(pane, ScaleSide::Right) {
             // An invalid Y viewport keeps the automatic scale.
             let _ = scale.set_range(viewport.y_min, viewport.y_max);
         }
 
-        self.render(&mut chart, 0.0)
+        render_backend(&mut self.backend, chart, 0.0)
     }
 
     /// Size of the last rendered frame in physical pixels.
@@ -247,6 +291,17 @@ impl BackendRenderer for CpuRenderer {
     }
 }
 
+fn render_backend(
+    backend: &mut BackendImpl,
+    chart: &mut Chart,
+    now_ms: f64,
+) -> Result<(), RenderError> {
+    match backend {
+        BackendImpl::Wgpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
+        BackendImpl::Cpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
+    }
+}
+
 fn draw<R: BackendRenderer>(
     chart: &mut Chart,
     now_ms: f64,
@@ -283,6 +338,16 @@ mod tests {
     use ferrochart_core::{Chart, ChartOptions};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// GPU device creation is serialized: several headless `wgpu` contexts
+    /// created in parallel crash some drivers.
+    static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+        GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     fn sample_chart() -> Result<Chart, ferrochart_core::Error> {
         let mut chart = Chart::new(ChartOptions::default());
@@ -338,6 +403,7 @@ mod tests {
 
     #[test]
     fn automatic_backend_renders() -> TestResult {
+        let _guard = gpu_lock();
         let mut chart = sample_chart()?;
         let mut renderer = ChartRenderer::new();
         renderer.render(&mut chart, 0.0)?;
@@ -360,6 +426,29 @@ mod tests {
         y_min: -1.1,
         y_max: 1.1,
     };
+
+    #[test]
+    fn renders_series_after_empty_and_viewport_change() -> TestResult {
+        let _guard = gpu_lock();
+        let points = sample_points();
+        let mut renderer = ChartRenderer::new();
+
+        renderer.render_empty(320, 200)?;
+        let empty = renderer.rgba()?;
+
+        renderer.render_series(&points, FULL, 320, 200)?;
+        let full = renderer.rgba()?;
+        assert_ne!(empty, full, "series replayed the cached empty frame");
+
+        let zoomed = Viewport {
+            x_min: 10.0,
+            x_max: 30.0,
+            ..FULL
+        };
+        renderer.render_series(&points, zoomed, 320, 200)?;
+        assert_ne!(full, renderer.rgba()?, "viewport replayed the cached frame");
+        Ok(())
+    }
 
     #[test]
     fn renders_series_line() -> TestResult {
