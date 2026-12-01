@@ -93,7 +93,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 
   Do not leave a new vendor tree without `VENDOR.md` and entries in both `NOTICE` and `REUSE.toml`.
 
-- Do not run `reuse lint` in sandboxed agent environments; maintain header formatting manually according to the rules above.
+- Do not run `reuse lint` in sandboxed agent environments; maintain header formatting manually according to the rules above. On local developer machines, enable the repository pre-push hook (`git config core.hooksPath .githooks`) to run `reuse lint` automatically before pushing.
 
 ## Workflow
 

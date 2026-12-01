@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Paul Bunch
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+if ! command -v reuse >/dev/null 2>&1; then
+    echo "Warning: 'reuse' is not installed or not in PATH. Skipping license lint."
+    exit 0
+fi
+
+echo "Running reuse lint..."
+reuse lint
