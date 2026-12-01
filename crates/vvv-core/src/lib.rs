@@ -11,7 +11,108 @@ pub use command::{
     catalog, find, parse,
 };
 
+use std::fmt;
 use std::path::{Path, PathBuf};
+
+/// Role of the horizontal axis for a dataset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisKind {
+    /// Continuous numeric X; intervals take space.
+    ContinuousNumeric,
+    /// Continuous date/time X; intervals take space.
+    ContinuousDateTime,
+    /// Equal-width slots indexed by a domain key (market bars, row indexes).
+    DiscreteIndexed,
+    /// Two continuous axes without a mandatory time order.
+    Xy,
+    /// Named categories without a numeric metric on the X axis.
+    Categorical,
+}
+
+impl AxisKind {
+    /// Stable token used by status output and session files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ContinuousNumeric => "continuous-numeric",
+            Self::ContinuousDateTime => "continuous-datetime",
+            Self::DiscreteIndexed => "discrete-indexed",
+            Self::Xy => "xy",
+            Self::Categorical => "categorical",
+        }
+    }
+
+    /// Parses the stable token produced by [`AxisKind::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "continuous-numeric" => Some(Self::ContinuousNumeric),
+            "continuous-datetime" => Some(Self::ContinuousDateTime),
+            "discrete-indexed" => Some(Self::DiscreteIndexed),
+            "xy" => Some(Self::Xy),
+            "categorical" => Some(Self::Categorical),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for AxisKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Type of the horizontal domain key on a discrete axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    /// Numeric key (continuous X or a numeric row index).
+    Number,
+    /// Unix timestamp in seconds, UTC.
+    Timestamp,
+    /// Named category key.
+    Category,
+}
+
+/// A typed anchor on the horizontal axis.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Anchor {
+    /// Continuous numeric X coordinate.
+    Continuous(f64),
+    /// Unix timestamp in seconds, UTC.
+    Timestamp(i64),
+    /// Category key; never a slot index.
+    Category(String),
+}
+
+impl Anchor {
+    /// Stable textual form: `x:<number>`, `t:<seconds>`, or `c:<key>`.
+    #[must_use]
+    pub fn to_token(&self) -> String {
+        match self {
+            Self::Continuous(x) => format!("x:{x}"),
+            Self::Timestamp(timestamp) => format!("t:{timestamp}"),
+            Self::Category(key) => format!("c:{key}"),
+        }
+    }
+
+    /// Parses the stable token produced by [`Anchor::to_token`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        let (prefix, rest) = token.split_once(':')?;
+        match prefix {
+            "x" => rest.parse().ok().map(Self::Continuous),
+            "t" => rest.parse().ok().map(Self::Timestamp),
+            "c" => Some(Self::Category(rest.to_string())),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Anchor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_token())
+    }
+}
 
 /// Logical 2D viewport in domain coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,14 +150,32 @@ pub struct Point {
 /// A single loaded 2D series in domain coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
+    axis_kind: AxisKind,
+    domain_key: KeyKind,
     points: Vec<Point>,
 }
 
 impl Series {
-    /// Wraps points into a series.
+    /// Wraps points into a series with an explicit axis and domain-key type.
     #[must_use]
-    pub fn new(points: Vec<Point>) -> Self {
-        Self { points }
+    pub fn new(points: Vec<Point>, axis_kind: AxisKind, domain_key: KeyKind) -> Self {
+        Self {
+            axis_kind,
+            domain_key,
+            points,
+        }
+    }
+
+    /// The role of the horizontal axis.
+    #[must_use]
+    pub fn axis_kind(&self) -> AxisKind {
+        self.axis_kind
+    }
+
+    /// The type of the horizontal domain key.
+    #[must_use]
+    pub fn domain_key(&self) -> KeyKind {
+        self.domain_key
     }
 
     /// The series points in file order.
@@ -101,10 +220,10 @@ impl Series {
 /// A user annotation anchored to logical domain coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Annotation {
-    /// Vertical marker line at domain coordinate `x`.
+    /// Vertical marker line at a typed domain anchor.
     VerticalLine {
-        /// Domain X coordinate.
-        x: f64,
+        /// Logical X anchor (never a raw row index).
+        x: Anchor,
         /// Optional label.
         label: Option<String>,
     },
@@ -117,10 +236,10 @@ pub enum Annotation {
     },
     /// Highlighted interval `[x1, x2]` on the X axis.
     Zone {
-        /// Interval start.
-        x1: f64,
-        /// Interval end.
-        x2: f64,
+        /// Interval start anchor.
+        x1: Anchor,
+        /// Interval end anchor.
+        x2: Anchor,
         /// Optional label.
         label: Option<String>,
     },
@@ -181,6 +300,18 @@ impl CoreState {
         self.series.as_ref().and_then(Series::bounds)
     }
 
+    /// Axis kind of the loaded dataset, if any.
+    #[must_use]
+    pub fn axis_kind(&self) -> Option<AxisKind> {
+        self.series.as_ref().map(Series::axis_kind)
+    }
+
+    /// Horizontal domain-key type of the loaded dataset, if any.
+    #[must_use]
+    pub fn domain_key(&self) -> Option<KeyKind> {
+        self.series.as_ref().map(Series::domain_key)
+    }
+
     /// The current logical viewport.
     #[must_use]
     pub fn viewport(&self) -> Viewport {
@@ -214,6 +345,8 @@ mod tests {
         assert_eq!(state.point_count(), 0);
         assert!(state.dataset_path().is_none());
         assert!(state.series().is_none());
+        assert!(state.axis_kind().is_none());
+        assert!(state.domain_key().is_none());
         assert!(state.data_range().is_none());
         assert!(state.annotations().is_empty());
         assert_eq!(state.viewport(), Viewport::default());
@@ -221,14 +354,47 @@ mod tests {
     }
 
     #[test]
+    fn axis_kind_round_trips_through_its_token() {
+        for kind in [
+            AxisKind::ContinuousNumeric,
+            AxisKind::ContinuousDateTime,
+            AxisKind::DiscreteIndexed,
+            AxisKind::Xy,
+            AxisKind::Categorical,
+        ] {
+            assert_eq!(AxisKind::from_token(kind.as_str()), Some(kind));
+            assert_eq!(AxisKind::from_token(&kind.to_string()), Some(kind));
+        }
+        assert_eq!(AxisKind::from_token("unknown"), None);
+    }
+
+    #[test]
+    fn anchor_round_trips_through_its_token() {
+        for anchor in [
+            Anchor::Continuous(1.5),
+            Anchor::Timestamp(1_704_153_600),
+            Anchor::Category("Q1: north".to_string()),
+        ] {
+            assert_eq!(Anchor::from_token(&anchor.to_token()), Some(anchor.clone()));
+        }
+        assert_eq!(Anchor::from_token("q:1"), None);
+    }
+
+    #[test]
     fn series_bounds_cover_all_points() {
-        let series = Series::new(vec![
-            Point { x: 2.0, y: -1.0 },
-            Point { x: -3.0, y: 4.0 },
-            Point { x: 0.0, y: 1.0 },
-        ]);
+        let series = Series::new(
+            vec![
+                Point { x: 2.0, y: -1.0 },
+                Point { x: -3.0, y: 4.0 },
+                Point { x: 0.0, y: 1.0 },
+            ],
+            AxisKind::ContinuousNumeric,
+            KeyKind::Number,
+        );
         assert_eq!(series.len(), 3);
         assert!(!series.is_empty());
+        assert_eq!(series.axis_kind(), AxisKind::ContinuousNumeric);
+        assert_eq!(series.domain_key(), KeyKind::Number);
         assert_eq!(
             series.bounds(),
             Some(Viewport {
@@ -238,6 +404,45 @@ mod tests {
                 y_max: 4.0,
             })
         );
-        assert!(Series::new(Vec::new()).bounds().is_none());
+        assert!(
+            Series::new(Vec::new(), AxisKind::Xy, KeyKind::Number)
+                .bounds()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn annotation_anchors_survive_viewport_change_and_prepend() {
+        let mut state = CoreState::new();
+        state.series = Some(Series::new(
+            vec![Point { x: 5.0, y: 1.0 }, Point { x: 6.0, y: 2.0 }],
+            AxisKind::ContinuousDateTime,
+            KeyKind::Timestamp,
+        ));
+        state.annotations.push(Annotation::VerticalLine {
+            x: Anchor::Timestamp(5),
+            label: Some("entry".to_string()),
+        });
+        state.annotations.push(Annotation::Zone {
+            x1: Anchor::Timestamp(5),
+            x2: Anchor::Timestamp(6),
+            label: None,
+        });
+        let anchors = state.annotations().to_vec();
+
+        state.viewport = Viewport {
+            x_min: 4.0,
+            x_max: 7.0,
+            y_min: 0.0,
+            y_max: 3.0,
+        };
+        if let Some(series) = state.series.as_mut() {
+            series
+                .points
+                .splice(0..0, [Point { x: 3.0, y: 0.0 }, Point { x: 4.0, y: 0.5 }]);
+        }
+
+        assert_eq!(state.annotations(), anchors.as_slice());
+        assert_eq!(state.annotations()[0], anchors[0]);
     }
 }

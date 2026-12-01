@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vvv_core::{CommandError, CoreState, Viewport, csv};
+use vvv_core::{AxisKind, CommandError, CoreState, KeyKind, Viewport, csv};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -63,7 +63,21 @@ fn open_updates_state_and_status() -> Result<(), Box<dyn std::error::Error>> {
             .contains(&format!("dataset: {}", path.display()))
     );
     assert!(output.message.contains("points: 3"));
+    assert!(output.message.contains("axis: continuous-numeric"));
     assert!(output.message.contains("data: x [0, 2] y [1, 5]"));
+    Ok(())
+}
+
+#[test]
+fn load_classifies_axis_from_the_x_column() -> Result<(), Box<dyn std::error::Error>> {
+    let numeric = csv::load(&fixture("simple.csv"))?;
+    assert_eq!(numeric.axis_kind(), AxisKind::ContinuousNumeric);
+    assert_eq!(numeric.domain_key(), KeyKind::Number);
+
+    let timestamp = csv::load(&fixture("timestamp.csv"))?;
+    assert_eq!(timestamp.axis_kind(), AxisKind::ContinuousDateTime);
+    assert_eq!(timestamp.domain_key(), KeyKind::Timestamp);
+    assert_eq!(timestamp.len(), 2);
     Ok(())
 }
 

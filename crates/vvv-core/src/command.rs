@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{Annotation, CoreState, Viewport};
+use crate::{Anchor, Annotation, AxisKind, CoreState, KeyKind, Viewport};
 
 /// Catalog grouping shown by `help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,6 +318,8 @@ pub struct StatusReport {
     pub dataset: Option<PathBuf>,
     /// Number of points loaded.
     pub points: usize,
+    /// Axis kind of the loaded dataset, if any.
+    pub axis: Option<AxisKind>,
     /// Current logical viewport.
     pub viewport: Viewport,
     /// Exact domain bounds of the loaded series, if any.
@@ -577,7 +579,7 @@ impl CoreState {
     fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         let x = number_arg(command, 0, "<x>")?;
         self.annotations.push(Annotation::VerticalLine {
-            x,
+            x: self.anchor_x(x),
             label: label_option(command),
         });
         Ok(CommandOutput::with_effects(
@@ -611,8 +613,8 @@ impl CoreState {
             return Err(CommandError::execution("zone: <x1> must be less than <x2>"));
         }
         self.annotations.push(Annotation::Zone {
-            x1,
-            x2,
+            x1: self.anchor_x(x1),
+            x2: self.anchor_x(x2),
             label: label_option(command),
         });
         Ok(CommandOutput::with_effects(
@@ -643,6 +645,7 @@ impl CoreState {
             y_max,
         } = self.viewport;
         let points = self.point_count();
+        let axis = self.axis_kind();
         let data_range = self.data_range();
         let annotations = self.annotations.len();
         let dataset = self
@@ -652,12 +655,14 @@ impl CoreState {
         let report = StatusReport {
             dataset: self.dataset.clone(),
             points,
+            axis,
             viewport: self.viewport,
             data_range,
             annotations,
         };
+        let axis_label = axis.map_or("<none>", AxisKind::as_str);
         let mut message = format!(
-            "dataset: {dataset}, points: {points}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
+            "dataset: {dataset}, points: {points}, axis: {axis_label}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
         );
         if let Some(range) = data_range {
             message.push_str(&format!(
@@ -669,6 +674,14 @@ impl CoreState {
             message,
             payload: Some(Payload::Status(report)),
             effects: Effects::default(),
+        }
+    }
+
+    fn anchor_x(&self, x: f64) -> Anchor {
+        match self.domain_key() {
+            Some(KeyKind::Timestamp) => Anchor::Timestamp(x as i64),
+            Some(KeyKind::Category) => Anchor::Category(x.to_string()),
+            Some(KeyKind::Number) | None => Anchor::Continuous(x),
         }
     }
 
@@ -812,7 +825,7 @@ mod tests {
         assert_eq!(
             state.annotations(),
             [Annotation::VerticalLine {
-                x: 10.0,
+                x: Anchor::Continuous(10.0),
                 label: Some("Breakout".to_string()),
             }]
         );
@@ -883,7 +896,7 @@ mod tests {
             state.annotations(),
             [
                 Annotation::VerticalLine {
-                    x: 1.0,
+                    x: Anchor::Continuous(1.0),
                     label: Some("a".to_string()),
                 },
                 Annotation::HorizontalLine {
@@ -891,8 +904,8 @@ mod tests {
                     label: None,
                 },
                 Annotation::Zone {
-                    x1: 3.0,
-                    x2: 4.0,
+                    x1: Anchor::Continuous(3.0),
+                    x2: Anchor::Continuous(4.0),
                     label: Some("b".to_string()),
                 },
             ]
@@ -900,6 +913,35 @@ mod tests {
         let output = state.execute("clear-annotations")?;
         assert!(output.effects.annotations_dirty);
         assert!(state.annotations().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn timestamp_axis_uses_timestamp_anchors() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("timestamp.csv")))?;
+        state.execute("vline 1704153600")?;
+        state.execute("zone 1704153600 1704240000")?;
+
+        assert_eq!(state.axis_kind(), Some(AxisKind::ContinuousDateTime));
+        assert_eq!(state.domain_key(), Some(KeyKind::Timestamp));
+        assert_eq!(
+            state.annotations(),
+            [
+                Annotation::VerticalLine {
+                    x: Anchor::Timestamp(1_704_153_600),
+                    label: None,
+                },
+                Annotation::Zone {
+                    x1: Anchor::Timestamp(1_704_153_600),
+                    x2: Anchor::Timestamp(1_704_240_000),
+                    label: None,
+                },
+            ]
+        );
+
+        let output = state.execute("status")?;
+        assert!(output.message.contains("axis: continuous-datetime"));
         Ok(())
     }
 
@@ -1000,6 +1042,7 @@ mod tests {
             return Err("missing status payload".into());
         };
         assert_eq!(report.points, 3);
+        assert_eq!(report.axis, Some(AxisKind::ContinuousNumeric));
         assert_eq!(report.annotations, 1);
         assert_eq!(report.dataset.as_deref(), Some(path.as_path()));
         assert_eq!(
@@ -1012,6 +1055,7 @@ mod tests {
             })
         );
         assert!(output.message.contains("points: 3"));
+        assert!(output.message.contains("axis: continuous-numeric"));
         assert!(output.message.contains("data: x [0, 2] y [1, 5]"));
         Ok(())
     }

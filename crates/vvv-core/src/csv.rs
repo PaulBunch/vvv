@@ -4,16 +4,18 @@
 //! Minimal CSV loader for local numeric series.
 //!
 //! Each non-empty line that does not start with `#` is one point. Lines with
-//! two or more numeric fields use the first two as `x,y`; a single field is a
-//! `y` value with the row index as `x`. The delimiter is `,`, `;`, or
-//! whitespace, detected per line. A first row with no numeric field is treated
-//! as a header and skipped.
+//! two or more fields use the first two as `x,y`; a single field is a
+//! `y` value with the row index as `x`. A numeric first column is a continuous
+//! numeric axis; an ISO-8601 date/time first column is a continuous date/time
+//! axis. The delimiter is `,`, `;`, or whitespace, detected per line. A first
+//! row with no numeric field is treated as a header and skipped. Row order is
+//! preserved.
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{Point, Series};
+use crate::{AxisKind, KeyKind, Point, Series};
 
 /// Error from reading or parsing a CSV series.
 #[derive(Debug)]
@@ -69,7 +71,7 @@ pub fn load(path: &Path) -> Result<Series, CsvError> {
 /// [`CsvError::Parse`] for invalid, empty, or non-finite numeric fields, and
 /// [`CsvError::Empty`] when no data rows remain after headers and comments.
 pub fn parse(text: &str) -> Result<Series, CsvError> {
-    let mut points = Vec::new();
+    let mut rows: Vec<(usize, Vec<&str>)> = Vec::new();
     let mut first_row = true;
 
     for (index, raw) in text.lines().enumerate() {
@@ -87,13 +89,46 @@ pub fn parse(text: &str) -> Result<Series, CsvError> {
                 continue;
             }
         }
-        points.push(parse_row(&fields, line_number, points.len())?);
+        rows.push((line_number, fields));
     }
 
-    if points.is_empty() {
+    if rows.is_empty() {
         return Err(CsvError::Empty);
     }
-    Ok(Series::new(points))
+
+    let (axis_kind, domain_key) = classify(&rows)?;
+    let mut points = Vec::with_capacity(rows.len());
+    for (index, (line, fields)) in rows.iter().enumerate() {
+        points.push(parse_row(fields, *line, index, axis_kind)?);
+    }
+    Ok(Series::new(points, axis_kind, domain_key))
+}
+
+fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind), CsvError> {
+    if rows.iter().all(|(_, fields)| fields.len() == 1) {
+        return Ok((AxisKind::DiscreteIndexed, KeyKind::Number));
+    }
+
+    let Some((line, fields)) = rows.first() else {
+        return Err(CsvError::Empty);
+    };
+    let Some(first) = fields.first() else {
+        return Err(CsvError::Parse {
+            line: *line,
+            message: "empty row".to_string(),
+        });
+    };
+
+    if first.parse::<f64>().is_ok() {
+        return Ok((AxisKind::ContinuousNumeric, KeyKind::Number));
+    }
+    if parse_timestamp(first).is_some() {
+        return Ok((AxisKind::ContinuousDateTime, KeyKind::Timestamp));
+    }
+    Err(CsvError::Parse {
+        line: *line,
+        message: format!("invalid x value `{first}`"),
+    })
 }
 
 fn split_fields(line: &str) -> Vec<&str> {
@@ -110,7 +145,12 @@ fn split_fields(line: &str) -> Vec<&str> {
     }
 }
 
-fn parse_row(fields: &[&str], line: usize, index: usize) -> Result<Point, CsvError> {
+fn parse_row(
+    fields: &[&str],
+    line: usize,
+    index: usize,
+    axis_kind: AxisKind,
+) -> Result<Point, CsvError> {
     let Some(first) = fields.first() else {
         return Err(CsvError::Parse {
             line,
@@ -123,13 +163,80 @@ fn parse_row(fields: &[&str], line: usize, index: usize) -> Result<Point, CsvErr
         return Ok(Point { x: index as f64, y });
     }
 
-    let x = parse_number(first, line, "x")?;
+    let x = if axis_kind == AxisKind::ContinuousDateTime {
+        parse_timestamp(first).ok_or_else(|| CsvError::Parse {
+            line,
+            message: format!("invalid x timestamp `{first}`"),
+        })?
+    } else {
+        parse_number(first, line, "x")?
+    };
     let second = fields.get(1).ok_or_else(|| CsvError::Parse {
         line,
         message: "missing y value".to_string(),
     })?;
     let y = parse_number(second, line, "y")?;
     Ok(Point { x, y })
+}
+
+/// Parses `YYYY-MM-DD[ T]HH:MM[:SS[.fff]][Z]` as Unix seconds, UTC.
+fn parse_timestamp(raw: &str) -> Option<f64> {
+    let (date, time) = match raw.find(['T', ' ']) {
+        Some(position) => (&raw[..position], Some(&raw[position + 1..])),
+        None => (raw, None),
+    };
+
+    let mut parts = date.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let mut seconds = days_from_civil(year, month, day) as f64 * 86_400.0;
+    if let Some(time) = time {
+        let time = time.strip_suffix('Z').unwrap_or(time);
+        let mut parts = time.split(':');
+        let hour: u32 = parts.next()?.parse().ok()?;
+        let minute: u32 = parts.next()?.parse().ok()?;
+        let second = parts.next();
+        if parts.next().is_some() || hour > 23 || minute > 59 {
+            return None;
+        }
+        seconds += f64::from(hour) * 3600.0 + f64::from(minute) * 60.0;
+        if let Some(second) = second {
+            let (whole, fraction) = match second.split_once('.') {
+                Some((whole, fraction)) => (whole, Some(fraction)),
+                None => (second, None),
+            };
+            let whole: u32 = whole.parse().ok()?;
+            if whole > 59 {
+                return None;
+            }
+            seconds += f64::from(whole);
+            if let Some(fraction) = fraction {
+                if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let denominator = 10f64.powi(i32::try_from(fraction.len()).ok()?);
+                seconds += fraction.parse::<f64>().ok()? / denominator;
+            }
+        }
+    }
+    Some(seconds)
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year) - i64::from(u8::from(month <= 2));
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let day_of_year =
+        (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn parse_number(raw: &str, line: usize, axis: &str) -> Result<f64, CsvError> {
@@ -161,6 +268,8 @@ mod tests {
     #[test]
     fn parses_header_and_two_columns() -> TestResult {
         let series = parse("x,y\n0,1\n1,3\n2,5\n")?;
+        assert_eq!(series.axis_kind(), AxisKind::ContinuousNumeric);
+        assert_eq!(series.domain_key(), KeyKind::Number);
         assert_eq!(
             series.points(),
             [
@@ -169,6 +278,26 @@ mod tests {
                 Point { x: 2.0, y: 5.0 },
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn classifies_iso_timestamp_x_and_keeps_row_order() -> TestResult {
+        let series = parse("date,close\n2024-01-03,11\n2024-01-02,10\n")?;
+        assert_eq!(series.axis_kind(), AxisKind::ContinuousDateTime);
+        assert_eq!(series.domain_key(), KeyKind::Timestamp);
+        assert_eq!(series.points()[0].x, 1_704_240_000.0);
+        assert_eq!(series.points()[1].x, 1_704_153_600.0);
+        assert_eq!(series.points()[0].y, 11.0);
+        assert_eq!(series.points()[1].y, 10.0);
+        Ok(())
+    }
+
+    #[test]
+    fn parses_timestamp_time_formats() -> TestResult {
+        let series = parse("time,value\n2024-01-02T03:04:05Z,1\n2024-01-02 03:04:06.500,2\n")?;
+        assert_eq!(series.points()[0].x, 1_704_164_645.0);
+        assert_eq!(series.points()[1].x, 1_704_164_646.5);
         Ok(())
     }
 
@@ -194,6 +323,8 @@ mod tests {
     #[test]
     fn single_column_uses_row_index_as_x() -> TestResult {
         let series = parse("value\n10\n20\n30\n")?;
+        assert_eq!(series.axis_kind(), AxisKind::DiscreteIndexed);
+        assert_eq!(series.domain_key(), KeyKind::Number);
         assert_eq!(
             series.points(),
             [
