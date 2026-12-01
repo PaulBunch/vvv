@@ -462,6 +462,7 @@ impl CoreState {
         self.session_path = None;
         self.series = Some(series);
         self.series_count = 1;
+        self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
         self.annotations.clear();
         Ok(CommandOutput::with_effects(
@@ -942,6 +943,23 @@ mod tests {
 
         let output = state.execute("status")?;
         assert!(output.message.contains("axis: continuous-datetime"));
+        Ok(())
+    }
+
+    #[test]
+    fn data_generation_changes_only_on_a_new_dataset() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("simple.csv")))?;
+        let opened = state.data_generation();
+        assert_eq!(opened, 1);
+
+        state.execute("range 0 1")?;
+        state.execute("zoom 2")?;
+        state.execute("vline 1")?;
+        assert_eq!(state.data_generation(), opened);
+
+        state.execute(&open_command(&fixture("timestamp.csv")))?;
+        assert_eq!(state.data_generation(), opened + 1);
         Ok(())
     }
 

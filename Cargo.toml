@@ -55,6 +55,7 @@ ferrochart-core = { path = "vendor/ferrochart/crates/ferrochart-core" }
 ferrochart-text = { path = "vendor/ferrochart/crates/ferrochart-text" }
 ferrochart-render-cpu = { path = "vendor/ferrochart/crates/ferrochart-render-cpu" }
 ferrochart-render-wgpu = { path = "vendor/ferrochart/crates/ferrochart-render-wgpu" }
+ferrochart-plot = { path = "vendor/ferrochart/crates/ferrochart-plot" }
 
 # Third-party dependencies
 smallvec = "1"

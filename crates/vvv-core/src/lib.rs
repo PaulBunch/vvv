@@ -255,6 +255,7 @@ pub struct CoreState {
     pub(crate) viewport: Viewport,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
+    pub(crate) data_generation: u64,
 }
 
 impl CoreState {
@@ -327,6 +328,15 @@ impl CoreState {
         self.generation
     }
 
+    /// Monotonic counter bumped only when the loaded dataset changes.
+    ///
+    /// Chart adapters compare it to rebuild mark data only on a new dataset,
+    /// not on viewport commands.
+    #[must_use]
+    pub fn data_generation(&self) -> u64 {
+        self.data_generation
+    }
+
     /// Annotations in insertion order.
     #[must_use]
     pub fn annotations(&self) -> &[Annotation] {
@@ -351,6 +361,7 @@ mod tests {
         assert!(state.annotations().is_empty());
         assert_eq!(state.viewport(), Viewport::default());
         assert_eq!(state.generation(), 0);
+        assert_eq!(state.data_generation(), 0);
     }
 
     #[test]

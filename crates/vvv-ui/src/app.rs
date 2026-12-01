@@ -258,10 +258,13 @@ impl VvvApp {
         let generation = self.core.generation();
 
         let result = match self.core.series() {
-            Some(series) if !series.is_empty() => {
-                self.renderer
-                    .render_series(series.points(), self.core.viewport(), width, height)
-            }
+            Some(series) if !series.is_empty() => self.renderer.render_plot(
+                series,
+                self.core.viewport(),
+                self.core.data_generation(),
+                width,
+                height,
+            ),
             _ => self.renderer.render_empty(width, height),
         };
         if result.is_err() {

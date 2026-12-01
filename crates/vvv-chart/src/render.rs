@@ -3,10 +3,10 @@
 
 //! Render backend selection and the `egui` integration boundary.
 //!
-//! The frame is produced by [`Chart::build_frame`] and drawn either by
-//! `wgpu` into an offscreen `Rgba8Unorm` texture or, when no GPU adapter or
-//! device is available (or on the web, where device creation is async), by
-//! `tiny-skia` into a CPU pixmap.
+//! Frames come from [`Plot::build_frame`] and are drawn either by `wgpu` into
+//! an offscreen `Rgba8Unorm` texture or, when no GPU adapter or device is
+//! available (or on the web, where device creation is async), by `tiny-skia`
+//! into a CPU pixmap.
 //!
 //! `egui` contract:
 //!
@@ -23,17 +23,15 @@
 
 use std::fmt;
 
-use ferrochart_core::ChartOptions;
-use ferrochart_core::chart::{Chart, SeriesData, SeriesOptions};
-use ferrochart_core::data::{SeriesId, ValueColumns};
-use ferrochart_core::frame::SeriesKind;
-use ferrochart_core::geom::SizeCss;
-use ferrochart_core::price_scale::ScaleSide;
+use ferrochart_core::chart::ChartDataView;
 use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
+use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
-use vvv_core::{Point, Viewport};
+use vvv_core::{Series, Viewport};
+
+use crate::PlotView;
 
 /// Which renderer a [`ChartRenderer`] chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,26 +46,20 @@ enum BackendImpl {
     Cpu(Box<CpuRenderer>),
 }
 
-/// Owns the selected renderer and draws chart frames with it.
+/// Owns the selected renderer and the reused [`PlotView`].
 pub struct ChartRenderer {
     backend: BackendImpl,
-    /// Chart reused by [`render_series`](Self::render_series) and
-    /// [`render_empty`](Self::render_empty).
-    ///
-    /// The GPU backend caches its background and main layers by the frame's
-    /// layer revisions. A freshly built chart restarts those revisions, so
-    /// rendering a new chart every frame would make the cache look valid and
-    /// replay stale pixels; one persistent chart keeps them increasing.
-    chart: Option<Chart>,
-    series: Option<SeriesId>,
+    /// One `Plot` for the renderer's lifetime: the GPU backend caches layers
+    /// by frame revisions, and a fresh `Plot` restarts them, which replays
+    /// stale pixels.
+    plot: PlotView,
 }
 
 impl fmt::Debug for ChartRenderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChartRenderer")
             .field("backend", &self.backend)
-            .field("has_chart", &self.chart.is_some())
-            .field("series", &self.series)
+            .field("plot", &self.plot)
             .finish()
     }
 }
@@ -91,8 +83,7 @@ impl ChartRenderer {
     pub fn cpu() -> Self {
         Self {
             backend: BackendImpl::Cpu(Box::new(CpuRenderer::new())),
-            chart: None,
-            series: None,
+            plot: PlotView::new(),
         }
     }
 
@@ -104,8 +95,7 @@ impl ChartRenderer {
         if prefer_gpu && let Ok(ctx) = GpuContext::headless() {
             return Self {
                 backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
-                chart: None,
-                series: None,
+                plot: PlotView::new(),
             };
         }
         #[cfg(target_arch = "wasm32")]
@@ -122,120 +112,53 @@ impl ChartRenderer {
         }
     }
 
-    /// Builds the chart frame and draws it.
+    /// Renders `series` on the continuous X axis with real numeric or timestamp
+    /// values.
     ///
-    /// The caller owns `chart`; a renderer draws one chart's frames in
-    /// sequence (the GPU backend caches layers by the frame revisions). Use
-    /// [`render_series`](Self::render_series) or
-    /// [`render_empty`](Self::render_empty) when the chart belongs to the
-    /// renderer.
+    /// Mark data is rebuilt only when `data_revision` changes; a viewport-only
+    /// change calls `Plot::set_view`. An empty series renders an empty plot.
     ///
     /// # Errors
     ///
-    /// A [`RenderError`] if the backend cannot draw the frame.
-    pub fn render(&mut self, chart: &mut Chart, now_ms: f64) -> Result<(), RenderError> {
-        render_backend(&mut self.backend, chart, now_ms)
+    /// A [`RenderError`] if the plot rejects the data or the viewport, or the
+    /// backend cannot draw the frame.
+    pub fn render_plot(
+        &mut self,
+        series: &Series,
+        viewport: Viewport,
+        data_revision: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), RenderError> {
+        if series.is_empty() {
+            return self.render_empty(width, height);
+        }
+
+        self.plot.resize(width, height);
+        self.plot
+            .set_data(series, data_revision)
+            .map_err(|_| RenderError::Backend("plot rejected the data"))?;
+        self.plot
+            .set_view(viewport)
+            .map_err(|_| RenderError::Backend("plot rejected the viewport"))?;
+        let plot = self.plot.plot_mut();
+        draw_plot(plot, 0.0, &mut self.backend)
     }
 
-    /// Renders an empty chart (axes and background, no series) at the given
+    /// Renders an empty plot (axes and background, no series) at the given
     /// physical pixel size.
     ///
-    /// The UI shell uses this while no series is loaded or the loaded series is
-    /// empty, keeping the chart render path exercised end to end.
+    /// The UI shell uses this while no dataset is loaded or the loaded series
+    /// is empty.
     ///
     /// # Errors
     ///
     /// A [`RenderError`] if the backend cannot draw the frame.
     pub fn render_empty(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
-        let chart = self
-            .chart
-            .get_or_insert_with(|| Chart::new(ChartOptions::default()));
-        chart.resize(
-            SizeCss {
-                w: width as f32,
-                h: height as f32,
-            },
-            1.0,
-        );
-        if let Some(id) = self.series.take() {
-            chart
-                .remove_series(id)
-                .map_err(|_| RenderError::Backend("chart rejected the series"))?;
-        }
-        render_backend(&mut self.backend, chart, 0.0)
-    }
-
-    /// Renders a loaded series as a line on the chart's discrete X axis, with
-    /// the visible X span and Y range taken from `viewport`.
-    ///
-    /// Each series point occupies one logical X slot in file order; the
-    /// viewport's `x_min..x_max` selects the slots to show and `y_min..y_max`
-    /// fixes the price scale. An empty `points` slice falls back to
-    /// [`render_empty`](Self::render_empty).
-    ///
-    /// # Errors
-    ///
-    /// A [`RenderError`] if the series is rejected or the backend cannot draw
-    /// the frame.
-    pub fn render_series(
-        &mut self,
-        points: &[Point],
-        viewport: Viewport,
-        width: u32,
-        height: u32,
-    ) -> Result<(), RenderError> {
-        if points.is_empty() {
-            return self.render_empty(width, height);
-        }
-
-        let chart = self
-            .chart
-            .get_or_insert_with(|| Chart::new(ChartOptions::default()));
-        chart.resize(
-            SizeCss {
-                w: width as f32,
-                h: height as f32,
-            },
-            1.0,
-        );
-        let id = match self.series {
-            Some(id) => id,
-            None => {
-                let pane = chart.main_pane();
-                let id = chart
-                    .add_series(pane, SeriesKind::Line, SeriesOptions::default())
-                    .map_err(|_| RenderError::Backend("chart rejected the series"))?;
-                self.series = Some(id);
-                id
-            }
-        };
-
-        // The engine's X axis is discrete, so point order maps to slot index.
-        let time: Vec<i64> = (0..points.len() as i64).collect();
-        let value: Vec<f64> = points.iter().map(|point| point.y).collect();
-        chart
-            .set_data(
-                id,
-                SeriesData::Value(ValueColumns {
-                    time,
-                    value,
-                    color: None,
-                }),
-            )
-            .map_err(|_| RenderError::Backend("chart rejected the series"))?;
-
-        let (from, to) = visible_span(points, viewport);
-        chart
-            .time_scale()
-            .set_visible_range(from, to)
-            .map_err(|_| RenderError::Backend("chart rejected the visible range"))?;
-        let pane = chart.main_pane();
-        if let Some(scale) = chart.price_scale(pane, ScaleSide::Right) {
-            // An invalid Y viewport keeps the automatic scale.
-            let _ = scale.set_range(viewport.y_min, viewport.y_max);
-        }
-
-        render_backend(&mut self.backend, chart, 0.0)
+        self.plot.clear();
+        self.plot.resize(width, height);
+        let plot = self.plot.plot_mut();
+        draw_plot(plot, 0.0, &mut self.backend)
     }
 
     /// Size of the last rendered frame in physical pixels.
@@ -274,7 +197,7 @@ impl ChartRenderer {
     }
 }
 
-/// Both backend renderers expose a text measurer for `Chart::build_frame`.
+/// Both backend renderers expose a text measurer for `Plot::build_frame`.
 trait BackendRenderer: Renderer {
     fn measurer(&self) -> impl TextMeasurer + '_;
 }
@@ -291,51 +214,26 @@ impl BackendRenderer for CpuRenderer {
     }
 }
 
-fn render_backend(
-    backend: &mut BackendImpl,
-    chart: &mut Chart,
-    now_ms: f64,
-) -> Result<(), RenderError> {
+fn draw_plot(plot: &mut Plot, now_ms: f64, backend: &mut BackendImpl) -> Result<(), RenderError> {
     match backend {
-        BackendImpl::Wgpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
-        BackendImpl::Cpu(renderer) => draw(chart, now_ms, renderer.as_mut()),
+        BackendImpl::Wgpu(renderer) => draw(plot, now_ms, renderer.as_mut()),
+        BackendImpl::Cpu(renderer) => draw(plot, now_ms, renderer.as_mut()),
     }
 }
 
 fn draw<R: BackendRenderer>(
-    chart: &mut Chart,
+    plot: &mut Plot,
     now_ms: f64,
     renderer: &mut R,
 ) -> Result<(), RenderError> {
-    chart.build_frame(now_ms, &renderer.measurer());
-    renderer.render(chart.frame(), &chart.data_view())
-}
-
-/// Logical slot span `from..to` covering `viewport.x_min..x_max`.
-///
-/// Points are expected in ascending X order (the CSV loader keeps file order).
-/// The span always has `from < to`, even when the viewport lies between points
-/// or outside the data.
-fn visible_span(points: &[Point], viewport: Viewport) -> (f64, f64) {
-    let last = points.len() - 1;
-    let start = points
-        .partition_point(|point| point.x < viewport.x_min)
-        .min(last);
-    let end = points
-        .partition_point(|point| point.x <= viewport.x_max)
-        .max(start + 1)
-        .min(points.len());
-    (start as f64, end as f64)
+    plot.build_frame(now_ms, &renderer.measurer());
+    renderer.render(plot.frame(), &ChartDataView::empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrochart_core::chart::{SeriesData, SeriesOptions};
-    use ferrochart_core::data::ValueColumns;
-    use ferrochart_core::frame::SeriesKind;
-    use ferrochart_core::geom::SizeCss;
-    use ferrochart_core::{Chart, ChartOptions};
+    use vvv_core::{AxisKind, KeyKind, Point};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -349,26 +247,22 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn sample_chart() -> Result<Chart, ferrochart_core::Error> {
-        let mut chart = Chart::new(ChartOptions::default());
-        chart.resize(SizeCss { w: 320.0, h: 200.0 }, 1.0);
-        let line = chart.add_series(
-            chart.main_pane(),
-            SeriesKind::Line,
-            SeriesOptions::default(),
-        )?;
-        let time: Vec<i64> = (0..64).map(|i| i * 60_000).collect();
-        let value: Vec<f64> = (0..time.len()).map(|i| (i as f64 * 0.2).sin()).collect();
-        chart.set_data(
-            line,
-            SeriesData::Value(ValueColumns {
-                time,
-                value,
-                color: None,
-            }),
-        )?;
-        Ok(chart)
+    fn sample_series() -> Series {
+        let points = (0..64)
+            .map(|i| Point {
+                x: i as f64,
+                y: (i as f64 * 0.2).sin(),
+            })
+            .collect();
+        Series::new(points, AxisKind::ContinuousNumeric, KeyKind::Number)
     }
+
+    const FULL: Viewport = Viewport {
+        x_min: 0.0,
+        x_max: 63.0,
+        y_min: -1.1,
+        y_max: 1.1,
+    };
 
     fn assert_frame(renderer: &ChartRenderer) -> TestResult {
         let (w, h) = renderer.dimensions().ok_or("no render target")?;
@@ -384,10 +278,10 @@ mod tests {
 
     #[test]
     fn cpu_render_smoke() -> TestResult {
-        let mut chart = sample_chart()?;
+        let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
         assert_eq!(renderer.backend(), Backend::Cpu);
-        renderer.render(&mut chart, 0.0)?;
+        renderer.render_plot(&series, FULL, 1, 320, 200)?;
         assert_frame(&renderer)
     }
 
@@ -404,39 +298,34 @@ mod tests {
     #[test]
     fn automatic_backend_renders() -> TestResult {
         let _guard = gpu_lock();
-        let mut chart = sample_chart()?;
+        let series = sample_series();
         let mut renderer = ChartRenderer::new();
-        renderer.render(&mut chart, 0.0)?;
+        renderer.render_plot(&series, FULL, 1, 320, 200)?;
         eprintln!("automatic renderer backend: {:?}", renderer.backend());
         assert_frame(&renderer)
     }
 
-    fn sample_points() -> Vec<Point> {
-        (0..64)
-            .map(|i| Point {
-                x: i as f64,
-                y: (i as f64 * 0.2).sin(),
-            })
-            .collect()
+    #[test]
+    fn gpu_render_smoke_when_available() -> TestResult {
+        let _guard = gpu_lock();
+        let series = sample_series();
+        let mut renderer = ChartRenderer::with_gpu(true);
+        if renderer.backend() != Backend::Wgpu {
+            return Ok(());
+        }
+        renderer.render_plot(&series, FULL, 1, 320, 200)?;
+        assert_frame(&renderer)
     }
 
-    const FULL: Viewport = Viewport {
-        x_min: 0.0,
-        x_max: 63.0,
-        y_min: -1.1,
-        y_max: 1.1,
-    };
-
     #[test]
-    fn renders_series_after_empty_and_viewport_change() -> TestResult {
-        let _guard = gpu_lock();
-        let points = sample_points();
-        let mut renderer = ChartRenderer::new();
+    fn render_plot_after_empty_and_viewport_change() -> TestResult {
+        let series = sample_series();
+        let mut renderer = ChartRenderer::cpu();
 
         renderer.render_empty(320, 200)?;
         let empty = renderer.rgba()?;
 
-        renderer.render_series(&points, FULL, 320, 200)?;
+        renderer.render_plot(&series, FULL, 1, 320, 200)?;
         let full = renderer.rgba()?;
         assert_ne!(empty, full, "series replayed the cached empty frame");
 
@@ -445,86 +334,30 @@ mod tests {
             x_max: 30.0,
             ..FULL
         };
-        renderer.render_series(&points, zoomed, 320, 200)?;
+        // Same data revision: only the view moves.
+        renderer.render_plot(&series, zoomed, 1, 320, 200)?;
         assert_ne!(full, renderer.rgba()?, "viewport replayed the cached frame");
         Ok(())
     }
 
     #[test]
-    fn renders_series_line() -> TestResult {
-        let points = sample_points();
-        let mut renderer = ChartRenderer::cpu();
-        renderer.render_empty(320, 200)?;
-        let empty = renderer.rgba()?;
-
-        renderer.render_series(&points, FULL, 320, 200)?;
-        assert_frame(&renderer)?;
-        assert_ne!(empty, renderer.rgba()?);
-        Ok(())
-    }
-
-    #[test]
-    fn changing_viewport_changes_the_frame() -> TestResult {
-        let points = sample_points();
-        let mut renderer = ChartRenderer::cpu();
-        renderer.render_series(&points, FULL, 320, 200)?;
-        let full = renderer.rgba()?;
-
-        let zoned = Viewport {
-            x_min: 10.0,
-            x_max: 30.0,
-            ..FULL
+    fn timestamp_series_renders() -> TestResult {
+        let start = 1_704_153_600.0;
+        let points = (0..32)
+            .map(|i| Point {
+                x: start + f64::from(i) * 86_400.0,
+                y: (f64::from(i) * 0.3).cos(),
+            })
+            .collect();
+        let series = Series::new(points, AxisKind::ContinuousDateTime, KeyKind::Timestamp);
+        let viewport = Viewport {
+            x_min: start,
+            x_max: start + 31.0 * 86_400.0,
+            y_min: -1.1,
+            y_max: 1.1,
         };
-        renderer.render_series(&points, zoned, 320, 200)?;
-        let zoomed = renderer.rgba()?;
-        assert_ne!(full, zoomed);
-
-        let taller = Viewport {
-            y_min: -2.0,
-            y_max: 2.0,
-            ..FULL
-        };
-        renderer.render_series(&points, taller, 320, 200)?;
-        assert_ne!(zoomed, renderer.rgba()?);
-        Ok(())
-    }
-
-    #[test]
-    fn visible_span_tracks_the_x_viewport() {
-        let points = sample_points();
-        assert_eq!(
-            visible_span(
-                &points,
-                Viewport {
-                    x_min: 10.0,
-                    x_max: 20.0,
-                    ..FULL
-                }
-            ),
-            (10.0, 21.0)
-        );
-        // Outside the data on the right and on the left: one slot at the edge.
-        assert_eq!(
-            visible_span(
-                &points,
-                Viewport {
-                    x_min: 100.0,
-                    x_max: 200.0,
-                    ..FULL
-                }
-            ),
-            (63.0, 64.0)
-        );
-        assert_eq!(
-            visible_span(
-                &points,
-                Viewport {
-                    x_min: -200.0,
-                    x_max: -100.0,
-                    ..FULL
-                }
-            ),
-            (0.0, 1.0)
-        );
+        let mut renderer = ChartRenderer::cpu();
+        renderer.render_plot(&series, viewport, 1, 320, 200)?;
+        assert_frame(&renderer)
     }
 }

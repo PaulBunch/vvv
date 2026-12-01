@@ -42,7 +42,7 @@ Criterion: architecture and vendored crate set are aligned in `docs/architecture
 
 Atomic breakdown: [docs/tasks/stage-1-continued.md](docs/tasks/stage-1-continued.md).
 
-- [ ] Bind the core axis model (`vvv-core` `AxisKind`, typed domain keys) to `ferrochart-plot` axes (`Linear`/`Log`/`Category`/`Date` + `AxisFormat`) and render real numeric X values instead of `0..N-1` time slots (removes the `00:00:00` labels)
+- [x] Bind the core axis model (`vvv-core` `AxisKind`, typed domain keys) to `ferrochart-plot` axes (`Linear`/`Log`/`Category`/`Date` + `AxisFormat`) and render real numeric X values instead of `0..N-1` time slots (removes the `00:00:00` labels)
 - [ ] Chart pointer & keyboard interaction: convert `egui` events to `InputEvent`, forward to `Plot`/`Chart::handle_input`, apply `InputResult::cursor`; rely on built-in drag-to-pan, cursor-anchored wheel zoom, axis scaling, crosshair, hit-testing and kinetic pan instead of manual zoom/pan math
 - [ ] Pan / zoom at hundreds of thousands of points: set `MarkData`/`SeriesData` once per dataset change, navigate via `Plot::set_view`/`handle_input`, rely on `Plot` per-pixel-column decimation and `Chart` LOD/GPU chunks; remove per-redraw `Vec` rebuilding from `vvv-chart`
 - [ ] Save and restore simple annotations with typed logical anchors (continuous `x`, timestamp, or category key; never pixels or raw row indices): `Plot` rules/labels for lines, zones and text; `Chart` drawings for `(time, price)` on the discrete market axis
