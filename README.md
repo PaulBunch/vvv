@@ -23,20 +23,21 @@ Priority is to build on existing open-source components (such as the chart engin
 - **Chart at the center:** minimal progressive UI (`egui`) that grows around the chart only as needed.
 - **Data first:** render and inspect raw series reliably before adding complex transformations.
 - **Extensible geometry:** treat market candlesticks as an important special case within a general axis and series model.
-- **Command-driven & agent-ready:** core operations share a unified command surface across terminal CLI, an in-GUI command prompt (`:`), and future MCP—never locked inside GUI-only workflows.
+- **Command-driven & agent-ready:** core operations share a unified command surface across terminal CLI, an in-GUI command prompt, and future MCP—never locked inside GUI-only workflows.
 
 ## Structure
 
 - `docs/` — project documentation
   - [spec.md](docs/spec.md) — functional requirements and axis model
   - [architecture.md](docs/architecture.md) — high-level layers and data flow
+  - [commands.md](docs/commands.md) — command grammar and Stage 1 catalog
+  - [command-bar-ui.md](docs/command-bar-ui.md) — in-GUI command bar UI/UX
 - [ROADMAP.md](ROADMAP.md) — development stages and current progress
 - [AGENTS.md](AGENTS.md) — engineering guidelines and constraints for coding agents
 
 ## Status
 
-Draft of requirements and technical direction.
-Code implementation has not started yet; see [ROADMAP.md](ROADMAP.md) for next steps.
+Early prototype in active development (**Stage 1** in [ROADMAP.md](ROADMAP.md)): Cargo workspace, unified CLI / in-GUI command surface, local CSV loading, and basic series rendering are in place.
 
 ## Acknowledgments
 
