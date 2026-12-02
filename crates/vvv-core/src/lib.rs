@@ -5,6 +5,7 @@
 
 pub mod command;
 pub mod csv;
+pub mod session;
 
 pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
@@ -152,6 +153,7 @@ pub struct Point {
 pub struct Series {
     axis_kind: AxisKind,
     domain_key: KeyKind,
+    categories: Vec<String>,
     points: Vec<Point>,
 }
 
@@ -162,6 +164,23 @@ impl Series {
         Self {
             axis_kind,
             domain_key,
+            categories: Vec::new(),
+            points,
+        }
+    }
+
+    /// Wraps points into a categorical series with ordered category keys.
+    #[must_use]
+    pub fn with_categories(
+        points: Vec<Point>,
+        axis_kind: AxisKind,
+        domain_key: KeyKind,
+        categories: Vec<String>,
+    ) -> Self {
+        Self {
+            axis_kind,
+            domain_key,
+            categories,
             points,
         }
     }
@@ -176,6 +195,12 @@ impl Series {
     #[must_use]
     pub fn domain_key(&self) -> KeyKind {
         self.domain_key
+    }
+
+    /// Ordered category keys on a categorical X axis, if any.
+    #[must_use]
+    pub fn categories(&self) -> &[String] {
+        &self.categories
     }
 
     /// The series points in file order.
@@ -257,6 +282,7 @@ pub struct CoreState {
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
     pub(crate) viewport_revision: u64,
+    pub(crate) annotations_generation: u64,
 }
 
 impl CoreState {
@@ -360,6 +386,15 @@ impl CoreState {
         self.data_generation
     }
 
+    /// Monotonic counter bumped only when annotations change.
+    ///
+    /// Chart adapters compare it to rebuild rules and labels only on an
+    /// annotation change, not on viewport commands.
+    #[must_use]
+    pub fn annotations_generation(&self) -> u64 {
+        self.annotations_generation
+    }
+
     /// Annotations in insertion order.
     #[must_use]
     pub fn annotations(&self) -> &[Annotation] {
@@ -386,6 +421,7 @@ mod tests {
         assert_eq!(state.generation(), 0);
         assert_eq!(state.data_generation(), 0);
         assert_eq!(state.viewport_revision(), 0);
+        assert_eq!(state.annotations_generation(), 0);
     }
 
     #[test]

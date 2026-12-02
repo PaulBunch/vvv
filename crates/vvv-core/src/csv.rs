@@ -96,17 +96,19 @@ pub fn parse(text: &str) -> Result<Series, CsvError> {
         return Err(CsvError::Empty);
     }
 
-    let (axis_kind, domain_key) = classify(&rows)?;
+    let (axis_kind, domain_key, categories) = classify(&rows)?;
     let mut points = Vec::with_capacity(rows.len());
     for (index, (line, fields)) in rows.iter().enumerate() {
         points.push(parse_row(fields, *line, index, axis_kind)?);
     }
-    Ok(Series::new(points, axis_kind, domain_key))
+    Ok(Series::with_categories(
+        points, axis_kind, domain_key, categories,
+    ))
 }
 
-fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind), CsvError> {
+fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind, Vec<String>), CsvError> {
     if rows.iter().all(|(_, fields)| fields.len() == 1) {
-        return Ok((AxisKind::DiscreteIndexed, KeyKind::Number));
+        return Ok((AxisKind::DiscreteIndexed, KeyKind::Number, Vec::new()));
     }
 
     let Some((line, fields)) = rows.first() else {
@@ -120,15 +122,29 @@ fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind), CsvError
     };
 
     if first.parse::<f64>().is_ok() {
-        return Ok((AxisKind::ContinuousNumeric, KeyKind::Number));
+        return Ok((AxisKind::ContinuousNumeric, KeyKind::Number, Vec::new()));
     }
     if parse_timestamp(first).is_some() {
-        return Ok((AxisKind::ContinuousDateTime, KeyKind::Timestamp));
+        return Ok((AxisKind::ContinuousDateTime, KeyKind::Timestamp, Vec::new()));
     }
-    Err(CsvError::Parse {
-        line: *line,
-        message: format!("invalid x value `{first}`"),
-    })
+
+    let mut categories = Vec::with_capacity(rows.len());
+    for (line, fields) in rows {
+        let Some(key) = fields.first() else {
+            return Err(CsvError::Parse {
+                line: *line,
+                message: "empty row".to_string(),
+            });
+        };
+        if key.is_empty() {
+            return Err(CsvError::Parse {
+                line: *line,
+                message: "empty category key".to_string(),
+            });
+        }
+        categories.push((*key).to_string());
+    }
+    Ok((AxisKind::Categorical, KeyKind::Category, categories))
 }
 
 fn split_fields(line: &str) -> Vec<&str> {
@@ -160,6 +176,15 @@ fn parse_row(
 
     if fields.len() == 1 {
         let y = parse_number(first, line, "y")?;
+        return Ok(Point { x: index as f64, y });
+    }
+
+    if axis_kind == AxisKind::Categorical {
+        let second = fields.get(1).ok_or_else(|| CsvError::Parse {
+            line,
+            message: "missing y value".to_string(),
+        })?;
+        let y = parse_number(second, line, "y")?;
         return Ok(Point { x: index as f64, y });
     }
 
@@ -298,6 +323,20 @@ mod tests {
         let series = parse("time,value\n2024-01-02T03:04:05Z,1\n2024-01-02 03:04:06.500,2\n")?;
         assert_eq!(series.points()[0].x, 1_704_164_645.0);
         assert_eq!(series.points()[1].x, 1_704_164_646.5);
+        Ok(())
+    }
+
+    #[test]
+    fn classifies_categorical_x_and_keeps_keys() -> TestResult {
+        let series = parse("name,value\nB,20\nA,10\n")?;
+        assert_eq!(series.axis_kind(), AxisKind::Categorical);
+        assert_eq!(series.domain_key(), KeyKind::Category);
+        let keys: Vec<&str> = series.categories().iter().map(String::as_str).collect();
+        assert_eq!(keys, ["B", "A"]);
+        assert_eq!(
+            series.points(),
+            [Point { x: 0.0, y: 20.0 }, Point { x: 1.0, y: 10.0 }]
+        );
         Ok(())
     }
 

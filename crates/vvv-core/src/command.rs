@@ -466,6 +466,7 @@ impl CoreState {
         self.viewport = fitted(range);
         self.touch_viewport();
         self.annotations.clear();
+        self.touch_annotations();
         Ok(CommandOutput::with_effects(
             format!("opened {}", path.display()),
             Effects {
@@ -482,28 +483,30 @@ impl CoreState {
             _ => self
                 .dataset
                 .as_ref()
-                .map(|dataset| dataset.with_extension("session.json"))
+                .map(|dataset| dataset.with_extension("session.vvv"))
                 .ok_or_else(|| {
                     CommandError::execution("save: no dataset open; pass a session path")
                 })?,
         };
+        crate::session::save(self, &path)
+            .map_err(|error| CommandError::execution(format!("save: {error}")))?;
         self.session_path = Some(path.clone());
-        // shortcut: session serialization lands with the session format.
-        Ok(CommandOutput::new(format!(
-            "save: session path set to {}",
-            path.display()
-        )))
+        Ok(CommandOutput::new(format!("saved {}", path.display())))
     }
 
     fn command_load_session(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         let path = PathBuf::from(required_arg(command, 0, "<path>")?);
+        crate::session::load(self, &path)
+            .map_err(|error| CommandError::execution(format!("load-session: {error}")))?;
         self.session_path = Some(path.clone());
-        self.touch_viewport();
-        // shortcut: session deserialization lands with the session format.
-        Ok(CommandOutput::new(format!(
-            "load-session: session path set to {}",
-            path.display()
-        )))
+        Ok(CommandOutput::with_effects(
+            format!("loaded session {}", path.display()),
+            Effects {
+                viewport_dirty: true,
+                annotations_dirty: true,
+                ..Effects::default()
+            },
+        ))
     }
 
     fn command_range(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
@@ -589,6 +592,7 @@ impl CoreState {
             x: self.anchor_x(x),
             label: label_option(command),
         });
+        self.touch_annotations();
         Ok(CommandOutput::with_effects(
             format!("vertical line at {x}"),
             Effects {
@@ -604,6 +608,7 @@ impl CoreState {
             y,
             label: label_option(command),
         });
+        self.touch_annotations();
         Ok(CommandOutput::with_effects(
             format!("horizontal line at {y}"),
             Effects {
@@ -624,6 +629,7 @@ impl CoreState {
             x2: self.anchor_x(x2),
             label: label_option(command),
         });
+        self.touch_annotations();
         Ok(CommandOutput::with_effects(
             format!("zone [{x1}, {x2}]"),
             Effects {
@@ -635,6 +641,7 @@ impl CoreState {
 
     fn command_clear_annotations(&mut self) -> Result<CommandOutput, CommandError> {
         self.annotations.clear();
+        self.touch_annotations();
         Ok(CommandOutput::with_effects(
             "annotations cleared".to_string(),
             Effects {
@@ -687,13 +694,27 @@ impl CoreState {
     fn anchor_x(&self, x: f64) -> Anchor {
         match self.domain_key() {
             Some(KeyKind::Timestamp) => Anchor::Timestamp(x as i64),
-            Some(KeyKind::Category) => Anchor::Category(x.to_string()),
+            Some(KeyKind::Category) => {
+                let key = if x >= 0.0 {
+                    self.series
+                        .as_ref()
+                        .and_then(|series| series.categories().get(x as usize))
+                        .cloned()
+                } else {
+                    None
+                };
+                key.map_or_else(|| Anchor::Category(format!("{x}")), Anchor::Category)
+            }
             Some(KeyKind::Number) | None => Anchor::Continuous(x),
         }
     }
 
     fn touch_viewport(&mut self) {
         self.viewport_revision = self.viewport_revision.wrapping_add(1);
+    }
+
+    fn touch_annotations(&mut self) {
+        self.annotations_generation = self.annotations_generation.wrapping_add(1);
     }
 
     fn command_help(&self, command: &Command) -> Result<CommandOutput, CommandError> {
@@ -993,8 +1014,6 @@ mod tests {
         assert_eq!(state.viewport_revision(), 4);
         state.execute("reset")?;
         assert_eq!(state.viewport_revision(), 5);
-        state.execute("load-session saved.session.json")?;
-        assert_eq!(state.viewport_revision(), 6);
 
         let generation = state.generation();
         let live = Viewport {
@@ -1005,7 +1024,7 @@ mod tests {
         };
         state.record_engine_viewport(live);
         assert_eq!(state.viewport(), live);
-        assert_eq!(state.viewport_revision(), 6);
+        assert_eq!(state.viewport_revision(), 5);
         assert_eq!(state.generation(), generation);
         Ok(())
     }
@@ -1070,29 +1089,92 @@ mod tests {
     }
 
     #[test]
-    fn save_defaults_to_sidecar_path() -> TestResult {
+    fn category_axis_anchors_store_the_key() -> TestResult {
         let mut state = CoreState::new();
-        let path = fixture("simple.csv");
-        state.execute(&open_command(&path))?;
-        state.execute("save")?;
-        let expected = path.with_extension("session.json");
-        assert_eq!(state.session_path(), Some(expected.as_path()));
-        state.execute("save explicit.session.json")?;
+        state.execute(&open_command(&fixture("categories.csv")))?;
+        state.execute("vline 1")?;
         assert_eq!(
-            state.session_path().and_then(|path| path.to_str()),
-            Some("explicit.session.json")
+            state.annotations(),
+            [Annotation::VerticalLine {
+                x: Anchor::Category("A".to_string()),
+                label: None,
+            }]
         );
         Ok(())
     }
 
     #[test]
-    fn load_session_records_path() -> TestResult {
+    fn annotations_generation_tracks_annotation_changes() -> TestResult {
         let mut state = CoreState::new();
-        state.execute("load-session saved.session.json")?;
+        state.execute(&open_command(&fixture("simple.csv")))?;
+        let opened = state.annotations_generation();
+
+        state.execute("vline 1")?;
+        assert_eq!(state.annotations_generation(), opened + 1);
+        state.execute("range 0 1")?;
+        assert_eq!(state.annotations_generation(), opened + 1);
+        state.execute("clear-annotations")?;
+        assert_eq!(state.annotations_generation(), opened + 2);
+        Ok(())
+    }
+
+    #[test]
+    fn save_defaults_to_sidecar_path() -> TestResult {
+        let dataset =
+            std::env::temp_dir().join(format!("vvv-sidecar-{}-{}.csv", std::process::id(), "save"));
+        std::fs::write(&dataset, "0,1\n1,2\n")?;
+        let mut state = CoreState::new();
+        state.execute(&open_command(&dataset))?;
+        state.execute("save")?;
+
+        let expected = dataset.with_extension("session.vvv");
+        assert_eq!(state.session_path(), Some(expected.as_path()));
+        assert!(expected.exists());
+
+        let explicit =
+            std::env::temp_dir().join(format!("vvv-explicit-{}-save.vvv", std::process::id()));
+        state.execute(&format!("save {}", quote(&explicit.to_string_lossy())))?;
+        assert_eq!(state.session_path(), Some(explicit.as_path()));
+        assert!(explicit.exists());
+
+        let _ = std::fs::remove_file(&dataset);
+        let _ = std::fs::remove_file(&expected);
+        let _ = std::fs::remove_file(&explicit);
+        Ok(())
+    }
+
+    #[test]
+    fn load_session_restores_state() -> TestResult {
+        let path =
+            std::env::temp_dir().join(format!("vvv-load-{}-{}.vvv", std::process::id(), "load"));
+        std::fs::write(
+            &path,
+            "vvv-session 1\nviewport 1 9 -2 2\nvline x:4 label=Entry\n",
+        )?;
+
+        let mut state = CoreState::new();
+        state.execute(&format!("load-session {}", quote(&path.to_string_lossy())))?;
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(state.session_path(), Some(path.as_path()));
         assert_eq!(
-            state.session_path().and_then(|path| path.to_str()),
-            Some("saved.session.json")
+            state.viewport(),
+            Viewport {
+                x_min: 1.0,
+                x_max: 9.0,
+                y_min: -2.0,
+                y_max: 2.0,
+            }
         );
+        assert_eq!(
+            state.annotations(),
+            [Annotation::VerticalLine {
+                x: Anchor::Continuous(4.0),
+                label: Some("Entry".to_string()),
+            }]
+        );
+        assert!(state.viewport_revision() > 0);
+        assert!(state.annotations_generation() > 0);
         Ok(())
     }
 

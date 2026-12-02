@@ -265,6 +265,17 @@ impl VvvApp {
             {
                 return false;
             }
+            if self
+                .renderer
+                .apply_annotations(
+                    self.core.annotations(),
+                    self.core.annotations_generation(),
+                    self.core.data_generation(),
+                )
+                .is_err()
+            {
+                return false;
+            }
             for event in events {
                 let result = self.renderer.handle_input(event);
                 apply_cursor(ctx, result.cursor);

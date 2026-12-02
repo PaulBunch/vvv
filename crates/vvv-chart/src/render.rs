@@ -30,7 +30,7 @@ use ferrochart_core::text::TextMeasurer;
 use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
-use vvv_core::{Series, Viewport};
+use vvv_core::{Annotation, Series, Viewport};
 
 use crate::PlotView;
 
@@ -155,6 +155,24 @@ impl ChartRenderer {
             .map_err(|_| RenderError::Backend("plot rejected the viewport"))
     }
 
+    /// Maps the core annotations to plot rules when the annotation or data
+    /// revision changes.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the plot rejects an annotation.
+    pub fn apply_annotations(
+        &mut self,
+        annotations: &[Annotation],
+        revision: u64,
+        data_revision: u64,
+    ) -> Result<(), RenderError> {
+        self.plot
+            .apply_annotations(annotations, revision, data_revision)
+            .map(|_| ())
+            .map_err(|_| RenderError::Backend("plot rejected an annotation"))
+    }
+
     /// Forwards a host input event to the plot.
     pub fn handle_input(&mut self, event: InputEvent) -> InputResult {
         self.plot.handle_input(event)
@@ -271,7 +289,7 @@ mod tests {
     use super::*;
     use ferrochart_core::geom::PointCss;
     use ferrochart_core::interaction::{Modifiers, WheelDelta};
-    use vvv_core::{AxisKind, KeyKind, Point};
+    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Point};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -384,6 +402,26 @@ mod tests {
         renderer.apply_core_view(zoomed, 2)?;
         renderer.render_frame(16.0)?;
         assert_ne!(full, renderer.rgba()?, "viewport replayed the cached frame");
+        Ok(())
+    }
+
+    #[test]
+    fn annotations_render_rules() -> TestResult {
+        let series = sample_series();
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_annotations(&[], 0, 1)?;
+        renderer.render_frame(0.0)?;
+        let plain = renderer.rgba()?;
+
+        let annotations = [Annotation::VerticalLine {
+            x: Anchor::Continuous(32.0),
+            label: Some("mid".to_string()),
+        }];
+        renderer.apply_annotations(&annotations, 1, 1)?;
+        renderer.render_frame(16.0)?;
+        assert_ne!(plain, renderer.rgba()?);
         Ok(())
     }
 

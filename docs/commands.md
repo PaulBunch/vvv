@@ -87,7 +87,7 @@ The Stage 1 catalog covers the minimal prototype scenario (loading a series, nav
   vvv --stdin << 'EOF'
   open data/sample.csv
   vline 42 label="Breakout"
-  save data/sample.session.json
+  save data/sample.session.vvv
   status
   EOF
   ```

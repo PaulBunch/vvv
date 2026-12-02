@@ -12,20 +12,25 @@ use ferrochart_core::frame::Invalidation;
 use ferrochart_core::geom::SizeCss;
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_plot::{
-    AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions,
+    AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions, RuleId,
+    RuleOptions,
 };
-use vvv_core::{AxisKind, KeyKind, Series, Viewport};
+use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Series, Viewport};
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
 #[derive(Debug)]
 pub struct PlotView {
     plot: Plot,
     mark: Option<MarkId>,
+    rules: Vec<RuleId>,
+    categories: Vec<String>,
     data_revision: Option<u64>,
     /// Core viewport revision already applied to the plot.
     applied_revision: Option<u64>,
     /// Core viewport matching the last applied or read-back live view.
     synced_view: Option<Viewport>,
+    /// `(annotations generation, data generation)` of the installed rules.
+    annotations_revision: Option<(u64, u64)>,
     /// Core timestamps are Unix seconds; `Plot` date axes expect UTC ms.
     x_scale: f64,
 }
@@ -46,9 +51,12 @@ impl PlotView {
                 ..PlotOptions::default()
             }),
             mark: None,
+            rules: Vec::new(),
+            categories: Vec::new(),
             data_revision: None,
             applied_revision: None,
             synced_view: None,
+            annotations_revision: None,
             x_scale: 1.0,
         }
     }
@@ -83,6 +91,11 @@ impl PlotView {
         } else {
             1.0
         };
+        self.categories = series.categories().to_vec();
+        if !self.categories.is_empty() {
+            let labels: Vec<&str> = self.categories.iter().map(String::as_str).collect();
+            self.plot.set_categories(AxisId::X, &labels)?;
+        }
         let x = series
             .points()
             .iter()
@@ -102,7 +115,73 @@ impl PlotView {
         // The axis reset above dropped the explicit view.
         self.applied_revision = None;
         self.synced_view = None;
+        self.annotations_revision = None;
         Ok(true)
+    }
+
+    /// Maps `annotations` to plot rules when the annotation or data revision
+    /// changes. Viewport changes do not rebuild them.
+    ///
+    /// Returns whether the rules were rebuilt.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the plot rejects a rule.
+    pub fn apply_annotations(
+        &mut self,
+        annotations: &[Annotation],
+        revision: u64,
+        data_revision: u64,
+    ) -> Result<bool, Error> {
+        if self.annotations_revision == Some((revision, data_revision)) {
+            return Ok(false);
+        }
+
+        let rules: Vec<RuleOptions> = annotations
+            .iter()
+            .filter_map(|annotation| self.rule_for(annotation))
+            .collect();
+        self.remove_annotation_rules();
+        for rule in rules {
+            let id = self.plot.add_rule(rule)?;
+            self.rules.push(id);
+        }
+        self.annotations_revision = Some((revision, data_revision));
+        Ok(true)
+    }
+
+    fn rule_for(&self, annotation: &Annotation) -> Option<RuleOptions> {
+        match annotation {
+            Annotation::VerticalLine { x, label } => Some(RuleOptions {
+                axis: AxisId::X,
+                value: resolve_anchor(x, &self.categories, self.x_scale)?,
+                label: label.clone(),
+                ..RuleOptions::default()
+            }),
+            Annotation::HorizontalLine { y, label } => Some(RuleOptions {
+                axis: AxisId::Right,
+                value: *y,
+                label: label.clone(),
+                ..RuleOptions::default()
+            }),
+            Annotation::Zone { x1, x2, label } => {
+                let first = resolve_anchor(x1, &self.categories, self.x_scale)?;
+                let second = resolve_anchor(x2, &self.categories, self.x_scale)?;
+                Some(RuleOptions {
+                    axis: AxisId::X,
+                    value: first.min(second),
+                    to: Some(first.max(second)),
+                    label: label.clone(),
+                    ..RuleOptions::default()
+                })
+            }
+        }
+    }
+
+    fn remove_annotation_rules(&mut self) {
+        for id in self.rules.drain(..) {
+            let _ = self.plot.remove_rule(id);
+        }
     }
 
     /// Applies the core desired viewport once per `revision`.
@@ -176,6 +255,9 @@ impl PlotView {
             let _ = self.plot.set_axis(AxisId::X, AxisOptions::default());
             self.x_scale = 1.0;
         }
+        self.remove_annotation_rules();
+        self.categories.clear();
+        self.annotations_revision = None;
         self.applied_revision = None;
         self.synced_view = None;
     }
@@ -201,6 +283,21 @@ fn axis_options(series: &Series) -> AxisOptions {
         (_, KeyKind::Timestamp) => AxisOptions::date(),
         (AxisKind::Categorical, _) => AxisOptions::category(),
         _ => AxisOptions::linear(),
+    }
+}
+
+/// Resolves a logical anchor to plot-axis units.
+///
+/// Category keys become the current slot center, so prepending history shifts
+/// the slot without changing the persisted key.
+fn resolve_anchor(anchor: &Anchor, categories: &[String], x_scale: f64) -> Option<f64> {
+    match anchor {
+        Anchor::Continuous(x) => Some(x * x_scale),
+        Anchor::Timestamp(timestamp) => Some(*timestamp as f64 * x_scale),
+        Anchor::Category(key) => categories
+            .iter()
+            .position(|category| category == key)
+            .map(|index| index as f64 + 0.5),
     }
 }
 
@@ -346,5 +443,70 @@ mod tests {
             (seconds * 1000.0, (seconds + 86_400.0) * 1000.0)
         );
         Ok(())
+    }
+
+    #[test]
+    fn annotations_rebuild_only_on_annotation_or_data_change() -> TestResult {
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.set_data(&series, 1)?;
+        let annotations = [
+            Annotation::VerticalLine {
+                x: Anchor::Continuous(5.0),
+                label: Some("entry".to_string()),
+            },
+            Annotation::HorizontalLine {
+                y: 2.0,
+                label: None,
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(10.0),
+                x2: Anchor::Continuous(20.0),
+                label: Some("band".to_string()),
+            },
+        ];
+
+        assert!(view.apply_annotations(&annotations, 1, 1)?);
+        assert!(!view.apply_annotations(&annotations, 1, 1)?);
+
+        view.apply_core_view(full(), 1)?;
+        view.resize(320, 200);
+        assert!(!view.apply_annotations(&annotations, 1, 1)?);
+
+        view.set_data(&series, 2)?;
+        assert!(view.apply_annotations(&annotations, 1, 2)?);
+        assert!(!view.apply_annotations(&annotations, 1, 2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn category_anchor_resolves_to_current_slot() {
+        let categories = vec!["A".to_string(), "B".to_string()];
+        assert_eq!(
+            resolve_anchor(&Anchor::Category("B".to_string()), &categories, 1.0),
+            Some(1.5)
+        );
+
+        let prepended = vec!["Z".to_string(), "A".to_string(), "B".to_string()];
+        assert_eq!(
+            resolve_anchor(&Anchor::Category("B".to_string()), &prepended, 1.0),
+            Some(2.5)
+        );
+        assert_eq!(
+            resolve_anchor(&Anchor::Category("missing".to_string()), &prepended, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn timestamp_anchors_scale_to_plot_milliseconds() {
+        assert_eq!(
+            resolve_anchor(&Anchor::Timestamp(5), &[], 1000.0),
+            Some(5000.0)
+        );
+        assert_eq!(
+            resolve_anchor(&Anchor::Continuous(1.5), &[], 1.0),
+            Some(1.5)
+        );
     }
 }
