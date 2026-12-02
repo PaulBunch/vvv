@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 vvv-core.workspace = true
+wgpu.workspace = true
 ferrochart-core.workspace = true
 ferrochart-plot.workspace = true
 ferrochart-render-cpu.workspace = true

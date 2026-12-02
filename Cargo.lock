@@ -2821,6 +2821,7 @@ dependencies = [
  "ferrochart-render-cpu",
  "ferrochart-render-wgpu",
  "vvv-core",
+ "wgpu",
 ]
 
 [[package]]

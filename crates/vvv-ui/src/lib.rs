@@ -4,6 +4,7 @@
 //! Progressive `egui` (`eframe`) UI shell for `vvv`.
 
 pub mod app;
+mod paint;
 pub mod prompt;
 
 pub use app::{VvvApp, launch_gui};

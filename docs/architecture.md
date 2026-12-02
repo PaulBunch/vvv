@@ -70,7 +70,7 @@ Independent of the GUI and of any specific chart backend.
 
 ### 2. Chart Layer (`vvv-chart`) & Vendored Engine (`vendor/ferrochart`)
 
-- **`vvv-chart` (first-party):** bridges `vvv-core` and the rendering engine. Owns domain-to-render adapters, the `Plot`/`Chart` view objects, domain overlays (annotations, trade markers, indicators, screenshot layer), and the `egui` rendering boundary (`egui_wgpu` `PaintCallback` or RGBA texture upload for CPU fallback).
+- **`vvv-chart` (first-party):** bridges `vvv-core` and the rendering engine. Owns domain-to-render adapters, the `Plot`/`Chart` view objects, domain overlays (annotations, trade markers, indicators, screenshot layer), and the GPU offscreen target plus the RGBA fallback. `vvv-ui` installs the `egui_wgpu` paint callback on the shared device or uploads the RGBA texture for the CPU backend.
 - **`vendor/ferrochart` (vendored slice: core + text + both renderers + plot):**
   - `ferrochart-plot` — `Plot` for generic 2D charts: continuous numeric X, continuous date X, logarithmic X/Y, categorical X/Y, X–Y scatter, lines, areas, bars, histograms/heatmaps, rules (vertical/horizontal lines and bands) and labels. Built-in pan/zoom, axis scaling, hit-testing, crosshair and per-pixel-column line decimation.
   - `ferrochart-core` — `Chart` for time-indexed financial series (candlesticks, OHLC bars, volume, transforms, indicators, bands, price lines, markers, drawings), panes, sync groups and chart state.

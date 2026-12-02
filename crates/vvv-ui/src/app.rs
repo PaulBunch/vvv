@@ -9,6 +9,7 @@
 //! never changes size when they appear.
 
 use eframe::egui;
+use eframe::egui_wgpu;
 
 use ferrochart_core::geom::{Css, PointCss};
 use ferrochart_core::interaction::{
@@ -16,11 +17,12 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_chart::ChartRenderer;
+use vvv_chart::{Backend, ChartRenderer};
 use vvv_core::CoreState;
 use vvv_core::command::CommandSpec;
 
 use crate::UiError;
+use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
 
 /// Height of the bottom panel, in points. Kept constant between idle and
@@ -41,6 +43,8 @@ pub struct VvvApp {
     prompt: CommandPrompt,
     status: String,
     renderer: ChartRenderer,
+    /// GPU blit into egui's pass; `None` keeps the texture-upload fallback.
+    gpu_blit: Option<ChartBlit>,
     texture: Option<egui::TextureHandle>,
     rendered: Option<RenderState>,
     quit_requested: bool,
@@ -53,12 +57,26 @@ pub struct VvvApp {
 impl VvvApp {
     /// Creates the application with an empty domain state.
     #[must_use]
-    pub fn new(_cc: &eframe::CreationContext<'_>, core: CoreState) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, core: CoreState) -> Self {
+        let (renderer, gpu_blit) = if let Some(state) = cc.wgpu_render_state.as_ref() {
+            (
+                ChartRenderer::with_wgpu(
+                    state.instance.clone(),
+                    state.adapter.clone(),
+                    state.device.clone(),
+                    state.queue.clone(),
+                ),
+                Some(ChartBlit::new(&state.device, state.target_format)),
+            )
+        } else {
+            (ChartRenderer::cpu(), None)
+        };
         Self {
             core,
             prompt: CommandPrompt::new(),
             status: String::new(),
-            renderer: ChartRenderer::new(),
+            renderer,
+            gpu_blit,
             texture: None,
             rendered: None,
             quit_requested: false,
@@ -207,7 +225,16 @@ impl VvvApp {
 
             self.update_chart(ui.ctx(), rect, width, height);
 
-            if let Some(texture) = &self.texture {
+            let mut painted = false;
+            if self.renderer.backend() == Backend::Wgpu
+                && let Some(blit) = self.gpu_blit.as_mut()
+                && let Some(paint) = blit.paint(&self.renderer)
+            {
+                ui.painter()
+                    .add(egui_wgpu::Callback::new_paint_callback(rect, paint));
+                painted = true;
+            }
+            if !painted && let Some(texture) = &self.texture {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter()
                     .image(texture.id(), rect, uv, egui::Color32::WHITE);
@@ -293,6 +320,17 @@ impl VvvApp {
             if self.renderer.render_empty(width, height).is_err() {
                 return false;
             }
+        }
+
+        if self.renderer.backend() == Backend::Wgpu && self.gpu_blit.is_some() {
+            // The callback samples the offscreen texture directly; never read
+            // it back to CPU or upload it as an egui texture.
+            self.texture = None;
+            self.rendered = Some(state);
+            if self.renderer.needs_redraw() {
+                ctx.request_repaint();
+            }
+            return true;
         }
 
         let Ok(rgba) = self.renderer.rgba() else {
@@ -779,6 +817,9 @@ pub fn launch_gui(core: CoreState) -> Result<(), UiError> {
         viewport: egui::ViewportBuilder::default()
             .with_title("vvv")
             .with_inner_size([960.0, 600.0]),
+        // The blit pipeline is built for egui's pass without MSAA or depth.
+        multisampling: 0,
+        depth_buffer: 0,
         ..Default::default()
     };
 
@@ -851,6 +892,52 @@ mod tests {
     }
 
     #[test]
+    fn gpu_path_paints_through_callback() -> Result<(), Box<dyn std::error::Error>> {
+        let renderer = ChartRenderer::new();
+        if renderer.backend() != Backend::Wgpu {
+            return Ok(());
+        }
+        let Some(device) = renderer.device().cloned() else {
+            return Ok(());
+        };
+        let blit = ChartBlit::new(&device, eframe::egui_wgpu::wgpu::TextureFormat::Bgra8Unorm);
+        let mut app = VvvApp {
+            core: CoreState::new(),
+            prompt: CommandPrompt::new(),
+            status: String::new(),
+            renderer,
+            gpu_blit: Some(blit),
+            texture: None,
+            rendered: None,
+            quit_requested: false,
+            chart_capture: false,
+            chart_pointer_inside: false,
+        };
+
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+        app.core.execute(&format!("open {}", quote(&path)))?;
+
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+        output.textures_delta.clear();
+
+        assert!(app.texture.is_none(), "GPU path uploaded an egui texture");
+        let painted = output
+            .shapes
+            .iter()
+            .any(|clipped| matches!(&clipped.shape, egui::Shape::Callback(_)));
+        assert!(painted, "GPU path did not add a paint callback");
+        Ok(())
+    }
+
+    #[test]
     fn render_state_invalidates_on_size_or_generation() {
         let base = RenderState {
             width: 100,
@@ -903,7 +990,8 @@ mod tests {
             core: CoreState::new(),
             prompt: CommandPrompt::new(),
             status: String::new(),
-            renderer: ChartRenderer::new(),
+            renderer: ChartRenderer::cpu(),
+            gpu_blit: None,
             texture: None,
             rendered: None,
             quit_requested: false,
@@ -1010,6 +1098,7 @@ mod tests {
             prompt: CommandPrompt::new(),
             status: String::new(),
             renderer: ChartRenderer::cpu(),
+            gpu_blit: None,
             texture: None,
             rendered: None,
             quit_requested: false,

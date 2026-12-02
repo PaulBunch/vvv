@@ -50,6 +50,8 @@ enum BackendImpl {
 /// Owns the selected renderer and the reused [`PlotView`].
 pub struct ChartRenderer {
     backend: BackendImpl,
+    /// The `wgpu` device, shared with the host when it created the renderer.
+    device: Option<wgpu::Device>,
     /// One `Plot` for the renderer's lifetime: the GPU backend caches layers
     /// by frame revisions, and a fresh `Plot` restarts them, which replays
     /// stale pixels.
@@ -60,6 +62,7 @@ impl fmt::Debug for ChartRenderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChartRenderer")
             .field("backend", &self.backend)
+            .field("shared_device", &self.device.is_some())
             .field("plot", &self.plot)
             .finish()
     }
@@ -84,6 +87,7 @@ impl ChartRenderer {
     pub fn cpu() -> Self {
         Self {
             backend: BackendImpl::Cpu(Box::new(CpuRenderer::new())),
+            device: None,
             plot: PlotView::new(),
         }
     }
@@ -94,14 +98,63 @@ impl ChartRenderer {
     pub fn with_gpu(prefer_gpu: bool) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         if prefer_gpu && let Ok(ctx) = GpuContext::headless() {
+            let device = ctx.device.clone();
             return Self {
                 backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
+                device: Some(device),
                 plot: PlotView::new(),
             };
         }
         #[cfg(target_arch = "wasm32")]
         let _ = prefer_gpu;
         Self::cpu()
+    }
+
+    /// A GPU renderer sharing the host's `wgpu` device, so the host can sample
+    /// the offscreen texture in its own render pass.
+    #[must_use]
+    pub fn with_wgpu(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
+        let ctx = GpuContext {
+            instance,
+            adapter,
+            device: device.clone(),
+            queue,
+        };
+        Self {
+            backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
+            device: Some(device),
+            plot: PlotView::new(),
+        }
+    }
+
+    /// The `wgpu` device when the GPU backend is active.
+    #[must_use]
+    pub fn device(&self) -> Option<&wgpu::Device> {
+        self.device.as_ref()
+    }
+
+    /// The GPU backend's offscreen texture, ready to sample in the host's
+    /// render pass.
+    #[must_use]
+    pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
+        match &self.backend {
+            BackendImpl::Wgpu(renderer) => renderer.offscreen_texture(),
+            BackendImpl::Cpu(_) => None,
+        }
+    }
+
+    /// A view of [`offscreen_texture`](Self::offscreen_texture) for binding.
+    #[must_use]
+    pub fn offscreen_view(&self) -> Option<&wgpu::TextureView> {
+        match &self.backend {
+            BackendImpl::Wgpu(renderer) => renderer.offscreen_view(),
+            BackendImpl::Cpu(_) => None,
+        }
     }
 
     /// The backend in use.

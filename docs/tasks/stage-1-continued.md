@@ -77,6 +77,8 @@ Depends on: 1.2.
 
 Acceptance: the GPU path never calls `ChartRenderer::rgba()`; the CPU path is unchanged.
 
+Check (2026-12-02): baseline on the pre-1.6 GPU path, 300k points at 1280×720: offscreen render 12.1 ms + `rgba()` readback 4.24 ms (3,686,400 bytes) per changed frame, before the UI's `ColorImage` copy and texture upload. After 1.6 the GPU path samples the offscreen texture through `egui_wgpu::CallbackTrait`; `ChartRenderer::rgba()` is not called and no CPU pixel copy/upload happens. CPU fallback still uploads the RGBA texture.
+
 ## 1.7 UI polish
 
 Depends on: 1.3.

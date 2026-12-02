@@ -275,7 +275,7 @@ vvv-core
 | Передача ввода в `handle_input`, `InputResult.cursor`, отказ от ручного zoom/pan   | `(выполнено)` — Stage 1, task 1.3 |
 | Аннотации через `RuleOptions`/`LabelOptions`    | `(выполнено)` — Stage 1, task 1.4 |
 | Децимация и производительность на больших рядах | `(выполнено)` — Stage 1, task 1.5 |
-| Zero-copy `egui_wgpu::CallbackTrait`            | `(открыто)` — Stage 1, task 1.6   |
+| Zero-copy `egui_wgpu::CallbackTrait`            | `(выполнено)` — Stage 1, task 1.6 |
 | Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.5   |
 
 После выполнения задачи статус в этой таблице и маркеры в §6.1 обновляются вместе с кодом. Это предотвращает чтение аудита как описания текущих багов.
