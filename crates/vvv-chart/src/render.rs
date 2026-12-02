@@ -287,8 +287,10 @@ fn draw<R: BackendRenderer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferrochart_core::frame::{DrawCmd, LayerId};
     use ferrochart_core::geom::PointCss;
     use ferrochart_core::interaction::{Modifiers, WheelDelta};
+    use ferrochart_plot::AxisId;
     use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Point};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -312,6 +314,34 @@ mod tests {
             .collect();
         Series::new(points, AxisKind::ContinuousNumeric, KeyKind::Number)
     }
+
+    /// A sorted 300k-point series with known spikes at both extremes.
+    fn large_series(count: usize) -> Series {
+        let mut points = Vec::with_capacity(count);
+        for i in 0..count {
+            let mut y = (i as f64 * 0.37).sin() * 100.0;
+            if i == count / 3 {
+                y = 1000.0;
+            } else if i == count / 2 {
+                y = -1000.0;
+            }
+            points.push(Point { x: i as f64, y });
+        }
+        Series::new(points, AxisKind::ContinuousNumeric, KeyKind::Number)
+    }
+
+    fn large_view(count: usize) -> Viewport {
+        Viewport {
+            x_min: 0.0,
+            x_max: (count - 1) as f64,
+            y_min: -1100.0,
+            y_max: 1100.0,
+        }
+    }
+
+    const LARGE_WIDTH: u32 = 800;
+    const LARGE_HEIGHT: u32 = 400;
+    const LARGE_COUNT: usize = 300_000;
 
     const FULL: Viewport = Viewport {
         x_min: 0.0,
@@ -422,6 +452,107 @@ mod tests {
         renderer.apply_annotations(&annotations, 1, 1)?;
         renderer.render_frame(16.0)?;
         assert_ne!(plain, renderer.rgba()?);
+        Ok(())
+    }
+
+    #[test]
+    fn large_series_decimates_to_pixel_columns() -> TestResult {
+        let series = large_series(LARGE_COUNT);
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.render_frame(0.0)?;
+
+        let plot = renderer.plot.plot();
+        let frame = plot.frame();
+        let span = frame.layers[LayerId::Main as usize]
+            .cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DrawCmd::Polyline { points, .. } => Some(*points),
+                _ => None,
+            })
+            .max_by_key(|span| span.len)
+            .ok_or("no series polyline")?;
+
+        assert!(
+            (span.len as usize) <= 4 * LARGE_WIDTH as usize + 8,
+            "decimation did not bound the vertices: {}",
+            span.len
+        );
+        assert!((span.len as usize) < LARGE_COUNT / 10);
+
+        let points = &frame.pools.points[span.range()];
+        let top = points
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        let bottom = points
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let layout = plot.layout().plot;
+        let (view_min, view_max) = plot.view(AxisId::Right);
+        let to_px =
+            |value: f64| layout.y + ((view_max - value) / (view_max - view_min)) as f32 * layout.h;
+        assert!(
+            (top - to_px(1000.0)).abs() <= 1.0,
+            "top extreme was decimated away"
+        );
+        assert!(
+            (bottom - to_px(-1000.0)).abs() <= 1.0,
+            "bottom extreme was decimated away"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn large_series_pan_zoom_smoke() -> TestResult {
+        let series = large_series(LARGE_COUNT);
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.render_frame(0.0)?;
+
+        let full = large_view(LARGE_COUNT);
+        let center = (full.x_min + full.x_max) * 0.5;
+        let started = std::time::Instant::now();
+        let frames = 24_u64;
+        for revision in 2..=frames {
+            let factor = 1.0 - (revision - 1) as f64 * 0.03;
+            let half = (full.x_max - full.x_min) * factor * 0.5;
+            renderer.apply_core_view(
+                Viewport {
+                    x_min: center - half,
+                    x_max: center + half,
+                    ..full
+                },
+                revision,
+            )?;
+            // Data were installed once; this must not rebuild MarkData.
+            renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+            renderer.render_frame(revision as f64 * 16.0)?;
+        }
+        assert_eq!(renderer.plot.data_revision(), Some(1));
+        eprintln!(
+            "large-series pan/zoom: {frames} frames in {:?}",
+            started.elapsed()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn large_series_gpu_smoke_when_available() -> TestResult {
+        let _guard = gpu_lock();
+        let series = large_series(LARGE_COUNT);
+        let mut renderer = ChartRenderer::with_gpu(true);
+        if renderer.backend() != Backend::Wgpu {
+            return Ok(());
+        }
+        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.render_frame(0.0)?;
+        assert!(renderer.dimensions().is_some());
         Ok(())
     }
 

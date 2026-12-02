@@ -63,6 +63,8 @@ Depends on: 1.2.
 
 Acceptance: no per-redraw `Vec` rebuilds, no frame drops in the target range on the development machine; the CPU fallback remains usable.
 
+Check (2026-12-02): 300k points, 800×400 CPU, release — 24 pan/zoom frames in 292 ms (~12 ms/frame, ~82 fps); debug — 1.48 s. `MarkData` is installed once (`data_revision == 1`), the decimated polyline stays within `4·width+8` vertices and keeps both spikes. No per-redraw `Vec` rebuild in `vvv-chart`.
+
 ## 1.6 Zero-copy `wgpu` rendering via `egui_wgpu::CallbackTrait`
 
 Depends on: 1.2.
