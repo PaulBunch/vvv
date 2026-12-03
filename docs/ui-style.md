@@ -75,5 +75,6 @@ The ortholinear grid is the default; a small radius marks a local affordance, no
 - Series palette size and ordering.
 - Spacing/density scale: compact versus comfortable row heights, panel padding and control spacing.
 - Accent-radius value in logical points and the exact non-structural roles that use it (button frames, hover/focus highlights, inset/content surfaces; top-only rounding for nested cards is a candidate, not a decision).
+- Near-cursor tool palette form: radial wheel vs compact ortholinear grid, and whether a transient palette is an explicit rounding exception.
 - Visual status for agent/DSL-created annotations and actions versus manual ones (for example a provenance tag, line style or icon; never color alone).
 - Whether a light theme is required in Stage 1.

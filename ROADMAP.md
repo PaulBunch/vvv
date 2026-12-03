@@ -76,7 +76,7 @@ Atomic breakdown: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
 
 Session/panel/tab/view hierarchy draft: [docs/session-model.ru.md](docs/session-model.ru.md) (RU).
 
-- [ ] Annotation UX: interactive panel for creating/editing annotations with the mouse, user-defined annotation styles (the default style is defined in Stage 1), a storage-format review (including open standards where applicable), and incremental `apply_annotations` only when annotation counts justify it
+- [ ] Annotation UX: evaluate a transient near-cursor tool palette for creating/editing annotations (radial wheel vs compact ortholinear grid; Concepts-style movable wheel as a touch reference — see [docs/annotation-ux.md](docs/annotation-ux.md)), user-defined annotation styles (the default style is defined in Stage 1), a storage-format review (including open standards where applicable), and incremental `apply_annotations` only when annotation counts justify it
 - [ ] Manual annotation of zones/setups and search for similar fragments in history; reuse typed anchors and, where applicable, `Plot` rules/labels or `Chart` drawing tools instead of new markup primitives
 - [ ] Run simple rules over a series with trigger visualization; evaluate vendoring `ferrochart-indicators` when technical indicators are actually needed
 - [ ] Basic statistics over selections and annotations; use `ferrochart_plot::compute` (histogram, KDE, quantiles) where it fits and first-party math for domain-specific metrics
