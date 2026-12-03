@@ -1,6 +1,6 @@
 # vvv UI Style
 
-Status: draft. The principles below are the agreed design filter; concrete palette, typography and component tokens are fixed during the Stage 1 visual pass. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme.
+Status: Stage 1 dark-theme tokens agreed on 2026-12-04. Accent radius uses `2 px` as the current primary value; `0`, `2`, `4` (and possibly `6`) stay available for visual comparison. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme.
 
 ## Product UVP
 
@@ -59,22 +59,132 @@ These are already decided and are not part of the visual-pass negotiation:
 
 The ortholinear grid is the default; a small radius marks a local affordance, not the layout style.
 
-## Tokens (to be fixed in the visual pass)
+## Stage 1 theme and tokens (dark)
 
-- Base surfaces: low-chroma, theme-agnostic family; exact values TBD.
-- Text hierarchy: primary/secondary/muted; contrast requirements TBD.
-- Data/annotation/focus/danger colors: separate roles; no decorative accent color.
-- Typography: monospace for numeric readouts and axis ticks; UI family and sizes TBD.
-- Spacing and density scale: TBD.
+Stage 1 ships **dark only**. A light theme is a separate pass: it is the same role map with a second contrast matrix, not a second design. Tokens are named by role, never by appearance.
 
-## Open decisions
+### Base surfaces and text
 
-- Exact dark and light palettes.
-- Font family/sizes and the Cyrillic fallback asset.
-- Annotation label placement and default style.
-- Series palette size and ordering.
-- Spacing/density scale: compact versus comfortable row heights, panel padding and control spacing.
-- Accent-radius value in logical points and the exact non-structural roles that use it (button frames, hover/focus highlights, inset/content surfaces; top-only rounding for nested cards is a candidate, not a decision).
-- Near-cursor tool palette form: radial wheel vs compact ortholinear grid, and whether a transient palette is an explicit rounding exception.
-- Visual status for agent/DSL-created annotations and actions versus manual ones (for example a provenance tag, line style or icon; never color alone).
-- Whether a light theme is required in Stage 1.
+| Token                  | Hex       | Use                                       |
+| ---------------------- | --------- | ----------------------------------------- |
+| `bg.window`            | `#111216` | window, gutters, area behind panels       |
+| `bg.canvas`            | `#15161A` | chart plane                               |
+| `bg.chrome`            | `#1B1C21` | status/command bar, Level-1 popup         |
+| `bg.raised`            | `#23252B` | Level-2 card, hover/selected row          |
+| `border.subtle`        | `#2A2C33` | separators, popup frame                   |
+| `border.strong`        | `#3A3D46` | Level-2 frame, active borders             |
+| `text.primary`         | `#D8DAE0` | command input, titles, values             |
+| `text.secondary`       | `#A0A4AE` | descriptions, axis labels, status message |
+| `text.muted`           | `#8A8E99` | aliases, units, unavailable commands      |
+| `focus`                | `#6FA8FF` | caret, focus ring, selected-row bar       |
+| `selection.fill`       | `#2A3549` | selected row/candidate                    |
+| `grid`                 | `#23252B` | chart grid                                |
+| `axis.line`            | `#34373F` | chart axes                                |
+| `crosshair`            | `#8A8F9C` | crosshair lines                           |
+| `crosshair.label.bg`   | `#2A2C33` | crosshair label plate                     |
+| `crosshair.label.text` | `#E6E8ED` | crosshair label text                      |
+| `annotation`           | `#9AA3B2` | default annotation lines and plates       |
+| `danger`               | `#E06C75` | errors, destructive actions               |
+| `warn`                 | `#D9A441` | unavailable commands, warnings            |
+| `ok`                   | `#6FBF8F` | success                                   |
+| `up`                   | `#3FB58A` | up candle/volume                          |
+| `down`                 | `#E06C75` | down candle/volume                        |
+
+Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Color is never the only carrier: selection is fill + 2 px focus bar + text change; errors are text + role.
+
+### Typography
+
+One monospace family for the whole application. Stage 1 uses the built-in `egui` monospace; task 1.8 replaces it with the vendored JetBrains Mono and adds the Cyrillic subset. Keep three sizes only:
+
+| Token       | Size / line | Use                                                  |
+| ----------- | ----------- | ---------------------------------------------------- |
+| `text.ui`   | `15 / 20`   | command input, Level-1 and Level-2 text, empty state |
+| `text.meta` | `12 / 16`   | status bar, chart axis/crosshair, numeric readouts   |
+| `text.tag`  | `10 / 14`   | provenance ` ·dsl` / ` ·agent`                       |
+
+All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
+
+### Spacing and density
+
+Base unit is `4 px`; the chrome inset is the measured Zed value `10 px`.
+
+| Token                | Value  | Use                                                    |
+| -------------------- | ------ | ------------------------------------------------------ |
+| `space.1`            | `4`    | inner gaps, label offset                               |
+| `space.2`            | `8`    | card/panel padding, item gap                           |
+| `space.chrome.x`     | `10`   | status/command bar inset                               |
+| `space.3`            | `12`   | group spacing                                          |
+| `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter) |
+| `space.5`            | `20`   | Level-2 padding and line height                        |
+| `space.6`            | `24`   | section spacing                                        |
+| `row.chrome`         | `30`   | status and command bar; stable between modes           |
+| `row.candidate`      | `20`   | Level-1 row                                            |
+| `cell.candidate.min` | `240`  | comfortable minimum equal column width                 |
+| `cell.candidate.max` | `320`  | hard maximum equal column width                        |
+| `rows.candidate.max` | `10`   | visible Level-1 rows                                   |
+| `level2.max`         | `54em` | maximum Level-2 width (`810 px` at 15 px)              |
+| `border.width`       | `1`    | every border and separator                             |
+
+Stage 1 is compact-only. A comfortable density mode is not planned.
+
+### Command bar geometry
+
+Measured from Helix, then adapted to the stable 30 px bar:
+
+- command line: `text.ui` (15 px) vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
+- Level-1: full window width, no vertical padding, up to 10 rows of 20 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts at the cell inset, with no separate column gap;
+- Level-2: left-aligned, width `min(54em, window width)`, `20 px` padding, 20 px line height, 1 px border; same 15 px font as Level-1;
+- command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.
+
+Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
+
+### Borders, rounding, shadows
+
+- `1 px` borders and separators; `0` radius on panels, tabs, chart area, command bar and popup shells.
+- `egui` rounding and shadows are disabled globally in the style, not per-widget.
+- Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv currently uses **`2 px`** as the primary accent radius; `0`, `2`, `4` (and possibly `6`) stay available for visual comparison.
+- Structural elements remain `0`. Using more than one accent radius for different elements would be a revision of the fixed one-token invariant, not an implementation detail.
+
+### Annotations
+
+- Lines are **solid** `1 px` in `annotation`, never dashed by default.
+- Every label uses a plate in the annotation line color with contrast text (`label_bg = true`).
+- Rule labels live **inside the plot**, pressed to the graph side of their axis: a vertical rule labels at the bottom edge, centered on the line; a horizontal rule labels at the right edge, right-aligned at the value. This removes the axis-gutter width shift and the overlap with tick labels.
+- This placement is part of the chart frame, so it needs a narrow attributed `ferrochart-plot` patch (`RuleOptions` label placement). An `egui` overlay is rejected: it would not participate in chart frames, screenshots or exports and would duplicate text layout.
+- A zone label sits inside the zone at the top-left, inset `space.1` from the left edge; if the label does not fit, it moves above the zone.
+- A text annotation keeps the anchor and offsets the label by `(6, 0)`; flip at the plot edges.
+- Overlapping labels are **not resolved in Stage 1**; adaptive stacking (especially along X) is a Stage 3 task recorded in [ROADMAP.md](../ROADMAP.md).
+
+### Series palette
+
+Eight explicit colors, assigned in order and never silently recycled past eight:
+
+| #   | Hex       | Role                          |
+| --- | --------- | ----------------------------- |
+| 1   | `#5B9DFF` | primary series / chart `line` |
+| 2   | `#E3A857` | amber                         |
+| 3   | `#49BFA3` | teal                          |
+| 4   | `#B48CF2` | violet                        |
+| 5   | `#E27A93` | rose                          |
+| 6   | `#56C1DC` | cyan                          |
+| 7   | `#B4C46B` | lime                          |
+| 8   | `#C9A27E` | sand                          |
+
+The first four are the primary set. Beyond four series a legend is required; beyond eight the palette must not repeat silently. Up/down, danger/warn and annotation colors are separate roles and are not reused for series.
+
+### Provenance
+
+Manual annotations have no tag (absence means human). DSL- and agent-created annotations append a `text.tag` suffix in `text.muted`: ` ·dsl` or ` ·agent`. If such an annotation has no user label, the UI generates one so provenance stays visible. Actions show `script ›` or `agent ›` at the start of the status message. Line style stays a user-facing property and does not encode provenance.
+
+### Chart field
+
+- `Theme.background = bg.canvas`, `grid = grid`, `axis_line = axis.line`, `text = text.secondary`, `line = series 1`, `font_size = 12`.
+- The fitted viewport gets breathing room on all four sides: **`3%`** of the data span per side, applied by the core when a dataset opens or `reset` runs, so pan/zoom never re-applies it. The value can be tuned after the first render.
+- Crosshair and axis readouts use the same tabular mono and fixed decimals as the status bar.
+
+## Visual iteration (non-blocking)
+
+- Accent radius: `2 px` is the primary value. Compare `0`, `2`, `4` (and possibly `6`) in the live UI; structural elements stay `0`.
+- Zone label: top-left-inside is confirmed for the first render; keep the centered-between-edges variant for comparison.
+- Chart breathing room: `3%` per side is confirmed; tune later if it reads wrong on dense data.
+- Light theme: deferred to a later stage; not part of the Stage 1 visual pass.

@@ -93,14 +93,17 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-03): the four-principle design filter and review checklist are drafted in `docs/ui-style.md`; palette, typography and annotation-label styling are still open and need the user's iteration.
+Check (2026-12-04): the four-principle filter and review checklist are agreed; dark palette, mono typography (`15/12/10`), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius uses `2 px` as the primary value; `0/2/4` (and possibly `6`) are compared live before the final choice, which does not block the mechanical pass.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
 Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
-- Apply the agreed visual tokens to the `egui` shell and the `Plot`/`Chart` theme.
-- Add the Cyrillic fallback for chart-rendered text: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Add a first-party JetBrains Mono Cyrillic subset (OFL) and load it through the renderer's text engine, keeping the vendored font as font 0; update `NOTICE`/`REUSE.toml`.
+- Apply the agreed dark tokens to the `egui` shell and the `Plot`/`Chart` theme: one monospace family (`15/12/10`), `1 px` borders, zero structural radius, no `egui` rounding/shadows, Zed status metrics (`30 px` high, `10 px` inset, `12 px` text).
+- Apply the command-bar geometry from `docs/command-bar-ui.md`: full-width Level-1, 10 rows of `20 px`, equal adaptive columns, zero gaps, width-limited Level-2, and Level-2 visibility only on `Tab`/exact match.
+- Annotation appearance: solid `1 px` lines, label plates in the line color, and labels moved inside the plot (vertical rule at the bottom edge, horizontal rule at the right edge, zone at its top-left inset). This requires a narrow attributed `ferrochart-plot` patch for `RuleOptions` label placement; an `egui` overlay is rejected because it would bypass frames/exports. Add a first-party frame test for the label position.
+- Add chart breathing room in the fitted viewport (`3%` per side until the user tunes it).
+- Add the Cyrillic fallback for chart-rendered text: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Add a first-party JetBrains Mono Cyrillic subset (OFL) and load it through the renderer's text engine, keeping the vendored font as font 0; update `NOTICE`/`REUSE.toml`. Replace the `egui` mono family with the same font.
 - Ensure command-bar overlays are not clipped and popups never resize the chart rect.
 - Update the README status/credit line for the vendored FerroChart slice.
 - Tests: Cyrillic annotation label renders; overlay/popup layout regression; no chart resize.
@@ -114,6 +117,7 @@ Depends on: the existing command bar from Stage 1; independent of the visual-des
 - Fix `Shift+Tab`: it currently behaves like `Tab`; backward cycling must move to the previous candidate.
 - Navigate candidates in Helix column order: top-to-bottom within the first visible column, then the next visible column; at the bottom of the last visible column, the next `Tab` scrolls one column set right and selects the top of the first newly visible column. `Shift+Tab` mirrors the order.
 - Add ghost autocomplete: show the untyped suffix of the best candidate, accept it with `Right`, keep `Tab`/`Shift+Tab` for cycling, keep the caret at the end after completion, and never block normal typing or paste.
+- Keep the Level-2 card closed on activation and on partial prefixes; open it only for `Tab`/`Shift+Tab` cycling or an exact command/alias match (the state flag is `CommandPrompt::details`).
 - Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 3) or automation (Stage 4), and `&`/`|` require a job/stream model that does not exist yet.
 - Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
 - Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.

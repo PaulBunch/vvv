@@ -82,6 +82,10 @@ pub struct CommandPrompt {
     /// snapshot keeps the popup stable even though every substitution changes
     /// the filter input. Any text edit clears it.
     completion: Option<Vec<&'static CommandSpec>>,
+    /// The Level-2 card was opened by an explicit `Tab`/`Shift+Tab` cycle.
+    /// Plain text edits clear it; an exact command or alias match still opens
+    /// the card without navigation.
+    details: bool,
 }
 
 impl CommandPrompt {
@@ -104,6 +108,7 @@ impl CommandPrompt {
         self.history_index = None;
         self.selected = 0;
         self.completion = None;
+        self.details = false;
     }
 
     /// Closes the prompt and clears the draft.
@@ -113,6 +118,7 @@ impl CommandPrompt {
         self.history_index = None;
         self.selected = 0;
         self.completion = None;
+        self.details = false;
     }
 
     /// The current command line (without the leading `:`).
@@ -127,6 +133,7 @@ impl CommandPrompt {
         self.history_index = None;
         self.selected = 0;
         self.completion = None;
+        self.details = false;
     }
 
     /// Appends a printable character while the prompt is open.
@@ -136,6 +143,7 @@ impl CommandPrompt {
             self.history_index = None;
             self.selected = 0;
             self.completion = None;
+            self.details = false;
         }
     }
 
@@ -153,6 +161,7 @@ impl CommandPrompt {
             self.history_index = None;
             self.selected = 0;
             self.completion = None;
+            self.details = false;
         }
     }
 
@@ -166,6 +175,7 @@ impl CommandPrompt {
             self.history_index = None;
             self.selected = 0;
             self.completion = None;
+            self.details = false;
         }
     }
 
@@ -223,6 +233,7 @@ impl CommandPrompt {
             self.completion = Some(list);
         }
         self.apply_selected();
+        self.details = true;
     }
 
     /// Selects the previous candidate and substitutes its canonical name into
@@ -242,6 +253,7 @@ impl CommandPrompt {
             self.completion = Some(list);
         }
         self.apply_selected();
+        self.details = true;
     }
 
     fn apply_selected(&mut self) {
@@ -260,17 +272,21 @@ impl CommandPrompt {
         self.history_index = None;
     }
 
-    /// The command to describe in the Level-2 card: an exact match on the typed
-    /// verb (canonical name or alias), otherwise the highlighted candidate.
+    /// The command to describe in the Level-2 card.
+    ///
+    /// The card opens only after the user cycles candidates with `Tab` or
+    /// `Shift+Tab`, or when the typed verb is an exact canonical name or alias.
+    /// Merely opening the prompt or typing a prefix does not open it.
     #[must_use]
     pub fn highlighted(&self) -> Option<&'static CommandSpec> {
-        let verb = self.input.split_whitespace().next().unwrap_or("");
-        if !verb.is_empty()
-            && let Some(spec) = find(verb)
-        {
-            return Some(spec);
+        if self.details {
+            return self.selected_candidate();
         }
-        self.selected_candidate()
+        let verb = self.input.split_whitespace().next().unwrap_or("");
+        if verb.is_empty() {
+            return None;
+        }
+        find(verb)
     }
 
     /// Remembers a submitted line in the history (bounded to 100 entries).
@@ -305,6 +321,7 @@ impl CommandPrompt {
         self.input.clone_from(&self.history[index]);
         self.selected = 0;
         self.completion = None;
+        self.details = false;
         Some(&self.input)
     }
 
@@ -316,12 +333,14 @@ impl CommandPrompt {
             self.input.clone_from(&self.history[current + 1]);
             self.selected = 0;
             self.completion = None;
+            self.details = false;
             Some(&self.input)
         } else {
             self.history_index = None;
             self.input.clear();
             self.selected = 0;
             self.completion = None;
+            self.details = false;
             None
         }
     }
@@ -523,14 +542,30 @@ mod tests {
     }
 
     #[test]
-    fn highlighted_prefers_exact_command_or_alias() {
+    fn highlighted_opens_on_exact_match_only_until_tab() {
         let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        assert!(prompt.highlighted().is_none());
+
         prompt.set_input("s");
+        assert!(prompt.highlighted().is_none());
+
+        prompt.set_input("save");
         assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("save"));
-        prompt.set_input("q");
-        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("quit"));
+
         prompt.set_input("info");
         assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("status"));
+    }
+
+    #[test]
+    fn tab_opens_details_and_text_edit_closes_them() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.cycle_next();
+        assert!(prompt.highlighted().is_some());
+
+        prompt.set_input("op");
+        assert!(prompt.highlighted().is_none());
     }
 
     #[test]

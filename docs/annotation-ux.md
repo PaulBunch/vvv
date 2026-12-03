@@ -34,6 +34,7 @@ Recommended evaluation: prototype (1) and (2) with 5–7 tools; keep (3) as a to
 
 ## Risks / open questions
 
+- Adaptive label collision resolution: Stage 1 puts annotation labels inside the plot (pressed to the graph side of the axis) but does not resolve overlaps. When density makes this visible, stack labels along Y (especially for vertical rules on the horizontal axis) without covering the data more than necessary. Tracked in [ROADMAP.md](../ROADMAP.md) Stage 3.
 - Radial vs compact grid: which is faster with a mouse and trackpad?
 - Is a radial palette worth an explicit exception to the square structural style?
 - How many tools fit before submenus appear? Avoid deep nesting.

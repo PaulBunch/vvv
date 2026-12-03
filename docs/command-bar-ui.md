@@ -37,17 +37,18 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Bottom panel** (`egui::TopBottomPanel::bottom` or equivalent): permanently present, thin. Hosts either the status bar (idle) or the command input line (active).
-- **Level-1 candidates** and **Level-2 detail card**: temporary overlays drawn above the chart (`egui::Area` anchored to the bottom edge). They never participate in the main layout flow. Activating or resizing them must not change the chart’s allocated size or trigger a full series re-slice / LOD recalculation.
+- **Bottom panel** (`egui::TopBottomPanel::bottom` or equivalent): permanently present, `30 px` high. Hosts either the status bar (idle) or the command input line (active). The height is identical in both modes; the chart never jumps.
+- **Level-1 candidates**: a temporary overlay drawn above the bottom panel, **full window width**, with no gap to the command line. It never participates in the main layout flow. Activating or resizing it must not change the chart’s allocated size or trigger a full series re-slice / LOD recalculation.
+- **Level-2 detail card**: a temporary overlay directly above Level-1 (or above the command line when Level-1 is empty), left-aligned, width-limited to `min(54em, window width)`. Zero gap to the layer below.
 - Overlays are dismissed on `Esc`, successful command execution, or loss of focus according to the rules below.
 
 ## 3. States
 
 ### 3.1 Idle (default)
 
-- Bottom panel shows a compact status bar.
+- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `10 px` horizontal inset, content vertically centered in the `30 px` bar (Zed metrics: `4 + 22 + 4`).
 - **Left side:** last human-readable message from `CommandOutput` / `CommandError` (or empty).
-- **Right side:** live chart / viewport context (not key hints). Typical contents (exact set to be refined by usefulness):
+- **Right side:** live chart / viewport context (not key hints), monospace and right-aligned. Typical contents (exact set to be refined by usefulness):
   - full data range on X and Y (domain coordinates),
   - current visible viewport range on X (and Y if relevant),
   - total point / bar count,
@@ -61,11 +62,12 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 Entered exclusively by pressing `:`.
 
-- Bottom panel switches to a single-line command input.
+- Bottom panel switches to a single-line command input in `text.ui` (`15 px` monospace), vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
 - The prefix `:` is rendered inside the command input area as a non-deletable prompt glyph (pressing `Backspace` on an empty command buffer never deletes `:`). The underlying command draft buffer stores only the typed command text without `:`.
 - Focus moves to the input field.
-- Level-1 candidate popup appears immediately above the bottom panel (initially showing the most relevant / frequent commands from the catalog).
-- The right-side chart context may stay visible or be temporarily replaced by the command line; prefer keeping the bottom panel height stable.
+- Level-1 candidate popup appears immediately above the bottom panel, touching it with **zero gap** (initially showing the most relevant / frequent commands from the catalog).
+- The Level-2 card stays closed when the prompt opens; it appears only after `Tab` / `Shift+Tab` cycling or an exact typed command/alias (see §5).
+- The right-side chart context may stay visible or be temporarily replaced by the command line; the bottom panel height is stable.
 
 ### 3.3 Exit from active mode
 
@@ -77,12 +79,17 @@ Entered exclusively by pressing `:`.
 
 ### 4.1 Appearance
 
-- Multi-column grid of candidates.
-- Each cell / entry shows **only the canonical command name**. Aliases are not displayed in Level-1 (they remain available for typing and are shown in the Level-2 card).
+- Multi-column grid of candidates, **always full window width**, flush against the command bar (zero gap).
+- Each cell / entry shows **only the canonical command name** in `text.ui` (`15 px` monospace). Aliases are not displayed in Level-1 (they remain available for typing and are shown in the Level-2 card).
 - No signatures, descriptions, hotkey labels, or other secondary information inside the Level-1 grid. Additional information belongs exclusively to the Level-2 card. This keeps visual noise low and keeps the user’s attention on the chart and the task.
-- Maximum height roughly 8–10 text rows (implementation may clamp by available space above the bottom panel).
-- Width: by default matches the window or a comfortable fraction of it. An optional setting may later limit maximum width or centre the popup on ultra-wide displays; this is not required for Stage 1.
-- Columns are computed from available width so that entries remain readable.
+- Row height is `20 px` with no vertical padding; at most **10 rows** are visible, so the popup is at most `200 px` high.
+- Columns are equal width and fill the window without a partial column. With `MAX = 320 px`:
+  `columns = max(1, ceil(width / MAX))`; `column_width = width / columns`.
+  Examples: `959 px → 3 × 320`, `1568 px → 5 × 314`, `1920 px → 6 × 320`, `2560 px → 8 × 320`.
+  `240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary (no partial column, no over-wide column).
+- Each cell has a `4 px` horizontal inset for the selection fill; the column pitch is the only inter-column spacing, so there is no separate gutter.
+- Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
+- The selected cell uses `selection.fill` across the full cell, a `2 px` `focus` bar on the left, and `text.primary`; other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
 
 ### 4.2 Filtering & Ordering
 
@@ -111,18 +118,21 @@ When the command token is complete, Level-1 may optionally begin showing argumen
 
 ## 5. Level-2 Detail Card
 
-- Appears above the Level-1 popup (or directly above the command line if Level-1 is empty/hidden).
-- Shown when:
-  - the text in the input exactly matches a command name or alias, or
-  - a candidate is highlighted / has been substituted via Tab navigation.
+- Appears above the Level-1 popup (or directly above the command line if Level-1 is empty/hidden), with **zero gap**.
+- Shown only when:
+  - the user cycles candidates with `Tab` / `Shift+Tab` (including the first cycle that substitutes a name), or
+  - the typed verb exactly matches a canonical command name or alias.
+  It is **not** shown merely because the prompt opened, because the input is empty, or because a partial prefix highlights a candidate.
+- Width: `min(54em, window width)`, left-aligned; at the default `15 px` font this is at most `810 px`. On a narrower window the card shrinks with the window. Level-1 remains full width behind it.
+- Layout: `20 px` padding on all sides, `20 px` line height, `1 px` border. All text uses the same `15 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
 - Content (single command only):
   - Full summary / description
   - Aliases
   - Syntax / signature
   - Available options / flags (e.g. `label=<text>`)
   - If the command is currently unavailable: a short reason (e.g. “No dataset loaded”, “No annotations to clear”)
-- Visually distinct from the Level-1 grid (different background, border, or typography) so the two layers remain readable.
-- Disappears when no command is matched or highlighted.
+- Visually distinct from the Level-1 grid by `bg.raised` and `border.strong`, not by a different type scale.
+- Disappears when no command is matched or highlighted, and when the user edits the text after a Tab cycle unless the new text is an exact command/alias.
 
 ## 6. Command Availability
 
@@ -168,7 +178,8 @@ Chart navigation bindings (`+`, `-`, `0`, arrows, mouse, etc.) are inactive or l
 
 ## 9. Integration Notes for `vvv-ui`
 
-- Command bar state (input buffer without `:`, selected candidate index, history, active flag) lives in the UI layer (`CommandPrompt`), and the leading `:` is rendered inside the input field/line area without being part of the editable command string or removable via `Backspace`.
+- Command bar state (input buffer without `:`, selected candidate index, history, active flag, and the Level-2 visibility flag) lives in the UI layer (`CommandPrompt`), and the leading `:` is rendered inside the input field/line area without being part of the editable command string or removable via `Backspace`.
+- `CommandPrompt::highlighted` returns a command only when the Level-2 card is allowed: a `Tab`/`Shift+Tab` cycle is active, or the typed verb exactly matches a name/alias. Plain text edits reset the cycle flag; an exact match still opens the card.
 - Filtering and candidate ranking use the static/queryable catalog exposed by `vvv-core` (`CommandSpec` list).
 - On `Enter`, the UI passes the raw line to `CoreState::execute` (or the shared command engine) and displays the returned human-readable message in the status bar.
 - Popups are pure view; they must not own domain state.
