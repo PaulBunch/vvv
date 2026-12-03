@@ -266,17 +266,23 @@ vvv-core
 
 ### 6.4 Статус рекомендаций (на 2026-12-02)
 
-| Рекомендация                                    | Статус                            |
-| :---------------------------------------------- | :-------------------------------- |
-| Аудит апстрима и решение по хосту `egui`        | `(выполнено)`                     |
-| Вендоринг `ferrochart-plot`                     | `(выполнено)`                     |
-| Типизированные якоря и `AxisKind` в `vvv-core`  | `(выполнено)` — Stage 1, task 1.1 |
+| Рекомендация                                    | Статус                             |
+| :---------------------------------------------- | :--------------------------------- |
+| Аудит апстрима и решение по хосту `egui`        | `(выполнено)`                      |
+| Вендоринг `ferrochart-plot`                     | `(выполнено)`                      |
+| Типизированные якоря и `AxisKind` в `vvv-core`  | `(выполнено)` — Stage 1, task 1.1  |
 | `PlotView`, `set_data` один раз, удаление `ChartViewport`/`summary`/`visible_span` | `(выполнено)` — Stage 1, task 1.2 |
 | Передача ввода в `handle_input`, `InputResult.cursor`, отказ от ручного zoom/pan   | `(выполнено)` — Stage 1, task 1.3 |
-| Аннотации через `RuleOptions`/`LabelOptions`    | `(выполнено)` — Stage 1, task 1.4 |
-| Децимация и производительность на больших рядах | `(выполнено)` — Stage 1, task 1.5 |
-| Zero-copy `egui_wgpu::CallbackTrait`            | `(выполнено)` — Stage 1, task 1.6 |
-| Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.5   |
+| Аннотации через `RuleOptions`/`LabelOptions`    | `(выполнено)` — Stage 1, task 1.4  |
+| Децимация и производительность на больших рядах | `(выполнено)` — Stage 1, task 1.5  |
+| Zero-copy `egui_wgpu::CallbackTrait`            | `(выполнено)` — Stage 1, task 1.6  |
+| UI visual design (user review)                  | `(открыто)` — Stage 1, task 1.7    |
+| Mechanical UI and Cyrillic annotation text      | `(открыто)` — Stage 1, task 1.8    |
+| Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(открыто)` — Stage 1, task 1.9  |
+| CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(открыто)` — Stage 1, task 1.10 |
+| Command grammar usability (annotation options)  | `(открыто)` — Stage 1, task 1.11   |
+| Keyboard navigation в vendored `Plot`           | `(открыто)` — Stage 1, task 1.12   |
+| Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.10   |
 
 После выполнения задачи статус в этой таблице и маркеры в §6.1 обновляются вместе с кодом. Это предотвращает чтение аудита как описания текущих багов.
 
@@ -285,7 +291,7 @@ vvv-core
 Задачи Stage 1 (Continued), которые теперь решаются штатными средствами:
 
 - **Числовая ось X**: `Plot` + `AxisKind::Linear`/`AxisFormat`; отдельный патч временных подписей `Chart` не нужен.
-- **Pointer/keyboard interaction**: `handle_input` + `InputResult.cursor` + `PlotEvent`/`ChartEvent`; не нужна собственная математика pan/zoom/hit-testing.
+- **Pointer interaction**: `handle_input` + `InputResult.cursor` + `PlotEvent`/`ChartEvent`; не нужна собственная математика pan/zoom/hit-testing. Клавиатурная навигация требует vendor-патча `Plot` (task 1.12), а не bespoke-математики в `vvv-ui`.
 - **Pan/zoom на сотнях тысяч точек**: `Plot` с децимацией по пиксельным колонкам и `set_data` один раз; `Chart` — LOD + GPU-чанки.
 - **Аннотации**: `Plot` `RuleOptions`/`LabelOptions` для линий/зон/подписей в координатах оси; `Chart` drawings для `(time, price)`; `vvv-core` хранит типизированные якоря.
 - **Несколько серий**: несколько `MarkId` на одном `Plot`; левая/правая оси; панели — `Chart` или несколько `Plot` с синхронизацией.

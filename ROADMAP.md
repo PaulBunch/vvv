@@ -40,15 +40,20 @@ Criterion: architecture and vendored crate set are aligned in `docs/architecture
 
 ## Stage 1 (Continued). Minimal Visualization Prototype
 
-Atomic breakdown: [docs/tasks/stage-1-continued.md](docs/tasks/stage-1-continued.md).
+Atomic breakdown: [docs/tasks/stage-1-continued.md](docs/tasks/stage-1-continued.md). Tasks marked (user review) need the user's taste/iteration; (agent-only) tasks can proceed in a clean agent session without blocking on them.
 
 - [x] Bind the core axis model (`vvv-core` `AxisKind`, typed domain keys) to `ferrochart-plot` axes (`Linear`/`Log`/`Category`/`Date` + `AxisFormat`) and render real numeric X values instead of `0..N-1` time slots (removes the `00:00:00` labels)
-- [x] Chart pointer & keyboard interaction: convert `egui` events to `InputEvent`, forward to `Plot`/`Chart::handle_input`, apply `InputResult::cursor`; rely on built-in drag-to-pan, cursor-anchored wheel zoom, axis scaling, crosshair, hit-testing and kinetic pan instead of manual zoom/pan math
+- [x] Chart pointer interaction: convert `egui` pointer, wheel, pinch and leave events to `InputEvent`, forward to `Plot`/`Chart::handle_input`, apply `InputResult::cursor`; rely on built-in drag-to-pan, cursor-anchored wheel zoom, axis scaling, crosshair, hit-testing and kinetic pan instead of manual zoom/pan math
 - [x] Save and restore simple annotations with typed logical anchors (continuous `x`, timestamp, or category key; never pixels or raw row indices): `Plot` rules/labels for lines, zones and text; `Chart` drawings for `(time, price)` on the discrete market axis
 - [x] Pan / zoom at hundreds of thousands of points: set `MarkData`/`SeriesData` once per dataset change, navigate via `Plot::set_view`/`handle_input`, rely on `Plot` per-pixel-column decimation and `Chart` LOD/GPU chunks; remove per-redraw `Vec` rebuilding from `vvv-chart`
 - [x] Zero-copy GPU rendering: share eframe's `wgpu` device with the vendored renderer and draw through `egui_wgpu::CallbackTrait` (as in upstream `examples/egui`), keeping RGBA texture upload as the CPU fallback
-- [ ] First-prototype UI/UX polish: flat minimalist Helix/Zed-style visual system (zero corner rounding, no shadows or 3D bevels, crisp `1px` borders, shared dark palette tokens between `egui` and `Plot`/`Chart`), consistent typography with monospace numeric readouts, aligned command bar/popups/status/chart edges, non-clipped command bar overlays, cursor at the end after `Tab` completion, and no chart/command-bar resize when popups appear
-- [ ] Stage 1 tests: `vvv-core` unit/integration tests (CSV parsing, axis mapping, logical annotation anchoring across prepend/pan/zoom, command parser) and `vvv-chart` tests (plot input/hit-test/decimation + render smoke, stable viewport after data set once)
+- [ ] UI visual design (user review): start from the product UVP and derive 3–4 UI/UX principles in the form `value → visual rule → anti-pattern`; then iterate on the flat Helix/Zed-style palette, typography, spacing, borders and chart theme; decide annotation label placement/default appearance; record the principles and tokens in `docs/ui-style.md`
+- [ ] Mechanical UI and annotation text (agent-only): apply the agreed tokens, add the JetBrains Mono Cyrillic fallback (the vendored subset has no U+04xx), keep overlays unclipped and the chart rect stable, and update the README FerroChart credit
+- [ ] Command-bar UX (agent-only): fix `Shift+Tab`, navigate candidates in Helix column order (top-to-bottom within a column, then the next visible/hidden column set), add ghost autocomplete (accept with `Right`), and support `;`-separated command sequences (`&&`/`||` deferred; `&`/`|` require a job/stream model)
+- [ ] CLI semantics clarity (agent-only): bare `vvv` opens the GUI; every other CLI invocation is headless; state this explicitly in `--help`, README/CLI docs and examples, with a hint when a positional looks like a file path; do not add `--session` or `vvv <file>` GUI shortcuts until the Session entry point exists
+- [ ] Command grammar usability (user review): compare `label=...`, positional labels, space-separated keys and short aliases in the command bar; keep `label=` canonical and add interactive sugar only if unambiguous
+- [ ] Vendor `Plot` keyboard navigation (agent-only): patch `ferrochart-plot` to handle arrow keys and Home/End, with SPDX attribution, `VENDOR.md` update and tests; keep the fallback of a thin `vvv-chart` adapter only if the vendor patch is rejected
+- [ ] Stage 1 tests (agent-only): `vvv-core` unit/integration tests (CSV parsing, axis mapping, annotation anchoring across prepend/pan/zoom, command parser) and `vvv-chart` tests (plot input/hit-test/decimation + render smoke, stable viewport after data set once)
 
 Criterion: [minimal acceptance scenario](docs/spec.md#minimal-acceptance-scenario-stage-1-prototype) passes.
 
@@ -57,28 +62,43 @@ Criterion: [minimal acceptance scenario](docs/spec.md#minimal-acceptance-scenari
 Atomic breakdown: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
 
 - [ ] Research spike: study binjr (Java) CSV/datetime parsing, reusable parsing profiles, workspace/session UX, and record reusable patterns plus rejected ideas in `docs/binjr-research.ru.md` (RU)
-- [ ] Parsing profiles for "raw" CSVs (date/time, delimiters, column mapping), smoother than typical `binjr` workflow
+- [ ] Parsing profiles for "raw" CSVs (date/time, delimiters, column mapping), including universal X/Y series selection (which column is X, which is Y)
+- [ ] Data table for loaded datasets with search and filtering (inspect raw rows without leaving the chart)
+- [ ] Chart type and presentation selection: line, scatter, bars, histogram, heatmap; colors, log axes, stacking and overlay as series properties, not separate chart modes
 - [ ] Candlestick (OHLC) series rendering on the shared axis model using `ferrochart-core::Chart` (`SeriesKind::Candlestick`/`Volume`, time-indexed discrete X, optional panes) rather than a first-party candlestick glyph
+- [ ] Multiple series / panels / multiple Y axes: multiple marks with left/right axes on one `Plot`; multiple panes via `Chart` panes + `SyncGroup`, or several `Plot` instances with `vvv-chart` view synchronization (`PlotEvent::ViewChanged`)
+- [ ] Data composition: concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision
 - [ ] Working cache for large series (columnar binary: Parquet / Arrow / custom)
 - [ ] Screenshot-overlay: image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
-- [ ] Multiple series / panels: multiple marks with left/right axes on one `Plot`; multiple panes via `Chart` panes + `SyncGroup`, or several `Plot` instances with `vvv-chart` view synchronization (`PlotEvent::ViewChanged`)
+- [ ] Image export: `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
 
 ## Stage 3. Research and Systems
 
+Session/panel/tab/view hierarchy draft: [docs/session-model.ru.md](docs/session-model.ru.md) (RU).
+
+- [ ] Annotation UX: interactive panel for creating/editing annotations with the mouse, user-defined annotation styles (the default style is defined in Stage 1), a storage-format review (including open standards where applicable), and incremental `apply_annotations` only when annotation counts justify it
 - [ ] Manual annotation of zones/setups and search for similar fragments in history; reuse typed anchors and, where applicable, `Plot` rules/labels or `Chart` drawing tools instead of new markup primitives
 - [ ] Run simple rules over a series with trigger visualization; evaluate vendoring `ferrochart-indicators` when technical indicators are actually needed
 - [ ] Basic statistics over selections and annotations; use `ferrochart_plot::compute` (histogram, KDE, quantiles) where it fits and first-party math for domain-specific metrics
-- [ ] Save research session (view + annotations + data references); use `ChartState` (`serde` feature) where it fits, otherwise a first-party session format with typed anchors
+- [ ] Research-session lifecycle and format: define the session → panel → tab → view → dataset/annotation hierarchy in the docs; add a top-level `vvv <session-file>` GUI entry point (no dataset/session flags; extension TBD); bind a session to its dataset (path + fingerprint), allow rebinding a moved file, warn on mismatch, prompt to save unsaved annotations/viewport on exit, and make cross-dataset application an explicit compatibility-checked action; use `ChartState` (`serde` feature) where it fits, otherwise a first-party format with typed anchors; prefer a versioned JSON session (`*.vvv.json`) for MCP/automation, with TOML only if hand-editing becomes the primary scenario
 
 ## Stage 4. MCP and Extension
 
 - [ ] MCP: expose the existing `vvv-core` command catalog, parser and structured payloads as MCP tools; no separate business logic
+- [ ] Single-instance command pipe / IPC for feeding commands into the running GUI, layered over the same command engine (only if it remains distinct from MCP)
 - [ ] Refine cache and annotation file formats based on real usage
 - [ ] Optional scripting layer (not a blocker for early stages)
+
+## Engineering Backlog (Far Horizon)
+
+- Rename `ChartRenderer` to `FrameRenderer`/`ChartBackend` when the financial `Chart` path lands, so the name does not imply only `Chart`
+- Restore `pedantic = { level = "warn", priority = -1 }` in the root `Cargo.toml` and fix the remaining Clippy warnings once the foundation stabilizes
+- Add descriptions, readmes and publishing metadata to first-party crates before any crates.io publication
+- Conditional command chaining (`&&`/`||`) only if rule or automation workflows need it; `|`/`&` require a stream/job model and are not planned
 
 ## Beyond the Near Horizon
 
 - Live broker connections and order execution
 - Cloud, multi-user mode
 - Full strategy DSL
-- Exotic chart types (polar, etc.) without real demand
+- Exotic chart types (polar, stem/needle, etc.) without real demand

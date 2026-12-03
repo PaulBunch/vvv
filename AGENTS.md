@@ -21,7 +21,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
   - Each vendor tree has a `VENDOR.md` recording upstream URL, version, commit, snapshot date, what was removed, and how manifests were adapted (`vendor/ferrochart/VENDOR.md`).
   - Holds only original code and its internal refactoring/splits (preserving upstream copyright headers).
   - New domain-agnostic features and high-level chart logic go into `vvv-chart`, gradually replacing vendored parts over time.
-- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `command-bar-ui.md` (in-GUI command bar UI/UX), `ferrochart-audit.ru.md` (RU, upstream crate audit and host decision), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review), `tasks/` (atomic execution checklists; `ROADMAP.md` remains the status source)
+- `docs/` — `spec.md` (requirements & axis model), `architecture.md` (layers & data flow), `commands.md` (command grammar & Stage 1 catalog), `command-bar-ui.md` (in-GUI command bar UI/UX), `ferrochart-audit.ru.md` (RU, upstream crate audit and host decision), `session-model.ru.md` (RU, draft session/panel/tab/view hierarchy), `tech-choice.ru.md` (RU, chart/data stack rationale), `existing-apps.ru.md` (RU, landscape review), `tasks/` (atomic execution checklists; `ROADMAP.md` remains the status source)
 - `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX/copyright path rules), `clippy.toml` (workspace lint config)
 
 ## Commands

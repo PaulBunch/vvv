@@ -26,9 +26,43 @@ Depends on: 2.1.
 
 Acceptance: a non-standard CSV can be opened reproducibly by reusing a profile; the same file with the same profile yields identical series.
 
-## 2.3 Candlestick and volume rendering
+## 2.3 Series mapping and selection
 
-Depends on: 1.2 (chart/axis integration).
+Depends on: 2.2.
+
+- Choose which column is X and which columns are Y; support indexed X, timestamp X and categorical X without changing the loaded file.
+- Support multiple Y series from one table, each with its own presentation, and persist the mapping in the profile/session.
+- Keep the core mapping explicit: no hidden “first column is always X” rule after the user overrides it.
+- Tests: mapping round trip, reordered columns, missing/duplicate names, switching X type.
+
+Acceptance: a loaded table can be plotted as one or more chosen series without reparsing the file.
+
+## 2.4 Data table
+
+Depends on: 2.2.
+
+- Show loaded rows in a table with search and column filtering; keep it read-only for now.
+- Virtualize/limit rendering for large datasets (do not build a widget per row); show the current row count and filter result count.
+- Selecting a row should be able to reveal its X position on the chart later; leave the seam but do not require it in this task.
+- Tests: filtering, search, column visibility, large-table smoke.
+
+Acceptance: a user can inspect and filter the parsed data without leaving the chart window.
+
+## 2.5 Chart type and presentation
+
+Depends on: 2.3.
+
+- Expose mark kind as a series property: line, scatter, bars, histogram and heatmap; do not create separate “chart modes” with duplicated state.
+- Keep stem/needle and other exotic marks out of scope until a real use case appears.
+- Expose visual properties: color, line width/dash, log axes, stacking/overlay, and the active Y axis.
+- Keep defaults in the shared UI style tokens; user overrides are per series.
+- Tests: switching mark kind preserves data and anchors; log axes reject non-positive values; stack/overlay extents.
+
+Acceptance: the same series can be presented in the supported forms without reloading or losing annotations.
+
+## 2.6 Candlestick and volume rendering
+
+Depends on: 2.2.
 
 - Use `ferrochart-core::Chart` with `SeriesKind::Candlestick` and `SeriesKind::Volume`; horizontal axis is the time-indexed discrete market axis.
 - Map parsed OHLCV columns into `OhlcColumns`; keep gaps compressed by the engine's time scale.
@@ -37,29 +71,9 @@ Depends on: 1.2 (chart/axis integration).
 
 Acceptance: a CSV with OHLC columns renders candles and volume without first-party glyph code.
 
-## 2.4 Columnar working cache
+## 2.7 Multiple series, panels, multiple Y axes and sync
 
-- Choose the format (Parquet, Arrow IPC, or a compact SoA) based on measured load/parse time and memory.
-- Cache parsed columns and metadata (axis kind, time range, row count); invalidate on source mtime/size change.
-- Read only needed columns where the format allows it; keep the initial implementation "series in RAM + LOD".
-- Tests: cache round trip, invalidation, corrupted cache fallback, parity with CSV parsing.
-
-Acceptance: reopening a large CSV uses the cache and produces the same series/axis metadata as a direct parse.
-
-## 2.5 Screenshot overlay
-
-Depends on: 1.2, 1.4.
-
-- Add an image underlay with calibration: place two reference points on the image and map them to two logical axis points; scale/rotate as needed (rotation optional if calibration is axis-aligned).
-- Anchor in logical coordinates; survive pan/zoom/resize. The engine has no image draw command, so implement the layer in `vvv-chart` or compose it in `egui`; use `Plot::value_to_px`/`px_to_value`.
-- Keep opacity and visibility controls; persist the image reference and calibration in the session.
-- Tests: calibration math, anchor stability across viewport changes, missing image file handling.
-
-Acceptance: an external chart screenshot can be aligned to a numerical series and restored with the session.
-
-## 2.6 Multiple series, panels and X-axis sync
-
-Depends on: 1.2.
+Depends on: 2.3, 2.5.
 
 - Multiple marks on one `Plot` with independent left/right axes; legend/visibility controls.
 - Panels: `Chart` panes for financial views; for generic plots, several `Plot` instances synchronized by `PlotEvent::ViewChanged` in `vvv-chart`.
@@ -68,11 +82,56 @@ Depends on: 1.2.
 
 Acceptance: at least two synchronized views of the same dataset pan/zoom together without drift.
 
-## 2.7 Stage 2 test and documentation pass
+## 2.8 Data composition
+
+Depends on: 2.2, 2.3.
+
+- Concatenate series from several files (for example adjacent market-data days) with explicit source provenance and ordering.
+- Keep the duplicate-X policy (keep first/last/reject) as a recorded follow-up decision; it must not block basic concatenation.
+- Keep the original files unchanged; the composed series is a view/session artifact.
+- Tests: adjacent files, unsorted input, missing rows; overlap handling can be a follow-up test once the duplicate policy is chosen.
+
+Acceptance: several files can be plotted as one logical series with a documented duplicate policy.
+
+## 2.9 Columnar working cache
+
+Depends on: 2.2.
+
+- Choose the format (Parquet, Arrow IPC, or a compact SoA) based on measured load/parse time and memory.
+- Cache parsed columns and metadata (axis kind, time range, row count); invalidate on source mtime/size change.
+- Read only needed columns where the format allows it; keep the initial implementation "series in RAM + LOD".
+- Tests: cache round trip, invalidation, corrupted cache fallback, parity with CSV parsing.
+
+Acceptance: reopening a large CSV uses the cache and produces the same series/axis metadata as a direct parse.
+
+## 2.10 Screenshot overlay
+
+Depends on: 2.3, 2.5.
+
+- Add an image underlay with calibration: place two reference points on the image and map them to two logical axis points; scale/rotate as needed (rotation optional if calibration is axis-aligned).
+- Anchor in logical coordinates; survive pan/zoom/resize. The engine has no image draw command, so implement the layer in `vvv-chart` or compose it in `egui`; use `Plot::value_to_px`/`px_to_value`.
+- Keep opacity and visibility controls; persist the image reference and calibration in the session.
+- Tests: calibration math, anchor stability across viewport changes, missing image file handling.
+
+Acceptance: an external chart screenshot can be aligned to a numerical series and restored with the session.
+
+## 2.11 Image export
+
+Depends on: 2.3.
+
+- Add `screenshot <path> [target=chart|window]` to the unified command surface; default to `chart`.
+- `chart` captures the active chart area only (offscreen render, independent of tabs/panels); `window` captures the composed egui viewport later.
+- Core produces a capture request; `vvv-app`/`vvv-ui` execute it. CLI and GUI share the request, no separate business logic.
+- Use a real PNG encoder; do not copy the uncompressed writer from the upstream example.
+- Tests: chart-only PNG dimensions/content, headless CLI export, window-capture request path, missing path errors.
+
+Acceptance: a chart image can be exported from the CLI and the GUI with the same command.
+
+## 2.12 Stage 2 test and documentation pass
 
 - Integration fixtures for each parsing profile and OHLC file.
-- Render smoke tests for candles, volume, overlay and multi-view.
-- Update `docs/spec.md`, `docs/architecture.md`, and `docs/commands.md` for any new commands (`open` profile options, overlay commands, panel commands).
+- Render smoke tests for candles, volume, overlay, table and multi-view.
+- Update `docs/spec.md`, `docs/architecture.md`, and `docs/commands.md` for any new commands (`open` profile options, overlay commands, panel commands, `screenshot`).
 - Update this file and `ROADMAP.md` statuses together.
 
 Acceptance: the Stage 2 acceptance scenarios are executable from the CLI and the in-GUI prompt.

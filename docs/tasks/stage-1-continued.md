@@ -2,6 +2,8 @@
 
 Execution breakdown of the Stage 1 (Continued) items in [ROADMAP.md](../../ROADMAP.md). `ROADMAP.md` is the status source; this file is the working checklist. Mark a task done in both places.
 
+Tasks marked `(agent-only)` can be executed end-to-end by an agent. `(user-in-the-loop)` tasks need the user's review or taste decisions; do not guess their outcome in a clean session.
+
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task, not a separate phase unless stated.
 
 ## 1.1 Core axis model and typed anchors
@@ -33,13 +35,13 @@ Acceptance: the UI renders a line series with real numeric X values and no `00:0
 
 Depends on: 1.2.
 
-- Convert `egui` pointer, wheel, pinch, key, double-click and leave events into engine `InputEvent`s over the chart rect; keep pointer capture when a drag starts on the chart.
+- Convert `egui` pointer, wheel, pinch, double-click and leave events into engine `InputEvent`s over the chart rect; keep pointer capture when a drag starts on the chart. Key events are forwarded too, but `ferrochart-plot` ignores them until the vendor patch in task 1.12.
 - Pass events to `Plot`/`Chart::handle_input`; apply `InputResult.cursor` through `ctx.set_cursor_icon`.
 - Remove manual `zoom`/`pan` key math from `vvv-ui`; keep `zoom`/`pan` commands for CLI and scripts.
 - Keep the `:` command bar, completion popups and status bar working; chart keys must not steal text input.
 - Tests: event-mapping unit tests (wheel sign, modifiers, capture, leave); command-bar focus regression.
 
-Acceptance: drag pans, wheel zooms around the pointer, axes scale, crosshair follows the pointer, and keyboard navigation reaches the engine.
+Acceptance: drag pans, wheel zooms around the pointer, axes scale, and the crosshair follows the pointer. Keyboard navigation is completed by task 1.12.
 
 ## 1.4 Annotations in logical coordinates
 
@@ -79,19 +81,77 @@ Acceptance: the GPU path never calls `ChartRenderer::rgba()`; the CPU path is un
 
 Check (2026-12-02): baseline on the pre-1.6 GPU path, 300k points at 1280×720: offscreen render 12.1 ms + `rgba()` readback 4.24 ms (3,686,400 bytes) per changed frame, before the UI's `ColorImage` copy and texture upload. After 1.6 the GPU path samples the offscreen texture through `egui_wgpu::CallbackTrait`; `ChartRenderer::rgba()` is not called and no CPU pixel copy/upload happens. CPU fallback still uploads the RGBA texture.
 
-## 1.7 UI polish
+## 1.7 UI visual design (user-in-the-loop)
 
 Depends on: 1.3.
 
-- Apply a flat, minimalist linear visual style inspired by Helix and Zed: zero corner rounding (`corner_radius = 0`), no shadows or 3D bevels, crisp `1px` borders, and unified dark palette tokens shared between the `egui` shell and the `Plot`/`Chart` theme (background, grid, axes, accents).
-- Establish a consistent typography scale (family, sizes, weights, and contrast) with monospace alignment for numeric readouts, axis ticks, and command prompt input.
-- Align UI elements geometrically (command bar, popups, status feedback, and chart viewport edges) with readable spacing and responsive layout.
-- Ensure non-clipped command bar overlays, move the text cursor to the end of the input on `Tab`/`Shift+Tab` candidate completion, provide clear empty/status feedback, and ensure the chart rect and command bar do not resize each other when popups appear.
+- This task intentionally needs user review; do not guess the final look in a clean agent session.
+- Start from the product UVP (why vvv exists: chart-first, local, precise, fast) and derive 3–4 UI/UX principles in the form `value → visual rule → anti-pattern`. These principles are the design filter; they are not a separate marketing document.
+- Iterate with the user on the flat Helix/Zed-style visual system derived from those principles: palette tokens, typography scale, spacing, `1px` borders, zero corner rounding, no shadows/bevels, and the shared chart theme.
+- Decide annotation label placement and the default annotation appearance (color, line width, dash, label background/offset), leaving a seam for user overrides later.
+- Write `docs/ui-style.md` starting with the principles/filter section, followed by the agreed palette, typography, and border tokens plus the rules shared by `egui` and `Plot`/`Chart`.
 
+Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Acceptance: the minimal acceptance scenario can be completed without visual, alignment, or focus glitches.
+## 1.8 Mechanical UI and annotation text (agent-only)
 
-## 1.8 Stage 1 test pass
+Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
+
+- Apply the agreed visual tokens to the `egui` shell and the `Plot`/`Chart` theme.
+- Add the Cyrillic fallback for chart-rendered text: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Add a first-party JetBrains Mono Cyrillic subset (OFL) and load it through the renderer's text engine, keeping the vendored font as font 0; update `NOTICE`/`REUSE.toml`.
+- Ensure command-bar overlays are not clipped and popups never resize the chart rect.
+- Update the README status/credit line for the vendored FerroChart slice.
+- Tests: Cyrillic annotation label renders; overlay/popup layout regression; no chart resize.
+
+Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
+
+## 1.9 Command-bar UX (agent-only)
+
+Depends on: the existing command bar from Stage 1; independent of the visual-design task.
+
+- Fix `Shift+Tab`: it currently behaves like `Tab`; backward cycling must move to the previous candidate.
+- Navigate candidates in Helix column order: top-to-bottom within the first visible column, then the next visible column; at the bottom of the last visible column, the next `Tab` scrolls one column set right and selects the top of the first newly visible column. `Shift+Tab` mirrors the order.
+- Add ghost autocomplete: show the untyped suffix of the best candidate, accept it with `Right`, keep `Tab`/`Shift+Tab` for cycling, keep the caret at the end after completion, and never block normal typing or paste.
+- Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 3) or automation (Stage 4), and `&`/`|` require a job/stream model that does not exist yet.
+- Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
+- Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.
+
+Acceptance: the command bar behaves like a Helix-style completion list and can apply a short annotation sequence in one line.
+
+## 1.10 CLI semantics clarity (agent-only)
+
+Depends on: the existing `vvv-core` command parser; independent of the visual-design and command-bar tasks.
+
+- Bare `vvv` opens the GUI (empty now; the last session may become its default later).
+- Every other CLI invocation is headless: `vvv open data.csv`, `vvv exec ...`, `-c/--command`, `--stdin` and `--headless`. State this at the top of `--help`, in the README/CLI docs and in every example.
+- Do not add `--session` flags or `vvv <file>` GUI shortcuts in Stage 1. A dataset is opened inside the GUI via `:open`; the stateful GUI entry point will be the Session file (`vvv <session-file>`) once the session model exists.
+- If the first positional looks like a file path rather than a known command, return a hint: run `vvv` and `:open ...`, or use `--headless open ...`.
+- Keep `exec` as the headless multi-command runner for now and document it as such.
+- Tests: bare `vvv` selects GUI; every command path is headless; the help text contains the rule; an unknown path produces the hint.
+
+Acceptance: help and docs leave no doubt that CLI commands are headless; only bare `vvv` starts the GUI.
+
+## 1.11 Command grammar usability (user-in-the-loop)
+
+Depends on: 1.10.
+
+- Review annotation option syntax with the user: `label=...`, a positional label, space-separated `label text`, and short aliases (`-l`). Try the variants in the command bar before choosing.
+- Keep `label=` canonical for scripts, sessions and MCP; add interactive sugar only if it stays unambiguous. Record the decision in `docs/commands.md`.
+- Update parser tests and command help after the choice.
+
+Acceptance: the user has tried the variants and the chosen syntax is documented and tested.
+
+## 1.12 Vendor `Plot` keyboard navigation (agent-only)
+
+Depends on: 1.3.
+
+- `ferrochart-plot` currently ignores `InputEvent::Key`; patch it to handle arrows and Home/End with the same navigation semantics as `ferrochart-core::Chart` (pan by 10%, zoom, jump to first/latest), or document why a first-party `vvv-chart` adapter is preferable.
+- Prefer the vendor patch: keep it minimal, add the modified-file SPDX header, update `vendor/ferrochart/VENDOR.md`, and add a first-party test that forwards a key event and checks the visible range.
+- Do not put pan/zoom key math in `vvv-ui`.
+
+Acceptance: keyboard navigation reaches the plot and changes the viewport; the vendor modification is attributed.
+
+## 1.13 Stage 1 test pass (agent-only)
 
 Runs alongside the tasks above.
 
