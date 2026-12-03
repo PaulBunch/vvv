@@ -87,11 +87,13 @@ Depends on: 1.3.
 
 - This task intentionally needs user review; do not guess the final look in a clean agent session.
 - Start from the product UVP (why vvv exists: chart-first, local, precise, fast) and derive 3–4 UI/UX principles in the form `value → visual rule → anti-pattern`. These principles are the design filter; they are not a separate marketing document.
-- Iterate with the user on the flat Helix/Zed-style visual system derived from those principles: palette tokens, typography scale, spacing, `1px` borders, zero corner rounding, no shadows/bevels, and the shared chart theme.
+- Iterate with the user on the flat Helix/Zed-style visual system derived from those principles: palette tokens, typography scale, spacing, `1px` borders, square structural geometry (`0` radius on panels/tabs/chart/command bar) with one small accent-radius token on non-structural elements (value and exact roles TBD in the visual pass), no shadows/bevels, and the shared chart theme.
 - Decide annotation label placement and the default annotation appearance (color, line width, dash, label background/offset), leaving a seam for user overrides later.
 - Write `docs/ui-style.md` starting with the principles/filter section, followed by the agreed palette, typography, and border tokens plus the rules shared by `egui` and `Plot`/`Chart`.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
+
+Check (2026-12-03): the four-principle design filter and review checklist are drafted in `docs/ui-style.md`; palette, typography and annotation-label styling are still open and need the user's iteration.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
