@@ -20,7 +20,7 @@ Not vendored: `ferrochart-winit` (desktop host, superseded by the first-party `e
 
 ## Modifications
 
-Library source files (`src/`) are unmodified from upstream.
+`ferrochart-plot` carries one narrow attributed patch: `mark.rs` adds `RuleLabelPlace` and `RuleOptions::label_place`; `draw.rs` draws inside labels (vertical rules at the bottom edge, horizontal rules at the right edge, zones at the top-left with a narrow-band fallback); `plot.rs` skips inside labels when reserving axis width and when hiding tick labels and keeps the upstream default otherwise; `lib.rs` re-exports `RuleLabelPlace`. Those four files carry the dual copyright header. All other library source files (`src/`) are unmodified from upstream.
 
 Non-library directories and files (tests, benches, examples, golden images, and proptest regressions) along with their `dev-dependencies` were removed because this workspace builds only the library crates. For `ferrochart-plot` this means `benches/`, `tests/` (including `tests/decimation.proptest-regressions`), and the `criterion`, `image`, renderer and text dev-dependencies. `proptest` and `ferrochart-core` with the `testing` feature remain as dev-dependencies because `src` unit tests and doctests use them.
 

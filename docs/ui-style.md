@@ -165,10 +165,10 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 ### Annotations
 
 - Lines are **solid** `1 px` in `annotation`, never dashed by default.
-- Every label uses a plate in the annotation line color with contrast text (`label_bg = true`).
-- Rule labels live **inside the plot**, pressed to the graph side of their axis: a vertical rule labels at the bottom edge, centered on the line; a horizontal rule labels at the right edge, right-aligned at the value. This removes the axis-gutter width shift and the overlap with tick labels.
-- This placement is part of the chart frame, so it needs a narrow attributed `ferrochart-plot` patch (`RuleOptions` label placement). An `egui` overlay is rejected: it would not participate in chart frames, screenshots or exports and would duplicate text layout.
-- A zone label sits inside the zone at the top-left, inset `space.1` from the left edge; if the label does not fit, it moves above the zone.
+- Line labels use a plate in the annotation line color with contrast text (`label_bg = true`); zone labels are plain text in the annotation color, so they read on the tinted band without a plate.
+- Rule labels live **inside the plot**, pressed to the graph side of their axis: a vertical rule labels at the bottom edge, centered on the line; a horizontal rule labels at the right edge, right-aligned at the value. This removes the axis-gutter width shift and the overlap with tick labels. A label is shown only while its rule is in view and sticks to the visible edge, then disappears with the rule; a zone label follows the same rule for the whole band.
+- Placement is part of the chart frame: the vendored `ferrochart-plot` adds `RuleLabelPlace` and sets it to `Inside` through `RuleOptions::label_place`, so labels participate in frames, screenshots and exports. An `egui` overlay is rejected: it would duplicate text layout and bypass exports. Inside labels reserve no axis gutter and no longer hide tick labels.
+- A zone label sits inside the zone at the top-left, text only; a band too narrow to hold it centres the label over the band at the same top row. It disappears once the band leaves the view.
 - A text annotation keeps the anchor and offsets the label by `(6, 0)`; flip at the plot edges.
 - Overlapping labels are **not resolved in Stage 1**; adaptive stacking (especially along X) is a Stage 3 task recorded in [ROADMAP.md](../ROADMAP.md).
 
