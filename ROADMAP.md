@@ -48,7 +48,7 @@ Atomic breakdown: [docs/tasks/stage-1-continued.md](docs/tasks/stage-1-continued
 - [x] Pan / zoom at hundreds of thousands of points: set `MarkData`/`SeriesData` once per dataset change, navigate via `Plot::set_view`/`handle_input`, rely on `Plot` per-pixel-column decimation and `Chart` LOD/GPU chunks; remove per-redraw `Vec` rebuilding from `vvv-chart`
 - [x] Zero-copy GPU rendering: share eframe's `wgpu` device with the vendored renderer and draw through `egui_wgpu::CallbackTrait` (as in upstream `examples/egui`), keeping RGBA texture upload as the CPU fallback
 - [ ] UI visual design (user review): start from the product UVP and derive 3–4 UI/UX principles in the form `value → visual rule → anti-pattern`; then iterate on the flat Helix/Zed-style palette, typography, spacing, borders and chart theme; decide annotation label placement/default appearance; record the principles and tokens in `docs/ui-style.md`
-- [ ] Mechanical UI and annotation text (agent-only): apply the agreed tokens, add the JetBrains Mono Cyrillic fallback (the vendored subset has no U+04xx), keep overlays unclipped and the chart rect stable, and update the README FerroChart credit
+- [ ] Mechanical UI and annotation text (agent-only): apply the agreed tokens, choose one mono family with Cyrillic coverage (Lilex preferred, JetBrains Mono subset as fallback; the vendored subset has no U+04xx), keep overlays unclipped and the chart rect stable, and keep the README credits current
 - [ ] Command-bar UX (agent-only): fix `Shift+Tab`, navigate candidates in Helix column order (top-to-bottom within a column, then the next visible/hidden column set), keep Level-2 closed on activation/partial prefixes and open it only on `Tab`/exact match, add ghost autocomplete (accept with `Right`), and support `;`-separated command sequences (`&&`/`||` deferred; `&`/`|` require a job/stream model)
 - [ ] CLI semantics clarity (agent-only): bare `vvv` opens the GUI; every other CLI invocation is headless; state this explicitly in `--help`, README/CLI docs and examples, with a hint when a positional looks like a file path; do not add `--session` or `vvv <file>` GUI shortcuts until the Session entry point exists
 - [ ] Command grammar usability (user review): compare `label=...`, positional labels, space-separated keys and short aliases in the command bar; keep `label=` canonical and add interactive sugar only if unambiguous
@@ -71,6 +71,7 @@ Atomic breakdown: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
 - [ ] Working cache for large series (columnar binary: Parquet / Arrow / custom)
 - [ ] Screenshot-overlay: image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
 - [ ] Image export: `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
+- [ ] Command bar and status polish: fuzzy-matched character highlight in Level-1, command-specific argument/option/path hints after a space, and a single `Ctrl+C`/status contract (what the status line owns, how it is displayed, and what copy does)
 
 ## Stage 3. Research and Systems
 

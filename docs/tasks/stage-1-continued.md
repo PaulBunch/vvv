@@ -93,24 +93,24 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius uses `2 px` as the primary value; `0/2/4` (and possibly `6`) are compared live before the final choice, which does not block the mechanical pass.
+Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `20 px` input control and `24 px` candidate rows), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius follows the single value recorded in `docs/ui-style.md`; the comparison options do not block the mechanical pass.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
 Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
-- Apply the agreed dark tokens to the `egui` shell and the `Plot`/`Chart` theme: one monospace family (`13/12/10`), `1 px` borders, zero structural radius, no `egui` rounding/shadows, Zed status metrics (`30 px` high, `10 px` inset, `12 px` text).
-- Apply the command-bar geometry from `docs/command-bar-ui.md`: full-width Level-1, 10 rows of `24 px`, equal adaptive columns, zero gaps, width-limited Level-2, and Level-2 visibility only on `Tab`/exact match. Nothing is row-highlighted until list navigation; the selection is a text-width `1 px` focus frame with the accent radius. The status bar shows the dataset basename, a short outcome and compact stats (`N pts`, `N ann`).
+- Apply the agreed dark tokens to the `egui` shell and the `Plot`/`Chart` theme: one monospace family (`13/12/10`), `1 px` borders, zero structural radius, no `egui` rounding/shadows, Zed status metrics (`30 px` high, `12 px` inset, `12 px` text).
+- Apply the command-bar geometry from `docs/command-bar-ui.md`: full-width Level-1, 10 rows of `24 px`, equal adaptive columns, zero gaps, width-limited Level-2, and Level-2 visibility only on `Tab`/exact match. Nothing is row-highlighted until list navigation; the selection is an inverted filled plate with the single accent radius. The status bar shows the dataset basename, a short outcome and compact stats (`N pts`, `N ann`). Level-1 and Level-2 have independent height limits.
 - Annotation appearance: solid `1 px` lines, label plates in the line color, and labels moved inside the plot (vertical rule at the bottom edge, horizontal rule at the right edge, zone at its top-left inset). This requires a narrow attributed `ferrochart-plot` patch for `RuleOptions` label placement; an `egui` overlay is rejected because it would bypass frames/exports. Add a first-party frame test for the label position.
 - Add chart breathing room in the fitted viewport (`3%` per side until the user tunes it).
-- Add the Cyrillic fallback for chart-rendered text: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Add a first-party JetBrains Mono Cyrillic subset (OFL) and load it through the renderer's text engine, keeping the vendored font as font 0; update `NOTICE`/`REUSE.toml`. Replace the `egui` mono family with the same font.
+- Pick one mono family and add its Cyrillic coverage: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Evaluate **Lilex** (OFL, already covers U+04xx, less vertically stretched at small sizes) as the preferred candidate, with the JetBrains Mono Cyrillic subset as the fallback; do not ship both families. Load the chosen font through the renderer's text engine (keeping the vendored font as font 0 if it stays) and replace the `egui` mono family with it; update `NOTICE`/`REUSE.toml`.
 - Ensure command-bar overlays are not clipped and popups never resize the chart rect.
-- Update the README status/credit line for the vendored FerroChart slice.
+- Keep the README credits current: FerroChart is code attribution (Apache-2.0, linked to `NOTICE`); Helix (MPL-2.0) and Zed (GPL-3.0-or-later) are design references only, since no source code from them is included.
 - Tests: Cyrillic annotation label renders; overlay/popup layout regression; no chart resize.
 
 Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
 
-Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `24 px` command line, status/command bar `30 px` with `10 px` inset and vertically centered text, square structural geometry with `2 px` accent widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the Cyrillic fallback remain.
+Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `20 px` input control and `24 px` candidate rows, status/command bar `30 px` with `12 px` inset and vertically centered text, square structural geometry with the accent-radius widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, an inverted filled selection plate, independent Level-1/Level-2 height limits, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, hidden chart axes (grid only), `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the mono/Cyrillic choice (Lilex or JetBrains Mono) remain.
 
 ## 1.9 Command-bar UX (agent-only)
 

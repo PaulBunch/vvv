@@ -46,7 +46,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 ### 3.1 Idle (default)
 
-- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `10 px` horizontal inset, content vertically centered in the `30 px` bar (Zed measures its status bar at `30 px` with `4 + 22 + 4` inside).
+- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `12 px` horizontal inset (the same inset as the Level-1 text), content vertically centered in the `30 px` bar (Zed measures its status bar at `30 px` with `4 + 22 + 4` inside).
 - **Left side:** dataset **basename** (no full path; `no dataset` when empty), then a `24 px` gap and the last human-readable message from `CommandOutput` / `CommandError` (or blank). Path-carrying messages keep only the basename (`opened series.csv`). Errors use `danger`; other messages use `text.secondary`.
 - **Right side:** compact statistics only, monospace and right-aligned: total point count (`400 pts`) and annotation count when non-zero (`3 ann`). X/Y ranges stay on the axes; the full path, ranges and annotation list remain in the `Ctrl+C` clipboard text.
 - Key-binding hints are **not** shown in the status bar. Users who want a reminder press `?` (or run `help`).
@@ -58,8 +58,9 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 Entered exclusively by pressing `:`.
 
-- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) on a `24 px` line, vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
+- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) in a `20 px` control, vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
 - The prefix `:` is rendered inside the command input area as a non-deletable prompt glyph (pressing `Backspace` on an empty command buffer never deletes `:`). The underlying command draft buffer stores only the typed command text without `:`.
+- `:` and the editable text share one color and one baseline. `:` occupies exactly one monospace cell, and the first typed character starts in the next cell, so `:open` reads as one word. The cell starts at the same `12 px` inset as the first Level-1 text column; the two insets are one token.
 - Focus moves to the input field.
 - Level-1 candidate popup appears immediately above the bottom panel, touching it with **zero gap** (initially showing the most relevant / frequent commands from the catalog).
 - The Level-2 card stays closed when the prompt opens; it appears only after `Tab` / `Shift+Tab` cycling or an exact typed command/alias (see §5).
@@ -86,7 +87,8 @@ Entered exclusively by pressing `:`.
 - Each cell has a `12 px` left text inset (Zed-like); the column pitch is the only inter-column spacing, so there is no separate gutter.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
 - **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
-- The highlighted candidate gets a `1 px` `focus` frame with the single `2 px` accent radius, sized to the command text (Helix-style rectangle) instead of a full-cell fill; no left bar. Its text becomes `text.primary`; other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
+- The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `text.primary`, text `bg.chrome`. Other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
+- Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows, Stage 1 shows the first 10; column scrolling/stepping is task 1.9, and typing narrows the list in the meantime.
 
 ### 4.2 Filtering & Ordering
 

@@ -1,6 +1,6 @@
 # vvv UI Style
 
-Status: Stage 1 dark-theme tokens agreed on 2026-12-04; typography and density pass agreed on 2026-12-05. Accent radius uses `2 px` as the current primary value; `0`, `2`, `4` (and possibly `6`) stay available for visual comparison. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme.
+Status: Stage 1 dark-theme tokens agreed on 2026-12-04; typography and density pass agreed on 2026-12-05. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme. The accent radius value and its comparison options are recorded once, in **Borders, rounding, shadows** below.
 
 ## Product UVP
 
@@ -76,10 +76,10 @@ Stage 1 ships **dark only**. A light theme is a separate pass: it is the same ro
 | `text.primary`         | `#D8DAE0` | command input, titles, values               |
 | `text.secondary`       | `#A0A4AE` | descriptions, axis labels, status message   |
 | `text.muted`           | `#8A8E99` | aliases, units, unavailable commands        |
-| `focus`                | `#6FA8FF` | caret, focus ring, selected-candidate frame |
+| `focus`                | `#6FA8FF` | caret, focus ring                         |
 | `selection.fill`       | `#2A3549` | egui drag selection and pressed surfaces    |
 | `grid`                 | `#23252B` | chart grid                                  |
-| `axis.line`            | `#34373F` | chart axes                                  |
+| `axis.line`            | `#34373F` | reserved; hidden in Stage 1               |
 | `crosshair`            | `#8A8F9C` | crosshair lines                             |
 | `crosshair.label.bg`   | `#2A2C33` | crosshair label plate                       |
 | `crosshair.label.text` | `#E6E8ED` | crosshair label text                        |
@@ -90,7 +90,7 @@ Stage 1 ships **dark only**. A light theme is a separate pass: it is the same ro
 | `up`                   | `#3FB58A` | up candle/volume                            |
 | `down`                 | `#E06C75` | down candle/volume                          |
 
-Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Color is never the only carrier: candidate selection is a focus frame plus a text-color change; errors are text plus role.
+Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Color is never the only carrier: candidate selection inverts the text and plate, and errors are text plus role.
 
 ### Typography
 
@@ -98,31 +98,31 @@ One monospace family for the whole application. Stage 1 uses the built-in `egui`
 
 | Token       | Size / line | Use                                                  |
 | ----------- | ----------- | ---------------------------------------------------- |
-| `text.ui`   | `13 / 24`   | command input, Level-1 and Level-2 text, empty state |
+| `text.ui`   | `13 / 20`   | command input, Level-2 text, empty state             |
 | `text.meta` | `12 / 18`   | status bar, chart axis/crosshair, numeric readouts   |
 | `text.tag`  | `10 / 14`   | provenance ` ·dsl` / ` ·agent`                       |
 
-The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15 = 1.33`) and Zed's command palette (`33 / 14 = 2.36`). Level-2 wrapped text uses `20 px` lines. All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
+Level-1 uses the same `13 px` font on a `24 px` row; that row ratio `24 / 13 = 1.85` sits deliberately between Helix (`20 / 15 = 1.33`) and Zed's command palette (`33 / 14 = 2.36`). The command input is a `20 px` control centered in the `30 px` bar; Level-2 wrapped text uses `20 px` lines. All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
 
 ### Spacing and density
 
-Base unit is `4 px`; the chrome inset is the measured Zed value `10 px`.
+Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 text inset (Zed reaches 12 px as its 4 px outer plus 8 px list inset).
 
 | Token                | Value  | Use                                                    |
 | -------------------- | ------ | ------------------------------------------------------ |
 | `space.1`            | `4`    | inner gaps, label offset                               |
 | `space.2`            | `8`    | card/panel padding, item gap                           |
-| `space.chrome.x`     | `10`   | status/command bar inset                               |
+| `space.chrome.x`     | `12`   | status/command bar inset, synced with `cell.candidate.x` |
 | `space.3`            | `12`   | group spacing                                          |
 | `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter) |
 | `space.5`            | `20`   | Level-2 line height                                    |
 | `space.6`            | `24`   | section spacing                                        |
 | `row.chrome`         | `30`   | status and command bar; stable between modes           |
 | `row.candidate`      | `24`   | Level-1 row                                            |
-| `cell.candidate.x`   | `12`   | left text inset inside a Level-1 cell                  |
+| `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`       |
 | `cell.candidate.min` | `240`  | comfortable minimum equal column width                 |
 | `cell.candidate.max` | `320`  | hard maximum equal column width                        |
-| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup)                  |
+| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; scrolling is 1.9) |
 | `level2.padding`     | `12`   | Level-2 card inset on all sides                        |
 | `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)              |
 | `chart.inset`        | `8`    | breathing room between the chart and panel edges       |
@@ -135,9 +135,9 @@ Stage 1 is compact-only. A comfortable density mode is not planned.
 Measured from Helix and Zed, then adapted to the stable 30 px bar:
 
 - status bar: dataset basename on the left, a `24 px` gap, a short outcome message, and compact stats (`N pts`, `N ann`) right-aligned; `text.meta`, vertically centered; full path and ranges stay in the `Ctrl+C` clipboard text;
-- command line: `text.ui` (13 px) on a 24 px line, vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
+- command line: `text.ui` (13 px) in a 20 px control, vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
 - Level-1: full window width, no vertical padding, up to 10 rows of 24 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
-- Level-1 selection: none until list navigation; a `1 px` `focus` frame with `2 px` radius around the command text, no fill and no left bar. `Tab` activates it and substitutes the name;
+- Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name; the plate uses `text.primary` as the fill and `bg.chrome` as the text color;
 - Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height, 1 px border; same 13 px font as Level-1;
 - command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.
 
@@ -147,7 +147,7 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 
 - `1 px` borders and separators; `0` radius on panels, tabs, chart area, command bar and popup shells.
 - `egui` rounding and shadows are disabled globally in the style, not per-widget.
-- Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv currently uses **`2 px`** as the primary accent radius; `0`, `2`, `4` (and possibly `6`) stay available for visual comparison.
+- Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv uses **`2 px`** as the single accent radius, so widget rounding and the Level-1 selection plate share one value; `0`, `4` and `6` remain comparison options only.
 - Structural elements remain `0`. Using more than one accent radius for different elements would be a revision of the fixed one-token invariant, not an implementation detail.
 
 ### Annotations
@@ -183,15 +183,17 @@ Manual annotations have no tag (absence means human). DSL- and agent-created ann
 
 ### Chart field
 
-- `Theme.background = bg.canvas`, `grid = grid`, `axis_line = axis.line`, `text = text.secondary`, `line = series 1`, `font_size = 12`.
+- `Theme.background = bg.canvas`, `grid = grid`, `text = text.secondary`, `line = series 1`, `font_size = 12`.
+- Axis lines are hidden in Stage 1: the chart theme passes `axis_line = bg.canvas`, so only the grid carries the scale. `axis.line` stays reserved in the palette for a later axis-emphasis decision.
 - The chart texture is inset `8 px` from the panel edges (`chart.inset`) so axis labels do not touch the window or neighbouring panels.
 - The fitted viewport gets breathing room on all four sides: **`3%`** of the data span per side, applied by the core when a dataset opens or `reset` runs, so pan/zoom never re-applies it. The value can be tuned after the first render.
 - Crosshair and axis readouts use the same tabular mono and fixed decimals as the status bar.
 
 ## Visual iteration (non-blocking)
 
-- Accent radius: `2 px` is the primary value. Compare `0`, `2`, `4` (and possibly `6`) in the live UI; structural elements stay `0`.
+- Accent radius: the current value is in **Borders, rounding, shadows**; compare `0`, `4` and `6` live. Structural elements stay `0`.
 - Command-bar type: `13 px` on a `24 px` row is the first approximation; Helix and Zed remain the bounds if it still reads too large or too tight live.
+- Chart axes: hidden in Stage 1; keep the grid-only reading unless live use shows that the plot bounds need a stronger edge.
 - Status content: basename + short outcome + `N pts`/`N ann`; the fuller path/ranges stay in the clipboard until live use shows a missing readout.
 - Zone label: top-left-inside is confirmed for the first render; keep the centered-between-edges variant for comparison.
 - Chart breathing room: `3%` per side is confirmed; tune later if it reads wrong on dense data.
