@@ -104,7 +104,8 @@ impl Palette {
             background: self.canvas,
             text: self.text_secondary,
             grid: self.grid,
-            axis_line: self.axis_line,
+            // Stage 1 draws only the grid; the axis lines are hidden.
+            axis_line: self.canvas,
             up: self.up,
             down: self.down,
             up_wick: self.up,

@@ -23,10 +23,10 @@ pub const ROW_UI: f32 = 24.0;
 pub const LINE_UI: f32 = 20.0;
 /// Stable status/command bar height.
 pub const CHROME_HEIGHT: f32 = 30.0;
-/// Status/command bar horizontal inset.
-pub const CHROME_INSET_X: f32 = 10.0;
 /// Left inset inside a Level-1 candidate cell.
 pub const CANDIDATE_INSET_X: f32 = 12.0;
+/// Chrome inset; equals the candidate inset so `:` lines up with Level-1.
+pub const CHROME_INSET_X: f32 = CANDIDATE_INSET_X;
 /// Maximum visible Level-1 rows.
 pub const CANDIDATE_ROWS: usize = 10;
 /// Chart breathing room from the panel edges.
@@ -35,7 +35,7 @@ pub const CHART_INSET: f32 = 8.0;
 pub const STATUS_GAP: f32 = 24.0;
 /// Level-2 card padding.
 pub const LEVEL2_PADDING: f32 = 12.0;
-/// Primary accent radius; `0`, `2`, `4` (and possibly `6`) are compared live.
+/// Single accent radius shared by every widget and the Level-1 plate.
 pub const ACCENT_RADIUS: u8 = 2;
 /// Level-2 maximum width: 54 em at the primary text size.
 pub const LEVEL2_MAX_WIDTH: f32 = 54.0 * TEXT_UI;

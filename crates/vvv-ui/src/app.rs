@@ -54,6 +54,8 @@ pub struct VvvApp {
     chart_capture: bool,
     /// The pointer is currently over the chart (avoids repeated leaves).
     chart_pointer_inside: bool,
+    /// Last pointer cursor from the engine, re-applied while the pointer rests.
+    chart_cursor: CursorIcon,
 }
 
 impl VvvApp {
@@ -85,6 +87,7 @@ impl VvvApp {
             quit_requested: false,
             chart_capture: false,
             chart_pointer_inside: false,
+            chart_cursor: CursorIcon::Default,
         }
     }
 
@@ -143,8 +146,8 @@ impl VvvApp {
                 egui::Frame::NONE
                     .fill(theme::color(DARK.chrome))
                     .inner_margin(egui::Margin {
-                        left: 10,
-                        right: 10,
+                        left: theme::CHROME_INSET_X as i8,
+                        right: theme::CHROME_INSET_X as i8,
                         top: 0,
                         bottom: 0,
                     }),
@@ -251,29 +254,40 @@ impl VvvApp {
             size,
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(
-                    egui::RichText::new(":")
-                        .font(theme::ui_font())
-                        .color(theme::color(DARK.text_muted)),
-                );
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let font = theme::ui_font();
+                let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ':'));
+                let (prompt_rect, prompt_response) = ui
+                    .allocate_exact_size(egui::vec2(advance, theme::LINE_UI), egui::Sense::click());
                 let mut line = self.prompt.input().to_string();
                 let width = ui.available_width();
-                let response = ui.add_sized(
-                    [width, theme::ROW_UI],
-                    egui::TextEdit::singleline(&mut line)
-                        .id(command_input_id())
-                        .lock_focus(true)
-                        .font(theme::ui_font())
-                        .text_color(theme::color(DARK.text_primary))
-                        .frame(egui::Frame::NONE)
-                        .margin(egui::Margin::ZERO),
-                );
+                let output = egui::TextEdit::singleline(&mut line)
+                    .id(command_input_id())
+                    .lock_focus(true)
+                    .font(font.clone())
+                    .text_color(theme::color(DARK.text_primary))
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .min_size(egui::vec2(width, theme::LINE_UI))
+                    .desired_width(width)
+                    .show(ui);
                 if line != self.prompt.input() {
                     self.prompt.set_input(&line);
                 }
+                // The prompt glyph sits on the editable text's baseline and
+                // occupies exactly one mono cell before the first character.
+                let color = theme::color(DARK.text_primary);
+                let colon = ui.painter().layout_no_wrap(":".to_owned(), font, color);
+                ui.painter().galley(
+                    egui::pos2(prompt_rect.left(), output.galley_pos.y),
+                    colon,
+                    color,
+                );
+                if prompt_response.clicked() {
+                    output.response.request_focus();
+                }
                 // Keep keyboard focus in the command line while it is open.
-                response.request_focus();
+                output.response.request_focus();
             },
         );
     }
@@ -335,6 +349,11 @@ impl VvvApp {
             generation: self.core.generation(),
         };
         if self.rendered == Some(state) && events.is_empty() && !self.renderer.needs_redraw() {
+            // Keep the axis resize cursor while the pointer rests on an axis;
+            // egui resets the OS cursor every frame otherwise.
+            if !self.prompt.is_active() && self.chart_pointer_inside {
+                apply_cursor(ctx, self.chart_cursor);
+            }
             return false;
         }
 
@@ -367,9 +386,25 @@ impl VvvApp {
             {
                 return false;
             }
+            let mut pointer_event = false;
             for event in events {
+                let is_pointer = matches!(
+                    &event,
+                    InputEvent::PointerMove { .. }
+                        | InputEvent::PointerDown { .. }
+                        | InputEvent::PointerUp { .. }
+                        | InputEvent::PointerCancel { .. }
+                        | InputEvent::PointerLeave
+                        | InputEvent::DoubleClick { .. }
+                );
                 let result = self.renderer.handle_input(event);
-                apply_cursor(ctx, result.cursor);
+                if is_pointer {
+                    self.chart_cursor = result.cursor;
+                    pointer_event = true;
+                }
+            }
+            if !self.prompt.is_active() && (self.chart_pointer_inside || pointer_event) {
+                apply_cursor(ctx, self.chart_cursor);
             }
             if self.renderer.render_frame(now_ms).is_err() {
                 return false;
@@ -381,6 +416,7 @@ impl VvvApp {
         } else {
             self.chart_capture = false;
             self.chart_pointer_inside = false;
+            self.chart_cursor = CursorIcon::Default;
             if self.renderer.render_empty(width, height).is_err() {
                 return false;
             }
@@ -463,23 +499,44 @@ impl VvvApp {
         events
     }
 
-    fn command_overlay(&self, ctx: &egui::Context) {
+    fn command_overlay(&self, ctx: &egui::Context) -> egui::Rect {
         let candidates = self.prompt.candidates();
         let selected = self.prompt.selected_index();
         let highlighted = self.prompt.highlighted();
         let width = ctx.content_rect().width();
 
-        egui::Area::new(egui::Id::unique("vvv-command-overlay"))
+        // Separate areas keep the Level-1 height limit (`10` rows) independent
+        // from the Level-2 card: opening the card never moves or clips Level-1.
+        let level_1 = egui::Area::new(egui::Id::unique("vvv-level-1"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0.0, -BOTTOM_HEIGHT))
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                if let Some(spec) = highlighted {
-                    self.level2_card(ui, spec, width);
-                }
                 self.level1_grid(ui, &candidates, selected, width);
             });
+        let level_1_height = level_1.response.rect.height();
+        let bar_top = ctx.content_rect().bottom() - BOTTOM_HEIGHT;
+        if level_1.response.rect.bottom() > bar_top + 0.5 {
+            // The Area was positioned from its previous (shorter) height; one
+            // more frame settles it above the bar instead of over it.
+            ctx.request_repaint();
+        }
+
+        if let Some(spec) = highlighted {
+            egui::Area::new(egui::Id::unique("vvv-level-2"))
+                .order(egui::Order::Foreground)
+                .anchor(
+                    egui::Align2::LEFT_BOTTOM,
+                    egui::vec2(0.0, -(BOTTOM_HEIGHT + level_1_height)),
+                )
+                .show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    self.level2_card(ui, spec, width);
+                });
+        }
+        level_1.response.rect
     }
 
     fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
@@ -556,75 +613,87 @@ impl VvvApp {
                     return;
                 }
 
-                egui::ScrollArea::vertical()
-                    .max_height(theme::ROW_UI * theme::CANDIDATE_ROWS as f32)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        let available = ui.available_width();
-                        let columns = candidate_columns(available);
-                        let column_width = available / columns as f32;
-                        let rows = candidates.len().div_ceil(columns);
-                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-
-                        for row in 0..rows {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                for column in 0..columns {
-                                    let index = column * rows + row;
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(column_width, theme::ROW_UI),
-                                        egui::Sense::hover(),
-                                    );
-                                    let Some(spec) = candidates.get(index) else {
-                                        continue;
-                                    };
-                                    let dimmed =
-                                        crate::prompt::availability(spec, &self.core).is_some();
-                                    let selected = selected == Some(index);
-                                    let color = if selected {
-                                        DARK.text_primary
-                                    } else if dimmed {
-                                        DARK.text_muted
-                                    } else {
-                                        DARK.text_secondary
-                                    };
-                                    let galley = ui.painter().layout_no_wrap(
-                                        spec.name.to_owned(),
-                                        theme::ui_font(),
-                                        theme::color(color),
-                                    );
-                                    let center_y = rect.center().y;
-                                    let text_pos = egui::pos2(
-                                        rect.left() + theme::CANDIDATE_INSET_X,
-                                        center_y - galley.size().y * 0.5,
-                                    );
-                                    if selected {
-                                        // A text-width frame (Helix) drawn with the
-                                        // one accent radius (Zed) instead of a fill.
-                                        let frame = egui::Rect::from_min_max(
-                                            egui::pos2(text_pos.x - 4.0, center_y - 10.0),
-                                            egui::pos2(
-                                                text_pos.x + galley.size().x + 4.0,
-                                                center_y + 10.0,
-                                            ),
-                                        );
-                                        ui.painter().rect_stroke(
-                                            frame,
-                                            egui::CornerRadius::same(theme::ACCENT_RADIUS),
-                                            egui::Stroke::new(1.0, theme::color(DARK.focus)),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    ui.painter().with_clip_rect(rect).galley(
-                                        text_pos,
-                                        galley,
-                                        theme::color(color),
-                                    );
-                                }
-                            });
-                        }
-                    });
+                let available = ui.available_width();
+                let columns = candidate_columns(available);
+                let rows = candidates.len().div_ceil(columns);
+                let visible_rows = rows.min(theme::CANDIDATE_ROWS);
+                // Draw the rows directly instead of a ScrollArea: a scroll
+                // viewport clamps to the Area's previous height and clips the
+                // last row. Column scrolling is task 1.9.
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                self.level1_rows(
+                    ui,
+                    candidates,
+                    selected,
+                    columns,
+                    rows,
+                    visible_rows,
+                    available / columns as f32,
+                );
             });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn level1_rows(
+        &self,
+        ui: &mut egui::Ui,
+        candidates: &[&'static CommandSpec],
+        selected: Option<usize>,
+        columns: usize,
+        rows: usize,
+        visible_rows: usize,
+        column_width: f32,
+    ) {
+        for row in 0..visible_rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for column in 0..columns {
+                    let index = column * rows + row;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(column_width, theme::ROW_UI),
+                        egui::Sense::hover(),
+                    );
+                    let Some(spec) = candidates.get(index) else {
+                        continue;
+                    };
+                    let dimmed = crate::prompt::availability(spec, &self.core).is_some();
+                    let selected = selected == Some(index);
+                    let color = if selected {
+                        DARK.chrome
+                    } else if dimmed {
+                        DARK.text_muted
+                    } else {
+                        DARK.text_secondary
+                    };
+                    let galley = ui.painter().layout_no_wrap(
+                        spec.name.to_owned(),
+                        theme::ui_font(),
+                        theme::color(color),
+                    );
+                    let center_y = rect.center().y;
+                    let text_pos = egui::pos2(
+                        rect.left() + theme::CANDIDATE_INSET_X,
+                        center_y - galley.size().y * 0.5,
+                    );
+                    if selected {
+                        // Inverted text-width plate (Helix) with the one
+                        // accent radius (Zed), no border.
+                        let plate = egui::Rect::from_min_max(
+                            egui::pos2(text_pos.x - 4.0, center_y - 10.0),
+                            egui::pos2(text_pos.x + galley.size().x + 4.0, center_y + 10.0),
+                        );
+                        ui.painter().rect_filled(
+                            plate,
+                            egui::CornerRadius::same(theme::ACCENT_RADIUS),
+                            theme::color(DARK.text_primary),
+                        );
+                    }
+                    ui.painter()
+                        .with_clip_rect(rect)
+                        .galley(text_pos, galley, theme::color(color));
+                }
+            });
+        }
     }
 }
 
@@ -1127,6 +1196,7 @@ mod tests {
             quit_requested: false,
             chart_capture: false,
             chart_pointer_inside: false,
+            chart_cursor: CursorIcon::Default,
         };
 
         let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
@@ -1212,6 +1282,7 @@ mod tests {
             quit_requested: false,
             chart_capture: false,
             chart_pointer_inside: false,
+            chart_cursor: CursorIcon::Default,
         };
         let ctx = egui::Context::default();
         let raw_input = || egui::RawInput {
@@ -1319,6 +1390,7 @@ mod tests {
             quit_requested: false,
             chart_capture: false,
             chart_pointer_inside: false,
+            chart_cursor: CursorIcon::Default,
         }
     }
 
@@ -1590,21 +1662,24 @@ mod tests {
             ..egui::RawInput::default()
         };
 
+        let mut level_1_height = 0.0;
         let mut level_1 = ctx.run_ui(raw(), |ui| {
             let ctx = ui.ctx().clone();
             app.bottom_panel(ui, &ctx);
-            app.command_overlay(&ctx);
+            level_1_height = app.command_overlay(&ctx).height();
         });
         level_1.textures_delta.clear();
         assert!(app.prompt.highlighted().is_none());
 
         app.prompt.cycle_next();
         assert!(app.prompt.highlighted().is_some());
+        let mut level_2_height = 0.0;
         let mut level_2 = ctx.run_ui(raw(), |ui| {
             let ctx = ui.ctx().clone();
             app.bottom_panel(ui, &ctx);
-            app.command_overlay(&ctx);
+            level_2_height = app.command_overlay(&ctx).height();
         });
         level_2.textures_delta.clear();
+        assert_eq!(level_1_height, level_2_height);
     }
 }
