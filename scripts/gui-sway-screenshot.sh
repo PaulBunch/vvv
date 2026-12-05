@@ -19,7 +19,8 @@ COMBO=""
 OUT_PATH="$CALL_PWD/vvv-shot.png"
 SEND_RETURN=0
 WAIT_SEC="1.5"
-WTYPE_SETTLE_MS="1500"
+WTYPE_SETTLE_SEC="0.3"
+WTYPE_SETTLE_MS=""
 
 # sway binds a virtual keyboard's keymap asynchronously. Without this pause the
 # first keycode is sent before the client has a wl_keyboard, so `:` is lost.
@@ -50,7 +51,7 @@ Options:
   -m COMBO  Key combo sent after -x/-r (e.g. Ctrl+n, Ctrl+p, Ctrl++, Shift+Tab)
   -o PATH   Output PNG path or directory (default: <cwd>/vvv-shot.png)
   -w SEC    Wait time in seconds after startup/actions (default: 1.5)
-  -t MS     Wait after creating the wtype virtual keyboard (default: 1500)
+  -t SEC    Settle after creating the wtype virtual keyboard (default: 0.3)
   -r        Send Return key after -x CMD
   -h        Show this help
 
@@ -155,7 +156,7 @@ while getopts "f:s:R:x:k:m:o:w:t:rh" opt; do
     m) COMBO="$OPTARG" ;;
     o) OUT_PATH="$OPTARG" ;;
     w) WAIT_SEC="$OPTARG" ;;
-    t) WTYPE_SETTLE_MS="$OPTARG" ;;
+    t) WTYPE_SETTLE_SEC="$OPTARG" ;;
     r) SEND_RETURN=1 ;;
     h)
       usage
@@ -174,6 +175,17 @@ if [ "$#" -gt 0 ]; then
   usage >&2
   exit 1
 fi
+
+case "$WTYPE_SETTLE_SEC" in
+  ''|*[!0-9.]*|.*|*.|*.*.*)
+    echo "error: invalid -t '$WTYPE_SETTLE_SEC' (seconds, e.g. 0.3)" >&2
+    exit 1
+    ;;
+esac
+WTYPE_SETTLE_MS=$(awk -v s="$WTYPE_SETTLE_SEC" 'BEGIN { ms = s * 1000; if (ms < 1) exit 1; printf "%d", ms }') || {
+  echo "error: invalid -t '$WTYPE_SETTLE_SEC' (must be greater than 0)" >&2
+  exit 1
+}
 
 case "$CSV_PATH" in
   /*) ;;
@@ -222,7 +234,7 @@ if [ "$INVALID_RES" -eq 1 ]; then
   exit 1
 fi
 
-for cmd_name in sway wtype grim; do
+for cmd_name in awk sed sway wtype grim; do
   if ! command -v "$cmd_name" >/dev/null 2>&1; then
     echo "error: required tool '$cmd_name' not found in PATH" >&2
     exit 1
