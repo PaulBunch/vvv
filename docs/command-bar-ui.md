@@ -46,15 +46,11 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 ### 3.1 Idle (default)
 
-- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `10 px` horizontal inset, content vertically centered in the `30 px` bar (Zed metrics: `4 + 22 + 4`).
-- **Left side:** last human-readable message from `CommandOutput` / `CommandError` (or empty).
-- **Right side:** live chart / viewport context (not key hints), monospace and right-aligned. Typical contents (exact set to be refined by usefulness):
-  - full data range on X and Y (domain coordinates),
-  - current visible viewport range on X (and Y if relevant),
-  - total point / bar count,
-  - number of points currently in the visible slice,
-  - annotation count when non-zero.
+- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `10 px` horizontal inset, content vertically centered in the `30 px` bar (Zed measures its status bar at `30 px` with `4 + 22 + 4` inside).
+- **Left side:** dataset **basename** (no full path; `no dataset` when empty), then a `24 px` gap and the last human-readable message from `CommandOutput` / `CommandError` (or blank). Path-carrying messages keep only the basename (`opened series.csv`). Errors use `danger`; other messages use `text.secondary`.
+- **Right side:** compact statistics only, monospace and right-aligned: total point count (`400 pts`) and annotation count when non-zero (`3 ann`). X/Y ranges stay on the axes; the full path, ranges and annotation list remain in the `Ctrl+C` clipboard text.
 - Key-binding hints are **not** shown in the status bar. Users who want a reminder press `?` (or run `help`).
+- The message truncates before it can push the statistics away; the stats column never moves on hover or live updates.
 - No completion UI is visible.
 - Chart has full focus for pan/zoom and other direct interaction.
 
@@ -62,7 +58,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 Entered exclusively by pressing `:`.
 
-- Bottom panel switches to a single-line command input in `text.ui` (`15 px` monospace), vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
+- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) on a `24 px` line, vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
 - The prefix `:` is rendered inside the command input area as a non-deletable prompt glyph (pressing `Backspace` on an empty command buffer never deletes `:`). The underlying command draft buffer stores only the typed command text without `:`.
 - Focus moves to the input field.
 - Level-1 candidate popup appears immediately above the bottom panel, touching it with **zero gap** (initially showing the most relevant / frequent commands from the catalog).
@@ -80,16 +76,17 @@ Entered exclusively by pressing `:`.
 ### 4.1 Appearance
 
 - Multi-column grid of candidates, **always full window width**, flush against the command bar (zero gap).
-- Each cell / entry shows **only the canonical command name** in `text.ui` (`15 px` monospace). Aliases are not displayed in Level-1 (they remain available for typing and are shown in the Level-2 card).
+- Each cell / entry shows **only the canonical command name** in `text.ui` (`13 px` monospace). Aliases are not displayed in Level-1 (they remain available for typing and are shown in the Level-2 card).
 - No signatures, descriptions, hotkey labels, or other secondary information inside the Level-1 grid. Additional information belongs exclusively to the Level-2 card. This keeps visual noise low and keeps the user’s attention on the chart and the task.
-- Row height is `20 px` with no vertical padding; at most **10 rows** are visible, so the popup is at most `200 px` high.
+- Row height is `24 px` (line ratio `1.85`, between Helix `20/15` and Zed `33/14`) with no vertical padding; at most **10 rows** are visible, so the popup is at most `240 px` high.
 - Columns are equal width and fill the window without a partial column. With `MAX = 320 px`:
   `columns = max(1, ceil(width / MAX))`; `column_width = width / columns`.
   Examples: `959 px → 3 × 320`, `1568 px → 5 × 314`, `1920 px → 6 × 320`, `2560 px → 8 × 320`.
   `240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary (no partial column, no over-wide column).
-- Each cell has a `4 px` horizontal inset for the selection fill; the column pitch is the only inter-column spacing, so there is no separate gutter.
+- Each cell has a `12 px` left text inset (Zed-like); the column pitch is the only inter-column spacing, so there is no separate gutter.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
-- The selected cell uses `selection.fill` across the full cell, a `2 px` `focus` bar on the left, and `text.primary`; other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
+- **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
+- The highlighted candidate gets a `1 px` `focus` frame with the single `2 px` accent radius, sized to the command text (Helix-style rectangle) instead of a full-cell fill; no left bar. Its text becomes `text.primary`; other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
 
 ### 4.2 Filtering & Ordering
 
@@ -123,8 +120,8 @@ When the command token is complete, Level-1 may optionally begin showing argumen
   - the user cycles candidates with `Tab` / `Shift+Tab` (including the first cycle that substitutes a name), or
   - the typed verb exactly matches a canonical command name or alias.
   It is **not** shown merely because the prompt opened, because the input is empty, or because a partial prefix highlights a candidate.
-- Width: `min(54em, window width)`, left-aligned; at the default `15 px` font this is at most `810 px`. On a narrower window the card shrinks with the window. Level-1 remains full width behind it.
-- Layout: `20 px` padding on all sides, `20 px` line height, `1 px` border. All text uses the same `15 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
+- Width: `min(54em, window width)`, left-aligned; at the `13 px` font this is at most `702 px`. On a narrower window the card shrinks with the window. Level-1 remains full width behind it.
+- Layout: `12 px` padding on all sides, `20 px` line height, `1 px` border. All text uses the same `13 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
 - Content (single command only):
   - Full summary / description
   - Aliases
@@ -178,7 +175,8 @@ Chart navigation bindings (`+`, `-`, `0`, arrows, mouse, etc.) are inactive or l
 
 ## 9. Integration Notes for `vvv-ui`
 
-- Command bar state (input buffer without `:`, selected candidate index, history, active flag, and the Level-2 visibility flag) lives in the UI layer (`CommandPrompt`), and the leading `:` is rendered inside the input field/line area without being part of the editable command string or removable via `Backspace`.
+- Command bar state (input buffer without `:`, optional selected candidate index, history, active flag, and the Level-2 visibility flag) lives in the UI layer (`CommandPrompt`), and the leading `:` is rendered inside the input field/line area without being part of the editable command string or removable via `Backspace`.
+- `CommandPrompt::selected_index` returns `None` until the user navigates the list; `CommandPrompt::highlighted` can still resolve an exact typed name/alias for the Level-2 card without selecting a row.
 - `CommandPrompt::highlighted` returns a command only when the Level-2 card is allowed: a `Tab`/`Shift+Tab` cycle is active, or the typed verb exactly matches a name/alias. Plain text edits reset the cycle flag; an exact match still opens the card.
 - Filtering and candidate ranking use the static/queryable catalog exposed by `vvv-core` (`CommandSpec` list).
 - On `Enter`, the UI passes the raw line to `CoreState::execute` (or the shared command engine) and displays the returned human-readable message in the status bar.

@@ -93,14 +93,14 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-04): the four-principle filter and review checklist are agreed; dark palette, mono typography (`15/12/10`), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius uses `2 px` as the primary value; `0/2/4` (and possibly `6`) are compared live before the final choice, which does not block the mechanical pass.
+Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius uses `2 px` as the primary value; `0/2/4` (and possibly `6`) are compared live before the final choice, which does not block the mechanical pass.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
 Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
-- Apply the agreed dark tokens to the `egui` shell and the `Plot`/`Chart` theme: one monospace family (`15/12/10`), `1 px` borders, zero structural radius, no `egui` rounding/shadows, Zed status metrics (`30 px` high, `10 px` inset, `12 px` text).
-- Apply the command-bar geometry from `docs/command-bar-ui.md`: full-width Level-1, 10 rows of `20 px`, equal adaptive columns, zero gaps, width-limited Level-2, and Level-2 visibility only on `Tab`/exact match.
+- Apply the agreed dark tokens to the `egui` shell and the `Plot`/`Chart` theme: one monospace family (`13/12/10`), `1 px` borders, zero structural radius, no `egui` rounding/shadows, Zed status metrics (`30 px` high, `10 px` inset, `12 px` text).
+- Apply the command-bar geometry from `docs/command-bar-ui.md`: full-width Level-1, 10 rows of `24 px`, equal adaptive columns, zero gaps, width-limited Level-2, and Level-2 visibility only on `Tab`/exact match. Nothing is row-highlighted until list navigation; the selection is a text-width `1 px` focus frame with the accent radius. The status bar shows the dataset basename, a short outcome and compact stats (`N pts`, `N ann`).
 - Annotation appearance: solid `1 px` lines, label plates in the line color, and labels moved inside the plot (vertical rule at the bottom edge, horizontal rule at the right edge, zone at its top-left inset). This requires a narrow attributed `ferrochart-plot` patch for `RuleOptions` label placement; an `egui` overlay is rejected because it would bypass frames/exports. Add a first-party frame test for the label position.
 - Add chart breathing room in the fitted viewport (`3%` per side until the user tunes it).
 - Add the Cyrillic fallback for chart-rendered text: the vendored `JetBrainsMono-Regular-subset.ttf` is Latin/symbol-only (verified: no U+04xx glyphs). Add a first-party JetBrains Mono Cyrillic subset (OFL) and load it through the renderer's text engine, keeping the vendored font as font 0; update `NOTICE`/`REUSE.toml`. Replace the `egui` mono family with the same font.
@@ -110,7 +110,7 @@ Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
 Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
 
-Check (2026-12-04): 1.8a is applied — shared dark palette, one mono family at `15/12`, status/command bar `30 px` with `10 px` inset, square structural geometry with `2 px` accent widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `20 px`, width-limited Level-2, and `3%` chart breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the Cyrillic fallback remain.
+Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `24 px` command line, status/command bar `30 px` with `10 px` inset and vertically centered text, square structural geometry with `2 px` accent widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the Cyrillic fallback remain.
 
 ## 1.9 Command-bar UX (agent-only)
 
