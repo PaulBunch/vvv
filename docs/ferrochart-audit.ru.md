@@ -276,8 +276,8 @@ vvv-core
 | Аннотации через `RuleOptions`/`LabelOptions`    | `(выполнено)` — Stage 1, task 1.4  |
 | Децимация и производительность на больших рядах | `(выполнено)` — Stage 1, task 1.5  |
 | Zero-copy `egui_wgpu::CallbackTrait`            | `(выполнено)` — Stage 1, task 1.6  |
-| UI visual design (user review)                  | `(открыто)` — Stage 1, task 1.7    |
-| Mechanical UI and Cyrillic annotation text      | `(открыто)` — Stage 1, task 1.8    |
+| UI visual design (user review)                  | `(в работе)` — Stage 1, task 1.7; токены согласованы, визуальное утверждение после 1.8b |
+| Mechanical UI and Cyrillic annotation text      | `(в работе)` — Stage 1, task 1.8; 1.8a применён, остались label placement и Cyrillic |
 | Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(открыто)` — Stage 1, task 1.9  |
 | CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(открыто)` — Stage 1, task 1.10 |
 | Command grammar usability (annotation options)  | `(открыто)` — Stage 1, task 1.11   |

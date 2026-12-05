@@ -110,6 +110,8 @@ Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
 Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
 
+Check (2026-12-04): 1.8a is applied — shared dark palette, one mono family at `15/12`, status/command bar `30 px` with `10 px` inset, square structural geometry with `2 px` accent widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `20 px`, width-limited Level-2, and `3%` chart breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the Cyrillic fallback remain.
+
 ## 1.9 Command-bar UX (agent-only)
 
 Depends on: the existing command bar from Stage 1; independent of the visual-design task.
@@ -121,6 +123,8 @@ Depends on: the existing command bar from Stage 1; independent of the visual-des
 - Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 3) or automation (Stage 4), and `&`/`|` require a job/stream model that does not exist yet.
 - Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
 - Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.
+
+Check (2026-12-05): `Shift+Tab` was swallowed by the plain-`Tab` check because `egui::InputState::consume_key` ignores extra Shift/Alt; `CommandKeys::read` now consumes Shift+Tab first and a regression test covers it. Verified through `scripts/gui-sway-screenshot.sh -x ':' -m 'Shift+Tab'`. Column-major scroll/ghost/`;` remain.
 
 Acceptance: the command bar behaves like a Helix-style completion list and can apply a short annotation sequence in one line.
 
