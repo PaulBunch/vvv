@@ -9,3 +9,10 @@ pub mod theme;
 
 pub use plot_view::PlotView;
 pub use render::{Backend, ChartRenderer};
+
+/// The single mono family for the UI and the chart text engine.
+///
+/// Lilex Regular 2.630, SIL Open Font License 1.1
+/// (`assets/fonts/OFL.txt`). The renderer loads it as text-engine font 1, on
+/// top of the bundled ASCII font 0.
+pub const MONO_FONT: &[u8] = include_bytes!("../assets/fonts/Lilex-Regular.ttf");

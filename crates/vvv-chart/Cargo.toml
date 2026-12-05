@@ -13,6 +13,7 @@ wgpu.workspace = true
 ferrochart-core.workspace = true
 ferrochart-plot.workspace = true
 ferrochart-render-cpu.workspace = true
+ferrochart-text.workspace = true
 ferrochart-render-wgpu.workspace = true
 
 [dev-dependencies]

@@ -66,6 +66,7 @@ pub const fn tag_font() -> FontId {
 
 /// Applies the dark shell style, square geometry and monospace type scale.
 pub fn apply(ctx: &egui::Context) {
+    crate::fonts::install(ctx);
     ctx.set_theme(egui::ThemePreference::Dark);
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     let visuals = &mut style.visuals;

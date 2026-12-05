@@ -30,6 +30,7 @@ use ferrochart_core::text::TextMeasurer;
 use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
+use ferrochart_text::TextEngine;
 use vvv_core::{Annotation, Series, Viewport};
 
 use crate::PlotView;
@@ -86,7 +87,7 @@ impl ChartRenderer {
     #[must_use]
     pub fn cpu() -> Self {
         Self {
-            backend: BackendImpl::Cpu(Box::new(CpuRenderer::new())),
+            backend: BackendImpl::Cpu(Box::new(CpuRenderer::with_text_engine(text_engine()))),
             device: None,
             plot: PlotView::new(),
         }
@@ -99,8 +100,15 @@ impl ChartRenderer {
         #[cfg(not(target_arch = "wasm32"))]
         if prefer_gpu && let Ok(ctx) = GpuContext::headless() {
             let device = ctx.device.clone();
+            let mut renderer = WgpuRenderer::offscreen(&ctx);
+            if let Ok(id) = renderer
+                .text_engine_mut()
+                .add_font(crate::MONO_FONT.to_vec())
+            {
+                renderer.text_engine_mut().set_default_font(id);
+            }
             return Self {
-                backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
+                backend: BackendImpl::Wgpu(Box::new(renderer)),
                 device: Some(device),
                 plot: PlotView::new(),
             };
@@ -125,8 +133,15 @@ impl ChartRenderer {
             device: device.clone(),
             queue,
         };
+        let mut renderer = WgpuRenderer::offscreen(&ctx);
+        if let Ok(id) = renderer
+            .text_engine_mut()
+            .add_font(crate::MONO_FONT.to_vec())
+        {
+            renderer.text_engine_mut().set_default_font(id);
+        }
         Self {
-            backend: BackendImpl::Wgpu(Box::new(WgpuRenderer::offscreen(&ctx))),
+            backend: BackendImpl::Wgpu(Box::new(renderer)),
             device: Some(device),
             plot: PlotView::new(),
         }
@@ -304,6 +319,16 @@ impl ChartRenderer {
     }
 }
 
+/// Lilex answers `FontId(0)`; the bundled ASCII/symbol subset stays the
+/// fallback for glyphs Lilex lacks (`□ ▲ ▼`).
+fn text_engine() -> TextEngine {
+    let mut engine = TextEngine::new();
+    if let Ok(id) = engine.add_font(crate::MONO_FONT.to_vec()) {
+        engine.set_default_font(id);
+    }
+    engine
+}
+
 /// Both backend renderers expose a text measurer for `Plot::build_frame`.
 trait BackendRenderer: Renderer {
     fn measurer(&self) -> impl TextMeasurer + '_;
@@ -413,6 +438,26 @@ mod tests {
             "frame is fully transparent"
         );
         Ok(())
+    }
+
+    #[test]
+    fn lilex_covers_cyrillic() {
+        let mut engine = TextEngine::new();
+        let id = engine
+            .add_font(crate::MONO_FONT.to_vec())
+            .expect("Lilex parses");
+        engine.set_default_font(id);
+        // Font 0 requests resolve to Lilex, including Cyrillic and ASCII.
+        assert!(engine.has_glyph(0, 'Ж'));
+        assert!(engine.has_glyph(0, 'я'));
+        assert_eq!(engine.glyph_key(0, 'A').map(|k| k.font), Some(id));
+        // Glyphs Lilex lacks still come from the bundled font 0.
+        assert_eq!(
+            engine
+                .glyph_key(0, ferrochart_text::MISSING_GLYPH)
+                .map(|k| k.font),
+            Some(0)
+        );
     }
 
     #[test]

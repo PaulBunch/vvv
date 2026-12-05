@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `TextEngine::set_default_font`, the font that answers `FontId(0)`.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Font loading, text measurement and glyph rasterization shared by the FerroChart
 //! backends.
 //!
@@ -7,10 +15,13 @@
 //! and in pixels for a given size.
 //!
 //! A subset of JetBrains Mono Regular (SIL Open Font License 1.1, ASCII plus a few
-//! symbols, about 11 KB) is bundled and always available as font 0.
+//! symbols, about 11 KB) is bundled as font 0 and answers `FontId(0)` until the
+//! host sets another default with [`TextEngine::set_default_font`]; it stays in
+//! the fallback chain.
 //!
 //! Characters are looked up along a fallback chain (r21): the requested font,
-//! the bundled font, then the fonts added with
+//! the font set with [`TextEngine::set_default_font`] (which answers
+//! `FontId(0)`), the bundled font, then the fonts added with
 //! [`TextEngine::add_fallback_font`] in the order they were added. A character
 //! none of them has is drawn by the [`GlyphSource`] when one is set (the
 //! browser on the web, color emoji included), otherwise as `□` (U+25A1 of the
@@ -326,6 +337,8 @@ fn is_ignorable(c: char) -> bool {
 /// ```
 pub struct TextEngine {
     fonts: Vec<LoadedFont>,
+    /// Font that answers `FontId(0)`; `None` uses `fonts[0]`.
+    default_font: Option<u16>,
     /// Indices into `fonts`, in lookup order after the bundled font.
     fallbacks: Vec<u16>,
     source: Option<Box<dyn GlyphSource>>,
@@ -362,10 +375,25 @@ impl TextEngine {
             .unwrap_or_default();
         Self {
             fonts,
+            default_font: None,
             fallbacks: Vec::new(),
             source: None,
             clusters: Mutex::new(ClusterTable::default()),
         }
+    }
+
+    /// Sets the font that answers `FontId(0)`; `0` restores the bundled font.
+    ///
+    /// Call it before the first frame: renderers cache glyph bitmaps.
+    pub fn set_default_font(&mut self, id: u16) {
+        self.default_font = (id != 0 && usize::from(id) < self.fonts.len()).then_some(id);
+    }
+
+    /// The font that answers `FontId(0)`, falling back to font 0.
+    fn default_id(&self) -> u16 {
+        self.default_font
+            .filter(|&id| usize::from(id) < self.fonts.len())
+            .unwrap_or(0)
     }
 
     /// Adds a font (TTF/OTF data) and returns its index.
@@ -425,17 +453,22 @@ impl TextEngine {
         self.fonts.len()
     }
 
-    /// Font `id`, falling back to font 0 for unknown ids.
+    /// Font `id`, falling back to font 0 for unknown ids; font 0 is the
+    /// default font when one is set.
     fn font(&self, id: u16) -> Option<&LoadedFont> {
+        let id = if id == 0 { self.default_id() } else { id };
         self.fonts
             .get(usize::from(id))
             .or_else(|| self.fonts.first())
     }
 
-    /// Looks `c` up along the chain: font `id` (unknown ids use font 0), the
-    /// bundled font, the fallback fonts. `None` when no font has it.
+    /// Looks `c` up along the chain: font `id` (font 0 uses the default font;
+    /// unknown ids use font 0), the bundled font, the fallback fonts. `None`
+    /// when no font has it.
     fn find(&self, id: u16, c: char) -> Option<GlyphKey> {
-        let first = if usize::from(id) < self.fonts.len() {
+        let first = if id == 0 {
+            self.default_id()
+        } else if usize::from(id) < self.fonts.len() {
             id
         } else {
             0
