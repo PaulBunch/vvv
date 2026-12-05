@@ -37,7 +37,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Bottom panel** (`egui::TopBottomPanel::bottom` or equivalent): permanently present, `30 px` high. Hosts either the status bar (idle) or the command input line (active). The height is identical in both modes; the chart never jumps.
+- **Bottom panel** (`egui::TopBottomPanel::bottom` or equivalent): permanently present, a `30 px` content row under a `1 px` top separator (`31 px` panel). Hosts either the status bar (idle) or the command input line (active). The height is identical in both modes; the chart never jumps. Idle fills the panel with `bg.chrome`; command mode fills it with `bg.canvas` and uses `text.primary`, so active editing sits on the same plane as the chart while the idle bar reads as inert chrome.
 - **Level-1 candidates**: a temporary overlay drawn above the bottom panel, **full window width**, with no gap to the command line. It never participates in the main layout flow. Activating or resizing it must not change the chart’s allocated size or trigger a full series re-slice / LOD recalculation.
 - **Level-2 detail card**: a temporary overlay directly above Level-1 (or above the command line when Level-1 is empty), left-aligned, width-limited to `min(54em, window width)`. Zero gap to the layer below.
 - Overlays are dismissed on `Esc`, successful command execution, or loss of focus according to the rules below.
@@ -46,7 +46,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 ### 3.1 Idle (default)
 
-- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `12 px` horizontal inset (the same inset as the Level-1 text), content vertically centered in the `30 px` bar (Zed measures its status bar at `30 px` with `4 + 22 + 4` inside).
+- Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `12 px` horizontal inset (the same inset as the Level-1 text), content vertically centered in the `30 px` fill (Zed measures its status bar at `30 px` of fill with `4 + 22 + 4` inside, plus its own `1 px` divider).
 - **Left side:** dataset **basename** (no full path; `no dataset` when empty), then a `24 px` gap and the last human-readable message from `CommandOutput` / `CommandError` (or blank). Path-carrying messages keep only the basename (`opened series.csv`). Errors use `danger`; other messages use `text.secondary`.
 - **Right side:** compact statistics only, monospace and right-aligned: total point count (`400 pts`) and annotation count when non-zero (`3 ann`). X/Y ranges stay on the axes; the full path, ranges and annotation list remain in the `Ctrl+C` clipboard text.
 - Key-binding hints are **not** shown in the status bar. Users who want a reminder press `?` (or run `help`).
@@ -58,7 +58,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 Entered exclusively by pressing `:`.
 
-- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) on a `24 px` line, vertically centered in the same `30 px` bar so its baseline matches the status line. The input has no frame; the bar supplies the background and the top `1 px` separator.
+- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) on a `24 px` line, vertically centered in the same `30 px` fill so its baseline matches the status line. The input has no frame; the bar switches to `bg.canvas` with `text.primary` and supplies the top `1 px` separator.
 - The prefix `:` is rendered inside the command input area as a non-deletable prompt glyph (pressing `Backspace` on an empty command buffer never deletes `:`). The underlying command draft buffer stores only the typed command text without `:`.
 - `:` and the editable text share one color and one baseline. `:` occupies exactly one monospace cell, and the first typed character starts in the next cell, so `:open` reads as one word. The cell starts at the same `12 px` inset as the first Level-1 text column; the two insets are one token.
 - Focus moves to the input field.
@@ -87,7 +87,7 @@ Entered exclusively by pressing `:`.
 - Each cell has a `12 px` left text inset (Zed-like); the column pitch is the only inter-column spacing, so there is no separate gutter.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
 - **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
-- The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `text.primary`, text `bg.chrome`. Other candidates are `text.secondary`. Unavailable commands stay visible in `text.disabled`; when selected, their plate uses `text.muted` instead of `text.primary`.
+- The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `bg.card`, text `card.text`. Other candidates are `text.primary`. Unavailable commands stay visible in `text.disabled`; when selected, their plate uses `selection.fill` and `text.muted`.
 - Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows, Stage 1 shows the first 10; column scrolling/stepping is task 1.9, and typing narrows the list in the meantime.
 
 ### 4.2 Filtering & Ordering
@@ -123,14 +123,15 @@ When the command token is complete, Level-1 may optionally begin showing argumen
   - the typed verb exactly matches a canonical command name or alias.
   It is **not** shown merely because the prompt opened, because the input is empty, or because a partial prefix highlights a candidate.
 - Width: `min(54em, window width)`, left-aligned; at the `13 px` font this is at most `702 px`. On a narrower window the card shrinks with the window. Level-1 remains full width behind it.
-- Layout: `12 px` padding on all sides, `20 px` line height, `1 px` border. All text uses the same `13 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
+- Layout: `12 px` padding on all sides, `20 px` line height. All text uses the same `13 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
+- Surface: the calmer light `bg.card` with `card.text`/`card.muted`; the unavailable reason uses `card.danger`. The card draws one top `separator` and, only when the window is wider than the card, one right `separator`; no full frame, no bottom or left line.
 - Content (single command only):
   - Full summary / description
   - Aliases
   - Syntax / signature
   - Available options / flags (e.g. `label=<text>`)
   - If the command is currently unavailable: a short reason (e.g. “No dataset loaded”, “No annotations to clear”)
-- Visually distinct from the Level-1 grid by `bg.raised` and `border.strong`, not by a different type scale.
+- Visually distinct from the Level-1 grid by the light `bg.card` surface, not by a full outline or a different type scale.
 - Disappears when no command is matched or highlighted, and when the user edits the text after a Tab cycle unless the new text is an exact command/alias.
 
 ## 6. Command Availability

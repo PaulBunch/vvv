@@ -1,6 +1,6 @@
 # vvv UI Style
 
-Status: Stage 1 dark-theme tokens agreed on 2026-12-04; typography and density pass agreed on 2026-12-05. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme. The accent radius value and its comparison options are recorded once, in **Borders, rounding, shadows** below.
+Status: Stage 1 uses the **Gruvbox Dark** palette (based on Zed's MIT theme; only colour values are reused). Typography and density pass agreed on 2026-12-05. This file is the source of truth for both the `egui` shell and the `Plot`/`Chart` theme. The accent radius value and its comparison options are recorded once, in **Borders, rounding, shadows** below.
 
 ## Product UVP
 
@@ -59,43 +59,52 @@ These are already decided and are not part of the visual-pass negotiation:
 
 The ortholinear grid is the default; a small radius marks a local affordance, not the layout style.
 
-## Stage 1 theme and tokens (dark)
+## Stage 1 theme: Gruvbox Dark
 
-Stage 1 ships **dark only**. A light theme is a separate pass: it is the same role map with a second contrast matrix, not a second design. Tokens are named by role, never by appearance.
+Stage 1 ships the **Gruvbox Dark** palette from Zed. A light theme is a separate pass: it is the same role map with a second contrast matrix, not a second design. Tokens are named by role, never by appearance.
+
+### Theme storage
+
+Themes are Rust `Palette` consts in `crates/vvv-chart/src/theme.rs`. There is no runtime JSON/CSS parser: roles are type-checked at compile time, the chart and shell share one map, and no extra dependency is needed. A second theme is another `Palette` const; if user-editable themes arrive later, add a JSON loader behind that feature instead of making JSON the only source. CSS is not used because `egui` is not a web UI and a parser would add weight without a benefit.
 
 ### Base surfaces and text
 
 | Token                  | Hex       | Use                                         |
 | ---------------------- | --------- | ------------------------------------------- |
-| `bg.window`            | `#111216` | window, gutters, area behind panels         |
-| `bg.canvas`            | `#15161A` | chart plane                                 |
-| `bg.chrome`            | `#1B1C21` | status/command bar, Level-1 popup           |
-| `bg.raised`            | `#23252B` | Level-2 card, hover/selected row            |
-| `border.subtle`        | `#2A2C33` | separators, popup frame                     |
-| `border.strong`        | `#3A3D46` | Level-2 frame, active borders               |
-| `text.primary`         | `#D8DAE0` | command input, titles, values               |
-| `text.secondary`       | `#A0A4AE` | descriptions, axis labels, status message   |
-| `text.muted`           | `#8A8E99` | aliases, units, muted secondary text      |
-| `text.disabled`        | `#737782` | unavailable commands, disabled controls   |
-| `focus`                | `#6FA8FF` | caret, focus ring                         |
-| `selection.fill`       | `#2A3549` | egui drag selection and pressed surfaces    |
-| `grid`                 | `#23252B` | chart grid                                  |
-| `axis.line`            | `#34373F` | reserved; hidden in Stage 1               |
-| `crosshair`            | `#8A8F9C` | crosshair lines                             |
-| `crosshair.label.bg`   | `#2A2C33` | crosshair label plate                       |
-| `crosshair.label.text` | `#E6E8ED` | crosshair label text                        |
-| `annotation`           | `#9AA3B2` | default annotation lines and plates         |
-| `danger`               | `#E06C75` | errors, destructive actions                 |
-| `warn`                 | `#D9A441` | unavailable commands, warnings              |
-| `ok`                   | `#6FBF8F` | success                                     |
-| `up`                   | `#3FB58A` | up candle/volume                            |
-| `down`                 | `#E06C75` | down candle/volume                          |
+| `bg.window`            | `#282828` | window, gutters, area behind panels         |
+| `bg.canvas`            | `#282828` | chart plane                                 |
+| `bg.chrome`            | `#4C4642` | idle status bar ("concrete wall")            |
+| `bg.raised`            | `#3A3735` | Level-1 popup and panels                    |
+| `bg.card`              | `#EBDBB2` | Level-2 light card (calmer cream)           |
+| `separator`            | `#5B534D` | structural line between adjacent surfaces   |
+| `border.subtle`        | `#494340` | internal hover and inactive borders         |
+| `text.primary`         | `#FBF1C7` | command input, status, command names        |
+| `text.secondary`       | `#EBDBB2` | descriptions and weaker body text           |
+| `text.muted`           | `#C5B597` | aliases, stats, annotation and axis labels  |
+| `text.disabled`        | `#998B78` | unavailable commands and disabled controls  |
+| `card.text`            | `#3A3735` | text on the light Level-2 card              |
+| `card.muted`           | `#5B534D` | aliases and categories on the light card    |
+| `card.danger`          | `#A81F18` | error text on the light card                |
+| `status.danger`        | `#FF8A7A` | error text on the dark status bar           |
+| `focus`                | `#83A598` | caret, focus ring and links                 |
+| `selection.fill`       | `#5B524C` | selected unavailable command and pressed UI |
+| `grid`                 | `#3F3F3D` | chart grid                                  |
+| `axis.line`            | `#3F3F3D` | reserved; hidden in Stage 1                 |
+| `crosshair`            | `#C5B597` | crosshair lines                             |
+| `crosshair.label.bg`   | `#3A3735` | crosshair label plate                       |
+| `crosshair.label.text` | `#FBF1C7` | crosshair label text                        |
+| `annotation`           | `#C5B597` | default annotation lines and plates         |
+| `danger`               | `#FB4934` | errors and destructive actions on dark      |
+| `warn`                 | `#F9BD2F` | warnings                                    |
+| `ok`                   | `#B8BB26` | success                                     |
+| `up`                   | `#B8BB26` | up candle/volume                            |
+| `down`                 | `#FB4934` | down candle/volume                          |
 
-Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, disabled `3.8:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Disabled commands stay readable but deliberately below body contrast; when selected, their plate uses `text.muted` instead of `text.primary`. Color is never the only carrier: candidate selection inverts the text and plate, and errors are text plus role.
+Contrast on `bg.canvas`: primary `13.0:1`, secondary `10.8:1`, muted `7.3:1`, disabled `4.4:1`, annotation `7.3:1`, focus `5.5:1`. On `bg.chrome`: primary `8.2:1`, muted `4.6:1`, status error `4.1:1`. On `bg.raised`, disabled is `3.6:1` (deliberately dim). On `bg.card`: card text `8.6:1`, card muted `5.5:1`, card error `5.3:1`. Axis labels use `text.muted` (`7.3:1`) so they read as data annotation, not chrome; `#998B78` (`4.4:1`) is the dimmer fallback if live use asks for it. Color is never the only carrier: candidate selection inverts the text and plate, and errors are text plus role.
 
 ### Typography
 
-One monospace family for the whole application. Stage 1 uses the built-in `egui` monospace; task 1.8 replaces it with the vendored JetBrains Mono and adds the Cyrillic subset. Keep three sizes only:
+One monospace family for the whole application. Stage 1 uses the built-in `egui` monospace; task 1.8 replaces it with one vendored mono family and adds Cyrillic coverage. Keep three sizes only:
 
 | Token       | Size / line | Use                                                  |
 | ----------- | ----------- | ---------------------------------------------------- |
@@ -109,37 +118,37 @@ The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15
 
 Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 text inset (Zed reaches 12 px as its 4 px outer plus 8 px list inset).
 
-| Token                | Value  | Use                                                    |
-| -------------------- | ------ | ------------------------------------------------------ |
-| `space.1`            | `4`    | inner gaps, label offset                               |
-| `space.2`            | `8`    | card/panel padding, item gap                           |
+| Token                | Value  | Use                                                      |
+| -------------------- | ------ | -------------------------------------------------------- |
+| `space.1`            | `4`    | inner gaps, label offset                                 |
+| `space.2`            | `8`    | card/panel padding, item gap                             |
 | `space.chrome.x`     | `12`   | status/command bar inset, synced with `cell.candidate.x` |
-| `space.3`            | `12`   | group spacing                                          |
-| `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter) |
-| `space.5`            | `20`   | Level-2 line height                                    |
-| `space.6`            | `24`   | section spacing                                        |
-| `row.chrome`         | `30`   | status and command bar; stable between modes           |
-| `row.candidate`      | `24`   | Level-1 row                                            |
-| `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`       |
-| `cell.candidate.min` | `240`  | comfortable minimum equal column width                 |
-| `cell.candidate.max` | `320`  | hard maximum equal column width                        |
-| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; scrolling is 1.9) |
-| `level2.padding`     | `12`   | Level-2 card inset on all sides                        |
-| `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)              |
-| `chart.inset`        | `8`    | breathing room between the chart and panel edges       |
-| `border.width`       | `1`    | every border and separator                             |
+| `space.3`            | `12`   | group spacing                                            |
+| `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter)   |
+| `space.5`            | `20`   | Level-2 line height                                      |
+| `space.6`            | `24`   | section spacing                                          |
+| `row.chrome`         | `30`   | status/command content row; panel is `31` with the `1 px` top separator |
+| `row.candidate`      | `24`   | Level-1 row                                              |
+| `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`         |
+| `cell.candidate.min` | `240`  | comfortable minimum equal column width                   |
+| `cell.candidate.max` | `320`  | hard maximum equal column width                          |
+| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; scrolling is 1.9)  |
+| `level2.padding`     | `12`   | Level-2 card inset on all sides                          |
+| `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)                |
+| `chart.inset`        | `8`    | breathing room between the chart and panel edges         |
+| `border.width`       | `1`    | every border and separator                               |
 
 Stage 1 is compact-only. A comfortable density mode is not planned.
 
 ### Command bar geometry
 
-Measured from Helix and Zed, then adapted to the stable 30 px bar:
+Measured from Helix and Zed, then adapted to the stable `30 px` content row (`31 px` panel including the `1 px` top separator):
 
 - status bar: dataset basename on the left, a `24 px` gap, a short outcome message, and compact stats (`N pts`, `N ann`) right-aligned; `text.meta`, vertically centered; full path and ranges stay in the `Ctrl+C` clipboard text;
-- command line: `text.ui` (13 px) on a 24 px line, vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
+- command line: `text.ui` (13 px) on a 24 px line, vertically centered in the 30 px fill; no extra row; horizontal inset `space.chrome.x`; command mode paints the bar with `bg.canvas` and `text.primary` (active editing happens on the canvas), while idle keeps the `bg.chrome` wall; the bar content is the 30 px fill under a `1 px` top separator;
 - Level-1: full window width, no vertical padding, up to 10 rows of 24 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
-- Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name; the plate uses `text.primary` as the fill and `bg.chrome` as the text color. Unavailable commands use `text.disabled`; when selected, their plate uses `text.muted`;
-- Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height, 1 px border; same 13 px font as Level-1;
+- Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name. An available command uses `bg.card` as the fill and `card.text` as the text; an unavailable command uses `selection.fill` and `text.muted`. Other commands use `text.primary`; unavailable ones use `text.disabled`;
+- Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height; the calmer light `bg.card` with `card.text`/`card.muted` and `card.danger` for the unavailable reason. It draws one top separator and, only when the window is wider than the card, one right separator; no full frame, no bottom or left line; same 13 px font as Level-1;
 - command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.
 
 Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
@@ -147,6 +156,8 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 ### Borders, rounding, shadows
 
 - `1 px` borders and separators; `0` radius on panels, tabs, chart area, command bar and popup shells.
+- Structural separators follow the Zed convention: each surface draws only the single edge that faces its neighbour. Stacked chrome draws a top `separator`; Level-1 draws a top `separator`; Level-2 draws a top `separator` and a right `separator` only when the window is wider than the card. There is no full `Frame` outline, no line on the window's outer edges, and no doubled line at a shared boundary.
+- `separator` is the one structural line colour. `border.subtle` is only for internal hovers and inactive controls.
 - `egui` rounding and shadows are disabled globally in the style, not per-widget.
 - Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv uses **`2 px`** as the single accent radius, so widget rounding and the Level-1 selection plate share one value; `0`, `4` and `6` remain comparison options only.
 - Structural elements remain `0`. Using more than one accent radius for different elements would be a revision of the fixed one-token invariant, not an implementation detail.
@@ -167,16 +178,16 @@ Eight explicit colors, assigned in order and never silently recycled past eight:
 
 | #   | Hex       | Role                          |
 | --- | --------- | ----------------------------- |
-| 1   | `#5B9DFF` | primary series / chart `line` |
-| 2   | `#E3A857` | amber                         |
-| 3   | `#49BFA3` | teal                          |
-| 4   | `#B48CF2` | violet                        |
-| 5   | `#E27A93` | rose                          |
-| 6   | `#56C1DC` | cyan                          |
-| 7   | `#B4C46B` | lime                          |
-| 8   | `#C9A27E` | sand                          |
+| 1   | `#FABD2E` | primary series / chart `line`, yellow |
+| 2   | `#8EC07C` | green                         |
+| 3   | `#D3869B` | purple                        |
+| 4   | `#B8BB26` | lime                          |
+| 5   | `#83A598` | blue (kept, not first)        |
+| 6   | `#FE8019` | orange                        |
+| 7   | `#FB4934` | red                          |
+| 8   | `#EBDBB2` | light cream                   |
 
-The first four are the primary set. Beyond four series a legend is required; beyond eight the palette must not repeat silently. Up/down, danger/warn and annotation colors are separate roles and are not reused for series.
+Bright hues lead so the first series carries the eye; the muted blue stays available but is not ranked first. The first four are the primary set. Beyond four series a legend is required; beyond eight the palette must not repeat silently. Up/down, danger/warn and annotation colors are separate roles and are not reused for series.
 
 ### Provenance
 
@@ -184,7 +195,7 @@ Manual annotations have no tag (absence means human). DSL- and agent-created ann
 
 ### Chart field
 
-- `Theme.background = bg.canvas`, `grid = grid`, `text = text.secondary`, `line = series 1`, `font_size = 12`.
+- `Theme.background = bg.canvas`, `grid = grid`, `text = text.muted`, `line = series 1`, `font_size = 12`.
 - Axis lines are hidden in Stage 1: the chart theme passes `axis_line = bg.canvas`, so only the grid carries the scale. `axis.line` stays reserved in the palette for a later axis-emphasis decision.
 - The chart texture is inset `8 px` from the panel edges (`chart.inset`) so axis labels do not touch the window or neighbouring panels.
 - The fitted viewport gets breathing room on all four sides: **`3%`** of the data span per side, applied by the core when a dataset opens or `reset` runs, so pan/zoom never re-applies it. The value can be tuned after the first render.

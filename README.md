@@ -49,6 +49,7 @@ The name `vvv` stands for the initials of a senior colleague and creator of _Ana
 
 - **Chart engine:** [FerroChart](https://github.com/0x0077/ferrochart) (Apache-2.0); the vendored slice and its attribution are recorded in [NOTICE](NOTICE).
 - **Interaction and visual language:** [Helix](https://github.com/helix-editor/helix) (MPL-2.0) and [Zed](https://github.com/zed-industries/zed) (GPL-3.0-or-later) are design references for the command bar, status line and typography. No source code from either project is included.
+- **Theme colours:** the current Gruvbox Dark palette is based on Zed's MIT-licensed theme; only colour values are reused, not the theme file.
 
 ## License
 

@@ -93,7 +93,7 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius follows the single value recorded in `docs/ui-style.md`; the comparison options do not block the mechanical pass.
+Check (2026-12-05): the four-principle filter and review checklist are agreed; Gruvbox Dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius follows the single value recorded in `docs/ui-style.md`; the comparison options do not block the mechanical pass.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
@@ -110,7 +110,7 @@ Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
 Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
 
-Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `24 px` command line, status/command bar `30 px` with `12 px` inset and vertically centered text, square structural geometry with the accent-radius widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, an inverted filled selection plate, independent Level-1/Level-2 height limits, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, hidden chart axes (grid only), `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the mono/Cyrillic choice (Lilex or JetBrains Mono) remain.
+Check (2026-12-05): 1.8a is applied — shared Gruvbox Dark palette, one mono family at `13/12` with a `24 px` command line, status/command bar `30 px` of content under a `1 px` top separator (Zed parity) with `12 px` inset and vertically centered text, command mode on `bg.canvas` vs idle `bg.chrome`, square structural geometry with the accent-radius widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, an inverted filled selection plate, independent Level-1/Level-2 height limits with a deterministic Level-1 height (no Level-2 jitter), calmer cream Level-2 card (`#EBDBB2`) with top/right separators and `12 px` padding with `20 px` lines, compact status content, muted axis labels (`text.muted`), hidden axis lines (grid only), reordered bright series palette (`#FABD2E` first), `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the mono/Cyrillic choice (Lilex or JetBrains Mono) remain.
 
 ## 1.9 Command-bar UX (agent-only)
 
