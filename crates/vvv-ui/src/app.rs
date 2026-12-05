@@ -372,13 +372,26 @@ impl VvvApp {
                 if self.core.point_count() == 0 {
                     let painter = ui.painter().with_clip_rect(rect);
                     let color = theme::color(GRUVBOX_DARK.text_secondary);
-                    let galley = painter.layout(
-                        "No dataset loaded - press : to open a CSV".to_owned(),
-                        theme::ui_font(),
-                        color,
-                        rect.width().max(1.0),
+                    let mut job = egui::text::LayoutJob {
+                        halign: egui::Align::Center,
+                        wrap: egui::text::TextWrapping {
+                            max_width: rect.width().max(1.0),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    job.append(
+                        "No dataset loaded - press : to open a CSV",
+                        0.0,
+                        egui::text::TextFormat {
+                            font_id: theme::ui_font(),
+                            color,
+                            ..Default::default()
+                        },
                     );
-                    painter.galley(rect.center() - galley.size() * 0.5, galley, color);
+                    let galley = painter.layout_job(job);
+                    let pos = rect.center() - galley.rect.center().to_vec2();
+                    painter.galley(pos, galley, color);
                 }
             });
     }
