@@ -18,7 +18,9 @@ KEY_NAME=""
 COMBO=""
 OUT_PATH="$CALL_PWD/vvv-shot.png"
 SEND_RETURN=0
-WAIT_SEC="1.5"
+# App startup and render wait. 0.2s was too short in headless tests; 0.5s
+# covers startup and a 300k-point CSV. -w overrides it for slower cases.
+WAIT_SEC="0.5"
 WTYPE_SETTLE_SEC="0.3"
 WTYPE_SETTLE_MS=""
 
@@ -50,7 +52,7 @@ Options:
   -k KEY    Special key sent via wtype -k after -x/-r (e.g. Tab, Escape, Down, Up)
   -m COMBO  Key combo sent after -x/-r (e.g. Ctrl+n, Ctrl+p, Ctrl++, Shift+Tab)
   -o PATH   Output PNG path or directory (default: <cwd>/vvv-shot.png)
-  -w SEC    Wait time in seconds after startup/actions (default: 1.5)
+  -w SEC    Wait time in seconds after startup/actions (default: 0.5)
   -t SEC    Settle after creating the wtype virtual keyboard (default: 0.3)
   -r        Send Return key after -x CMD
   -h        Show this help
