@@ -8,8 +8,8 @@
 //! redraws on pan/zoom do not allocate new `MarkData`.
 
 use ferrochart_core::Error;
-use ferrochart_core::frame::Invalidation;
-use ferrochart_core::geom::SizeCss;
+use ferrochart_core::frame::{Invalidation, LineDash};
+use ferrochart_core::geom::{Css, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_plot::{
     AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions, RuleId,
@@ -47,6 +47,7 @@ impl PlotView {
     pub fn new() -> Self {
         Self {
             plot: Plot::new(PlotOptions {
+                theme: crate::theme::DARK.chart_theme(),
                 crosshair: true,
                 ..PlotOptions::default()
             }),
@@ -105,7 +106,13 @@ impl PlotView {
         let id = match self.mark {
             Some(id) => id,
             None => {
-                let id = self.plot.add_mark(MarkKind::Line, MarkOptions::default())?;
+                let id = self.plot.add_mark(
+                    MarkKind::Line,
+                    MarkOptions {
+                        color: Some(crate::theme::DARK.series[0]),
+                        ..MarkOptions::default()
+                    },
+                )?;
                 self.mark = Some(id);
                 id
             }
@@ -151,18 +158,25 @@ impl PlotView {
     }
 
     fn rule_for(&self, annotation: &Annotation) -> Option<RuleOptions> {
+        let style = RuleOptions {
+            color: Some(crate::theme::DARK.annotation),
+            line_width: Css(1.0),
+            line_style: LineDash::Solid,
+            label_bg: true,
+            ..RuleOptions::default()
+        };
         match annotation {
             Annotation::VerticalLine { x, label } => Some(RuleOptions {
                 axis: AxisId::X,
                 value: resolve_anchor(x, &self.categories, self.x_scale)?,
                 label: label.clone(),
-                ..RuleOptions::default()
+                ..style
             }),
             Annotation::HorizontalLine { y, label } => Some(RuleOptions {
                 axis: AxisId::Right,
                 value: *y,
                 label: label.clone(),
-                ..RuleOptions::default()
+                ..style
             }),
             Annotation::Zone { x1, x2, label } => {
                 let first = resolve_anchor(x1, &self.categories, self.x_scale)?;
@@ -172,7 +186,7 @@ impl PlotView {
                     value: first.min(second),
                     to: Some(first.max(second)),
                     label: label.clone(),
-                    ..RuleOptions::default()
+                    ..style
                 })
             }
         }
@@ -508,5 +522,21 @@ mod tests {
             resolve_anchor(&Anchor::Continuous(1.5), &[], 1.0),
             Some(1.5)
         );
+    }
+
+    #[test]
+    fn annotations_use_solid_annotation_style() {
+        let view = PlotView::new();
+        assert_eq!(view.plot().theme().background, crate::theme::DARK.canvas);
+        let rule = view
+            .rule_for(&Annotation::HorizontalLine {
+                y: 1.0,
+                label: Some("entry".to_string()),
+            })
+            .expect("horizontal rule");
+        assert_eq!(rule.color, Some(crate::theme::DARK.annotation));
+        assert_eq!(rule.line_style, LineDash::Solid);
+        assert_eq!(rule.line_width, Css(1.0));
+        assert!(rule.label_bg);
     }
 }

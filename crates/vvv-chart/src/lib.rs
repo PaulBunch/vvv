@@ -5,6 +5,7 @@
 
 pub mod plot_view;
 pub mod render;
+pub mod theme;
 
 pub use plot_view::PlotView;
 pub use render::{Backend, ChartRenderer};

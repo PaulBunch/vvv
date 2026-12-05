@@ -778,7 +778,10 @@ fn label_option(command: &Command) -> Option<String> {
     command.options.get("label").cloned()
 }
 
-/// Expands a degenerate data range so charts always have a visible span.
+/// Breathing room from the data bounds to the plot edges, per side.
+const FIT_PADDING: f64 = 0.03;
+
+/// Expands a degenerate data range and adds breathing room on all four sides.
 fn fitted(range: Viewport) -> Viewport {
     let mut fitted = range;
     if fitted.x_min == fitted.x_max {
@@ -789,6 +792,12 @@ fn fitted(range: Viewport) -> Viewport {
         fitted.y_min -= 0.5;
         fitted.y_max += 0.5;
     }
+    let x_pad = (fitted.x_max - fitted.x_min) * FIT_PADDING;
+    let y_pad = (fitted.y_max - fitted.y_min) * FIT_PADDING;
+    fitted.x_min -= x_pad;
+    fitted.x_max += x_pad;
+    fitted.y_min -= y_pad;
+    fitted.y_max += y_pad;
     fitted
 }
 
@@ -1046,7 +1055,11 @@ mod tests {
             y_max: 5.0,
         };
         assert_eq!(state.data_range(), Some(range));
-        assert_eq!(state.viewport(), range);
+        let view = state.viewport();
+        assert!((view.x_min - -0.06).abs() < 1e-9);
+        assert!((view.x_max - 2.06).abs() < 1e-9);
+        assert!((view.y_min - 0.88).abs() < 1e-9);
+        assert!((view.y_max - 5.12).abs() < 1e-9);
         assert!(state.annotations().is_empty());
         Ok(())
     }
