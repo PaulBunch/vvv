@@ -15,6 +15,7 @@ RES_SET=0
 USING_BUILTIN=0
 CMD=""
 KEY_NAME=""
+KEY_REPEAT=1
 COMBO=""
 OUT_PATH="$CALL_PWD/vvv-shot.png"
 SEND_RETURN=0
@@ -42,7 +43,7 @@ quote_arg() {
 
 usage() {
   cat <<'EOF'
-Usage: gui-sway-screenshot.sh [-f csv] [-s sway_conf] [-R WxH] [-x cmd] [-k key] [-m combo] [-o out.png] [-w sec] [-t ms] [-r] [-h]
+Usage: gui-sway-screenshot.sh [-f csv] [-s sway_conf] [-R WxH] [-x cmd] [-k key] [-K count] [-m combo] [-o out.png] [-w sec] [-t ms] [-r] [-h]
 
 Options:
   -f PATH   Input CSV file (default: crates/vvv-app/tests/fixtures/series.csv)
@@ -50,6 +51,7 @@ Options:
   -R WxH    Headless output resolution for the built-in config (default: 1920x1080)
   -x CMD    Text/command sent via wtype (include leading ':' when testing ':' commands)
   -k KEY    Special key sent via wtype -k after -x/-r (e.g. Tab, Escape, Down, Up)
+  -K COUNT  Repeat the -k key COUNT times (default: 1)
   -m COMBO  Key combo sent after -x/-r (e.g. Ctrl+n, Ctrl+p, Ctrl++, Shift+Tab)
   -o PATH   Output PNG path or directory (default: <cwd>/vvv-shot.png)
   -w SEC    Wait time in seconds after startup/actions (default: 0.5)
@@ -148,13 +150,14 @@ send_combo() {
   wtype "$@"
 }
 
-while getopts "f:s:R:x:k:m:o:w:t:rh" opt; do
+while getopts "f:s:R:x:k:K:m:o:w:t:rh" opt; do
   case "$opt" in
     f) CSV_PATH="$OPTARG" ;;
     s) SWAY_CONF="$OPTARG" ;;
     R) SCREEN_SIZE="$OPTARG"; RES_SET=1 ;;
     x) CMD="$OPTARG" ;;
     k) KEY_NAME="$OPTARG" ;;
+    K) KEY_REPEAT="$OPTARG" ;;
     m) COMBO="$OPTARG" ;;
     o) OUT_PATH="$OPTARG" ;;
     w) WAIT_SEC="$OPTARG" ;;
@@ -177,6 +180,13 @@ if [ "$#" -gt 0 ]; then
   usage >&2
   exit 1
 fi
+
+case "$KEY_REPEAT" in
+  ''|*[!0-9]*|0)
+    echo "error: invalid -K '$KEY_REPEAT' (positive integer)" >&2
+    exit 1
+    ;;
+esac
 
 case "$WTYPE_SETTLE_SEC" in
   ''|*[!0-9.]*|.*|*.|*.*.*)
@@ -361,7 +371,11 @@ if [ -n "$COMBO" ]; then
 fi
 
 if [ -n "$KEY_NAME" ]; then
-  wt_key "$KEY_NAME"
+  i=0
+  while [ "$i" -lt "$KEY_REPEAT" ]; do
+    wt_key "$KEY_NAME"
+    i=$((i + 1))
+  done
   DID_INPUT=1
 fi
 
