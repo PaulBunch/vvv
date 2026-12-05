@@ -13,7 +13,7 @@ use ferrochart_core::geom::{Css, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_plot::{
     AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions, RuleId,
-    RuleOptions,
+    RuleLabelPlace, RuleOptions,
 };
 use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Series, Viewport};
 
@@ -163,6 +163,9 @@ impl PlotView {
             line_width: Css(1.0),
             line_style: LineDash::Solid,
             label_bg: true,
+            // Labels live inside the plot, pressed to the graph side of their
+            // axis, so they never widen the axis gutter or cover tick labels.
+            label_place: RuleLabelPlace::Inside,
             ..RuleOptions::default()
         };
         match annotation {
@@ -186,6 +189,9 @@ impl PlotView {
                     value: first.min(second),
                     to: Some(first.max(second)),
                     label: label.clone(),
+                    // A zone label is plain text in the zone colour, so it
+                    // reads on the tinted band without a plate.
+                    label_bg: false,
                     ..style
                 })
             }
@@ -527,7 +533,10 @@ mod tests {
     #[test]
     fn annotations_use_solid_annotation_style() {
         let view = PlotView::new();
-        assert_eq!(view.plot().theme().background, crate::theme::GRUVBOX_DARK.canvas);
+        assert_eq!(
+            view.plot().theme().background,
+            crate::theme::GRUVBOX_DARK.canvas
+        );
         let rule = view
             .rule_for(&Annotation::HorizontalLine {
                 y: 1.0,
@@ -538,5 +547,106 @@ mod tests {
         assert_eq!(rule.line_style, LineDash::Solid);
         assert_eq!(rule.line_width, Css(1.0));
         assert!(rule.label_bg);
+        assert_eq!(rule.label_place, RuleLabelPlace::Inside);
+    }
+
+    #[test]
+    fn annotation_labels_are_drawn_inside_the_plot() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data(&series, 1)?;
+        view.apply_core_view(full(), 1)?;
+        let annotations = [
+            Annotation::VerticalLine {
+                x: Anchor::Continuous(20.0),
+                label: Some("vline".to_string()),
+            },
+            Annotation::HorizontalLine {
+                y: 0.5,
+                label: Some("hline".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(30.0),
+                x2: Anchor::Continuous(50.0),
+                label: Some("zone".to_string()),
+            },
+        ];
+        view.apply_annotations(&annotations, 1, 1)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        let plot = view.plot();
+        let area = plot.layout().plot;
+        let frame = plot.frame();
+        let find = |needle: &str| {
+            frame
+                .pools
+                .text_runs
+                .iter()
+                .find(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+        };
+        let vline = find("vline").expect("vertical rule label").pos;
+        let hline = find("hline").expect("horizontal rule label").pos;
+        let zone_run = find("zone").expect("zone label");
+        let zone = zone_run.pos;
+        assert!(zone_run.bg.is_none(), "zone label must be text only");
+
+        for p in [vline, hline, zone] {
+            assert!(
+                p.x >= area.x && p.x <= area.right() && p.y >= area.y && p.y <= area.bottom(),
+                "label outside the plot: {p:?} in {area:?}"
+            );
+        }
+        // Vertical rule labels at the bottom, horizontal at the right, zone at
+        // the top: the graph side of each axis, not the axis gutter.
+        assert!(vline.y > area.y + area.h * 0.5, "vline not at the bottom");
+        assert!(hline.x > area.x + area.w * 0.5, "hline not at the right");
+        assert!(zone.y < area.y + area.h * 0.5, "zone not at the top");
+        Ok(())
+    }
+
+    #[test]
+    fn zone_label_disappears_when_the_band_leaves_the_view() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data(&series, 1)?;
+        view.apply_core_view(full(), 1)?;
+        let annotations = [
+            Annotation::Zone {
+                x1: Anchor::Continuous(-60.0),
+                x2: Anchor::Continuous(-40.0),
+                label: Some("off-left".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(100.0),
+                x2: Anchor::Continuous(120.0),
+                label: Some("off-right".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(-10.0),
+                x2: Anchor::Continuous(10.0),
+                label: Some("partial".to_string()),
+            },
+        ];
+        view.apply_annotations(&annotations, 1, 1)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        let frame = view.plot().frame();
+        let has = |needle: &str| {
+            frame
+                .pools
+                .text_runs
+                .iter()
+                .any(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+        };
+        assert!(!has("off-left"), "off-view left zone label leaked");
+        assert!(!has("off-right"), "off-view right zone label leaked");
+        assert!(has("partial"), "partially visible zone label missing");
+        Ok(())
     }
 }

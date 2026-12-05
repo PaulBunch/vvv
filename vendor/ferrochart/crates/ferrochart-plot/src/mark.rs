@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `RuleLabelPlace` and the `label_place` field to `RuleOptions`.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Marks: the graphical elements of a plot (lines, areas, scatter, bars,
 //! waterfalls, cells), their options, data and validation, plus rules and
 //! labels.
@@ -223,6 +231,16 @@ impl Default for MarkOptions {
     }
 }
 
+/// Where a rule's label is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuleLabelPlace {
+    /// On the rule's axis, outside the plot.
+    #[default]
+    Axis,
+    /// Inside the plot, pressed to the graph side of the rule's axis.
+    Inside,
+}
+
 /// A line across the plot at a value, or a shaded band between two values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleOptions {
@@ -243,6 +261,8 @@ pub struct RuleOptions {
     /// The label sits on a box of the rule color (otherwise it is written in
     /// the rule color).
     pub label_bg: bool,
+    /// Where the label is drawn.
+    pub label_place: RuleLabelPlace,
 }
 
 impl Default for RuleOptions {
@@ -256,6 +276,7 @@ impl Default for RuleOptions {
             line_style: LineDash::Dashed,
             label: None,
             label_bg: true,
+            label_place: RuleLabelPlace::Axis,
         }
     }
 }

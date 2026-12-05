@@ -15,5 +15,8 @@ ferrochart-plot.workspace = true
 ferrochart-render-cpu.workspace = true
 ferrochart-render-wgpu.workspace = true
 
+[dev-dependencies]
+ferrochart-core = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

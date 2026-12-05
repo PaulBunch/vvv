@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Inside rule labels do not reserve axis width and do not hide tick labels.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! The `Plot` object: options, public API, layout and frame building.
 //!
 
@@ -19,7 +27,7 @@ use crate::draw::{self, Ctx, Geometry, Scratch};
 use crate::interact::{Interaction, PlotEvent};
 use crate::mark::{
     LabelId, LabelOptions, MarkData, MarkEntry, MarkId, MarkKind, MarkOptions, MarkPoint, RuleId,
-    RuleOptions, validate, validate_categories,
+    RuleLabelPlace, RuleOptions, validate, validate_categories,
 };
 
 /// The [`Geometry`] of a plot from disjoint field borrows (a `&self`
@@ -920,12 +928,16 @@ impl Plot {
             self.category_count(AxisId::Right),
         ];
         let dpr = self.dpr;
-        // Rule labels are written on the axis too: it is as wide as the
+        // Axis labels are written on the axis too: it is as wide as the
         // widest of them, whether or not the rule is in view, so the axis
         // does not jump while panning. A label background reaches half a pad
-        // past the text, inside the pad on each side of the axis.
+        // past the text, inside the pad on each side of the axis. Inside
+        // labels live in the plot and reserve no gutter.
         let mut rule_w = [0.0f32; 2];
         for (_, r) in &self.rules {
+            if r.label_place == RuleLabelPlace::Inside {
+                continue;
+            }
             let Some(t) = r.label.as_deref().filter(|t| !t.is_empty()) else {
                 continue;
             };
@@ -1299,6 +1311,9 @@ fn rule_label_near(
     font: FontStyleRef,
 ) -> bool {
     rules.iter().any(|(_, r)| {
+        if r.label_place == RuleLabelPlace::Inside {
+            return false;
+        }
         let Some(t) = r.label.as_deref().filter(|t| !t.is_empty() && r.axis == id) else {
             return false;
         };

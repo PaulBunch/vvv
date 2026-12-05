@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Rule labels can be drawn inside the plot.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Marks, rules and labels turned into immediate frame primitives.
 //!
 
@@ -11,7 +19,7 @@ use ferrochart_core::theme::Theme;
 
 use crate::axis::{Axis, AxisId, PxMap};
 use crate::color::contrast;
-use crate::mark::{LabelOptions, MarkEntry, MarkKind, RuleOptions};
+use crate::mark::{LabelOptions, MarkEntry, MarkKind, RuleLabelPlace, RuleOptions};
 use crate::shapes;
 
 /// Pixel coordinates are clamped to ±`FAR` before the f32 conversion: far
@@ -436,7 +444,7 @@ pub(crate) fn rule(ctx: &Ctx<'_>, r: &RuleOptions, b: &mut FrameBuilder<'_>) {
     }
 }
 
-/// The label of rule `r` on its axis (outside the plot clip).
+/// The label of rule `r`: on its axis or inside the plot.
 pub(crate) fn rule_label(ctx: &Ctx<'_>, r: &RuleOptions, b: &mut FrameBuilder<'_>) {
     let Some(text) = r.label.as_deref().filter(|t| !t.is_empty()) else {
         return;
@@ -457,6 +465,10 @@ pub(crate) fn rule_label(ctx: &Ctx<'_>, r: &RuleOptions, b: &mut FrameBuilder<'_
             padding: Px((ctx.pad * 0.5).round()),
         }),
     };
+    if r.label_place == RuleLabelPlace::Inside {
+        rule_label_inside(ctx, r, text, &label, b);
+        return;
+    }
     match r.axis {
         AxisId::X => {
             if p >= plot.x && p <= plot.right() {
@@ -488,6 +500,101 @@ pub(crate) fn rule_label(ctx: &Ctx<'_>, r: &RuleOptions, b: &mut FrameBuilder<'_
                 );
             }
         }
+    }
+}
+
+/// A label pressed to the graph side of the rule's axis, inside the plot.
+fn rule_label_inside(
+    ctx: &Ctx<'_>,
+    r: &RuleOptions,
+    text: &str,
+    label: &dyn Fn(TextAlign) -> Label,
+    b: &mut FrameBuilder<'_>,
+) {
+    let plot = ctx.plot;
+    // Same inset as the label background, so the plate touches the plot edge.
+    let pad = (ctx.pad * 0.5).round();
+    let half_h = ctx.line_h * 0.5;
+    let width = text_width(ctx.text, text, ctx.font);
+    let a = ctx.axis(r.axis);
+    let p = clamp_px(a.to_px(r.value));
+    match r.axis {
+        AxisId::X => {
+            if let Some(to) = r.to {
+                // Bands: top-left inside; a band too narrow to hold the label
+                // centres it over the band at the same top row.
+                let q = clamp_px(a.to_px(to));
+                let (left, right) = (p.min(q), p.max(q));
+                // Sticky like a line label: shown while any part of the band
+                // is in view, gone once the whole band has left it.
+                if right < plot.x || left > plot.right() {
+                    return;
+                }
+                let fits = width + 2.0 * pad <= right - left;
+                let (desired, align) = if fits {
+                    (left + pad, TextAlign::Left)
+                } else {
+                    ((left + right) * 0.5, TextAlign::Center)
+                };
+                let x = inside_x(plot, width, pad, desired, align);
+                let y = plot.y + pad + half_h;
+                b.text(PointPx { x, y }, text, label(align));
+            } else if p >= plot.x - pad && p <= plot.right() + pad {
+                // Vertical rules: bottom edge, centred on the line.
+                let x = inside_x(plot, width, pad, p, TextAlign::Center);
+                let y = plot.bottom() - pad - half_h;
+                b.text(PointPx { x, y }, text, label(TextAlign::Center));
+            }
+        }
+        AxisId::Left => {
+            if p >= plot.y - pad && p <= plot.bottom() + pad {
+                let y = inside_y(plot, half_h, pad, p);
+                b.text(PointPx { x: plot.x + pad, y }, text, label(TextAlign::Left));
+            }
+        }
+        AxisId::Right => {
+            if p >= plot.y - pad && p <= plot.bottom() + pad {
+                let y = inside_y(plot, half_h, pad, p);
+                b.text(
+                    PointPx {
+                        x: plot.right() - pad,
+                        y,
+                    },
+                    text,
+                    label(TextAlign::Right),
+                );
+            }
+        }
+    }
+}
+
+/// Clamps a label anchor so the text (and its background) stays inside.
+fn inside_x(plot: RectPx, width: f32, pad: f32, desired: f32, align: TextAlign) -> f32 {
+    let (lo, hi) = match align {
+        TextAlign::Left => (plot.x + pad, plot.right() - pad - width),
+        TextAlign::Center => (plot.x + pad + width * 0.5, plot.right() - pad - width * 0.5),
+        TextAlign::Right => (plot.x + pad + width, plot.right() - pad),
+    };
+    clamp_anchor(desired, lo, hi)
+}
+
+/// Clamps a label's vertical centre so it stays inside the plot.
+fn inside_y(plot: RectPx, half_h: f32, pad: f32, desired: f32) -> f32 {
+    let lo = plot.y + pad + half_h;
+    let hi = plot.bottom() - pad - half_h;
+    clamp_anchor(desired, lo, hi)
+}
+
+/// `v` limited to `lo..=hi`, tolerating an inverted range in a tiny plot.
+fn clamp_anchor(v: f32, lo: f32, hi: f32) -> f32 {
+    if lo > hi {
+        (lo + hi) * 0.5
+    } else if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
     }
 }
 
