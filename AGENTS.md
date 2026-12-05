@@ -115,7 +115,7 @@ If Cargo or rustc fails with corrupted build metadata (`stream did not contain v
 - Code, comments, CLI messages, and user-visible strings stay in English.
 - Write commit messages in English following the **Conventional Commits** specification (`<type>(<scope>): <summary>`).
   - Prefer short, lowercase scopes matching the affected crate or subsystem (e.g., `core`, `chart`, `ui`, `app`, `csv`, `command`, `scripts`, `vendor`, `workspace`, `docs`, `license`), or omit the scope for cross-cutting changes.
-  - For non-trivial commits, include a concise bulleted body summarizing the concrete changes (`- ...`).
+  - For non-trivial commits, include a concise bulleted body summarizing the concrete changes (`- ...`). Start each bullet with a capital letter and omit trailing periods (e.g., `- Add headless screenshot helper script`).
   - Separate the subject and body with exactly one blank line. Keep body bullets consecutive with no blank lines between them.
 - Core documentation (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`, etc.) is in English; secondary/research docs (`docs/*.ru.md`) may remain in Russian with clear `(RU)` links.
 - Reply to the user in the same language as their prompt.
