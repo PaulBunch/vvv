@@ -6,6 +6,7 @@
 pub mod app;
 mod paint;
 pub mod prompt;
+pub mod theme;
 
 pub use app::{VvvApp, launch_gui};
 pub use prompt::{CommandPrompt, availability, filter_candidates};

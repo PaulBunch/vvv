@@ -17,6 +17,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
+use vvv_chart::theme::DARK;
 use vvv_chart::{Backend, ChartRenderer};
 use vvv_core::CoreState;
 use vvv_core::command::CommandSpec;
@@ -24,10 +25,11 @@ use vvv_core::command::CommandSpec;
 use crate::UiError;
 use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
+use crate::theme;
 
 /// Height of the bottom panel, in points. Kept constant between idle and
 /// command modes so the chart never jumps.
-const BOTTOM_HEIGHT: f32 = 30.0;
+const BOTTOM_HEIGHT: f32 = theme::CHROME_HEIGHT;
 
 /// Inputs the cached chart texture was rendered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,7 @@ impl VvvApp {
     /// Creates the application with an empty domain state.
     #[must_use]
     pub fn new(cc: &eframe::CreationContext<'_>, core: CoreState) -> Self {
+        theme::apply(&cc.egui_ctx);
         let (renderer, gpu_blit) = if let Some(state) = cc.wgpu_render_state.as_ref() {
             (
                 ChartRenderer::with_wgpu(
@@ -136,6 +139,16 @@ impl VvvApp {
 
         let panel = egui::Panel::bottom("vvv-bottom")
             .exact_size(BOTTOM_HEIGHT)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::color(DARK.chrome))
+                    .inner_margin(egui::Margin {
+                        left: 10,
+                        right: 10,
+                        top: 0,
+                        bottom: 0,
+                    }),
+            )
             .show(ui, |ui| {
                 if self.prompt.is_active() {
                     self.command_line(ui);
@@ -143,6 +156,11 @@ impl VvvApp {
                     self.status_bar(ui);
                 }
             });
+        ui.painter().hline(
+            panel.response.rect.x_range(),
+            panel.response.rect.top(),
+            egui::Stroke::new(1.0, theme::color(DARK.border_subtle)),
+        );
 
         if !self.prompt.is_active() {
             self.handle_idle_clipboard(ctx, panel.response.rect);
@@ -188,25 +206,51 @@ impl VvvApp {
         } else {
             self.status.replace('\n', " | ")
         };
+        let width = ui.available_width();
+        let message_width = (width * 0.32).max(0.0);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_sized(
+                [message_width, 20.0],
+                egui::Label::new(
+                    egui::RichText::new(message)
+                        .font(theme::meta_font())
+                        .color(theme::color(DARK.text_secondary)),
+                )
+                .truncate(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(context_text(&self.core)).truncate());
-                ui.add_space(12.0);
-                ui.add(egui::Label::new(message).truncate());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(context_text(&self.core))
+                            .font(theme::meta_font())
+                            .color(theme::color(DARK.text_muted)),
+                    )
+                    .truncate(),
+                );
             });
         });
     }
 
     fn command_line(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(":").monospace().strong());
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                egui::RichText::new(":")
+                    .font(theme::ui_font())
+                    .color(theme::color(DARK.text_muted)),
+            );
             let mut line = self.prompt.input().to_string();
             let width = ui.available_width();
             let response = ui.add_sized(
                 [width, 20.0],
                 egui::TextEdit::singleline(&mut line)
                     .id(command_input_id())
-                    .lock_focus(true),
+                    .lock_focus(true)
+                    .font(theme::ui_font())
+                    .text_color(theme::color(DARK.text_primary))
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO),
             );
             if line != self.prompt.input() {
                 self.prompt.set_input(&line);
@@ -217,39 +261,41 @@ impl VvvApp {
     }
 
     fn chart_panel(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            let rect = ui.max_rect();
-            let pixels_per_point = ui.ctx().pixels_per_point();
-            let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
-            let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(theme::color(DARK.canvas)))
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                let pixels_per_point = ui.ctx().pixels_per_point();
+                let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
+                let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
 
-            self.update_chart(ui.ctx(), rect, width, height);
+                self.update_chart(ui.ctx(), rect, width, height);
 
-            let mut painted = false;
-            if self.renderer.backend() == Backend::Wgpu
-                && let Some(blit) = self.gpu_blit.as_mut()
-                && let Some(paint) = blit.paint(&self.renderer)
-            {
-                ui.painter()
-                    .add(egui_wgpu::Callback::new_paint_callback(rect, paint));
-                painted = true;
-            }
-            if !painted && let Some(texture) = &self.texture {
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                ui.painter()
-                    .image(texture.id(), rect, uv, egui::Color32::WHITE);
-            }
+                let mut painted = false;
+                if self.renderer.backend() == Backend::Wgpu
+                    && let Some(blit) = self.gpu_blit.as_mut()
+                    && let Some(paint) = blit.paint(&self.renderer)
+                {
+                    ui.painter()
+                        .add(egui_wgpu::Callback::new_paint_callback(rect, paint));
+                    painted = true;
+                }
+                if !painted && let Some(texture) = &self.texture {
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    ui.painter()
+                        .image(texture.id(), rect, uv, egui::Color32::WHITE);
+                }
 
-            if self.core.point_count() == 0 {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "No dataset loaded - press : to open a CSV",
-                    egui::FontId::proportional(16.0),
-                    ui.visuals().text_color(),
-                );
-            }
-        });
+                if self.core.point_count() == 0 {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "No dataset loaded - press : to open a CSV",
+                        theme::ui_font(),
+                        theme::color(DARK.text_secondary),
+                    );
+                }
+            });
     }
 
     /// Synchronizes the desired core viewport, forwards input, renders when
@@ -403,16 +449,14 @@ impl VvvApp {
         let candidates = self.prompt.candidates();
         let selected = self.prompt.selected_index();
         let highlighted = self.prompt.highlighted();
-        let width = (ctx.content_rect().width() - 24.0).clamp(240.0, 720.0);
+        let width = ctx.content_rect().width();
 
         egui::Area::new(egui::Id::unique("vvv-command-overlay"))
             .order(egui::Order::Foreground)
-            .anchor(
-                egui::Align2::LEFT_BOTTOM,
-                egui::vec2(12.0, -(BOTTOM_HEIGHT + 8.0)),
-            )
+            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0.0, -BOTTOM_HEIGHT))
             .show(ctx, |ui| {
                 ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 if let Some(spec) = highlighted {
                     self.level2_card(ui, spec, width);
                 }
@@ -421,28 +465,66 @@ impl VvvApp {
     }
 
     fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
-        egui::Frame::NONE
-            .fill(ui.visuals().extreme_bg_color)
-            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.set_min_width(width - 16.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(spec.name).strong());
-                    ui.label(egui::RichText::new(spec.category.label()).weak());
+        let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
+        ui.scope(|ui| {
+            ui.set_max_width(card_width);
+            egui::Frame::NONE
+                .fill(theme::color(DARK.raised))
+                .stroke(egui::Stroke::new(1.0, theme::color(DARK.border_strong)))
+                .inner_margin(egui::Margin::same(20))
+                .show(ui, |ui| {
+                    ui.set_width((card_width - 40.0).max(0.0));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(
+                            egui::RichText::new(spec.name)
+                                .font(theme::ui_font())
+                                .strong()
+                                .color(theme::color(DARK.text_primary)),
+                        );
+                        ui.label(
+                            egui::RichText::new(spec.category.label())
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.text_muted)),
+                        );
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(spec.summary)
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.text_secondary)),
+                        )
+                        .wrap(),
+                    );
+                    ui.label(
+                        egui::RichText::new(spec.syntax)
+                            .font(theme::ui_font())
+                            .color(theme::color(DARK.text_primary)),
+                    );
+                    if !spec.aliases.is_empty() {
+                        ui.label(
+                            egui::RichText::new(format!("aliases: {}", spec.aliases.join(", ")))
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.text_muted)),
+                        );
+                    }
+                    if spec.syntax.contains("label=") {
+                        ui.label(
+                            egui::RichText::new("options: label=<text>")
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.text_muted)),
+                        );
+                    }
+                    if let Some(reason) = crate::prompt::availability(spec, &self.core) {
+                        ui.label(
+                            egui::RichText::new(format!("unavailable: {reason}"))
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.warn)),
+                        );
+                    }
                 });
-                ui.label(spec.summary);
-                ui.label(egui::RichText::new(spec.syntax).monospace());
-                if !spec.aliases.is_empty() {
-                    ui.label(format!("aliases: {}", spec.aliases.join(", ")));
-                }
-                if spec.syntax.contains("label=") {
-                    ui.label("options: label=<text>");
-                }
-                if let Some(reason) = crate::prompt::availability(spec, &self.core) {
-                    ui.colored_label(ui.visuals().warn_fg_color, format!("unavailable: {reason}"));
-                }
-            });
+        });
     }
 
     fn level1_grid(
@@ -452,37 +534,88 @@ impl VvvApp {
         selected: usize,
         width: f32,
     ) {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_min_width(width - 16.0);
-            if candidates.is_empty() {
-                ui.label(egui::RichText::new("no matching commands").weak());
-                return;
-            }
+        egui::Frame::NONE
+            .fill(theme::color(DARK.chrome))
+            .stroke(egui::Stroke::new(1.0, theme::color(DARK.border_subtle)))
+            .show(ui, |ui| {
+                ui.set_width(width);
+                if candidates.is_empty() {
+                    ui.add_sized(
+                        [width, 20.0],
+                        egui::Label::new(
+                            egui::RichText::new("no matching commands")
+                                .font(theme::ui_font())
+                                .color(theme::color(DARK.text_muted)),
+                        ),
+                    );
+                    return;
+                }
 
-            let columns = ((width / 160.0).floor() as usize).clamp(1, 6);
-            egui::ScrollArea::vertical()
-                .max_height(180.0)
-                .show(ui, |ui| {
-                    egui::Grid::new("vvv-candidates")
-                        .num_columns(columns)
-                        .spacing(egui::vec2(16.0, 4.0))
-                        .show(ui, |ui| {
-                            for (index, spec) in candidates.iter().enumerate() {
-                                let dimmed =
-                                    crate::prompt::availability(spec, &self.core).is_some();
-                                let mut text = egui::RichText::new(spec.name);
-                                if dimmed {
-                                    text = text.weak();
+                egui::ScrollArea::vertical()
+                    .max_height(200.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let available = ui.available_width();
+                        let columns = candidate_columns(available);
+                        let column_width = available / columns as f32;
+                        let rows = candidates.len().div_ceil(columns);
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                        for row in 0..rows {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                for column in 0..columns {
+                                    let index = column * rows + row;
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(column_width, 20.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let Some(spec) = candidates.get(index) else {
+                                        continue;
+                                    };
+                                    let dimmed =
+                                        crate::prompt::availability(spec, &self.core).is_some();
+                                    let selected = index == selected;
+                                    if selected {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            egui::CornerRadius::ZERO,
+                                            theme::color(DARK.selection),
+                                        );
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_size(
+                                                rect.left_top(),
+                                                egui::vec2(2.0, rect.height()),
+                                            ),
+                                            egui::CornerRadius::ZERO,
+                                            theme::color(DARK.focus),
+                                        );
+                                    }
+                                    let color = if selected {
+                                        DARK.text_primary
+                                    } else if dimmed {
+                                        DARK.text_muted
+                                    } else {
+                                        DARK.text_secondary
+                                    };
+                                    ui.painter().with_clip_rect(rect).text(
+                                        rect.left_center() + egui::vec2(4.0, 0.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        spec.name,
+                                        theme::ui_font(),
+                                        theme::color(color),
+                                    );
                                 }
-                                let _ = ui.selectable_label(index == selected, text);
-                                if (index + 1) % columns == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
-        });
+                            });
+                        }
+                    });
+            });
     }
+}
+
+/// Equal columns that fill the window without a partial column.
+fn candidate_columns(width: f32) -> usize {
+    (width / 320.0).ceil().max(1.0) as usize
 }
 
 impl eframe::App for VvvApp {
@@ -795,9 +928,11 @@ impl CommandKeys {
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)),
             enter: ctx
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)),
-            tab: ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)),
+            // `consume_key` ignores extra Shift/Alt, so the specific
+            // Shift+Tab binding must be consumed before plain Tab.
             shift_tab: ctx
                 .input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)),
+            tab: ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)),
             ctrl_n: ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::N)),
             ctrl_p: ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::P)),
             up: ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)),
@@ -1327,5 +1462,69 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, InputEvent::PointerMove { .. }))
         );
+    }
+
+    #[test]
+    fn shift_tab_is_not_consumed_as_plain_tab() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut keys = None;
+        let mut output = ctx.run_ui(raw, |ui| {
+            keys = Some(CommandKeys::read(ui.ctx()));
+        });
+        output.textures_delta.clear();
+        let keys = keys.expect("keys");
+        assert!(keys.shift_tab);
+        assert!(!keys.tab);
+    }
+
+    #[test]
+    fn candidate_columns_fill_the_window_without_a_partial_column() {
+        assert_eq!(candidate_columns(959.0), 3);
+        assert_eq!(candidate_columns(1568.0), 5);
+        assert_eq!(candidate_columns(1920.0), 6);
+        assert_eq!(candidate_columns(2560.0), 8);
+        assert_eq!(candidate_columns(320.0), 1);
+    }
+
+    #[test]
+    fn command_bar_renders_level_1_and_level_2() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        app.prompt.activate();
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        let mut level_1 = ctx.run_ui(raw(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.bottom_panel(ui, &ctx);
+            app.command_overlay(&ctx);
+        });
+        level_1.textures_delta.clear();
+        assert!(app.prompt.highlighted().is_none());
+
+        app.prompt.cycle_next();
+        assert!(app.prompt.highlighted().is_some());
+        let mut level_2 = ctx.run_ui(raw(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.bottom_panel(ui, &ctx);
+            app.command_overlay(&ctx);
+        });
+        level_2.textures_delta.clear();
     }
 }
