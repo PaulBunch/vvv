@@ -12,15 +12,29 @@ use ferrochart_core::geom::Rgba;
 use vvv_chart::theme::DARK;
 
 /// Primary UI text: command input, Level-1 and Level-2.
-pub const TEXT_UI: f32 = 15.0;
+pub const TEXT_UI: f32 = 13.0;
 /// Secondary text: status bar, chart axis, numeric readouts.
 pub const TEXT_META: f32 = 12.0;
 /// Provenance tag.
 pub const TEXT_TAG: f32 = 10.0;
+/// Command-bar line height: between Helix `20/15` and Zed `33/14`.
+pub const ROW_UI: f32 = 24.0;
+/// Level-2 text line height, so wrapped descriptions stay readable.
+pub const LINE_UI: f32 = 20.0;
 /// Stable status/command bar height.
 pub const CHROME_HEIGHT: f32 = 30.0;
 /// Status/command bar horizontal inset.
 pub const CHROME_INSET_X: f32 = 10.0;
+/// Left inset inside a Level-1 candidate cell.
+pub const CANDIDATE_INSET_X: f32 = 12.0;
+/// Maximum visible Level-1 rows.
+pub const CANDIDATE_ROWS: usize = 10;
+/// Chart breathing room from the panel edges.
+pub const CHART_INSET: f32 = 8.0;
+/// Group gap in the status bar.
+pub const STATUS_GAP: f32 = 24.0;
+/// Level-2 card padding.
+pub const LEVEL2_PADDING: f32 = 12.0;
 /// Primary accent radius; `0`, `2`, `4` (and possibly `6`) are compared live.
 pub const ACCENT_RADIUS: u8 = 2;
 /// Level-2 maximum width: 54 em at the primary text size.

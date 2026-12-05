@@ -77,7 +77,9 @@ pub struct CommandPrompt {
     input: String,
     history: Vec<String>,
     history_index: Option<usize>,
-    selected: usize,
+    /// `None` until the user navigates the list, so no row is highlighted
+    /// merely because the prompt opened or the input changed.
+    selected: Option<usize>,
     /// Snapshot of the candidate list while `Tab` cycling is in progress. The
     /// snapshot keeps the popup stable even though every substitution changes
     /// the filter input. Any text edit clears it.
@@ -106,7 +108,7 @@ impl CommandPrompt {
         self.active = true;
         self.input.clear();
         self.history_index = None;
-        self.selected = 0;
+        self.selected = None;
         self.completion = None;
         self.details = false;
     }
@@ -116,7 +118,7 @@ impl CommandPrompt {
         self.active = false;
         self.input.clear();
         self.history_index = None;
-        self.selected = 0;
+        self.selected = None;
         self.completion = None;
         self.details = false;
     }
@@ -131,7 +133,7 @@ impl CommandPrompt {
     pub fn set_input(&mut self, input: impl Into<String>) {
         self.input = input.into();
         self.history_index = None;
-        self.selected = 0;
+        self.selected = None;
         self.completion = None;
         self.details = false;
     }
@@ -141,7 +143,7 @@ impl CommandPrompt {
         if self.active && !ch.is_control() {
             self.input.push(ch);
             self.history_index = None;
-            self.selected = 0;
+            self.selected = None;
             self.completion = None;
             self.details = false;
         }
@@ -159,7 +161,7 @@ impl CommandPrompt {
             let single_line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
             self.input.push_str(&single_line);
             self.history_index = None;
-            self.selected = 0;
+            self.selected = None;
             self.completion = None;
             self.details = false;
         }
@@ -173,7 +175,7 @@ impl CommandPrompt {
         if self.active {
             self.input.pop();
             self.history_index = None;
-            self.selected = 0;
+            self.selected = None;
             self.completion = None;
             self.details = false;
         }
@@ -188,9 +190,9 @@ impl CommandPrompt {
         }
     }
 
-    /// Index of the highlighted candidate.
+    /// Index of the highlighted candidate, or `None` before navigation.
     #[must_use]
-    pub fn selected_index(&self) -> usize {
+    pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
 
@@ -198,7 +200,7 @@ impl CommandPrompt {
     pub fn select_next(&mut self) {
         let count = self.candidates().len();
         if count > 0 {
-            self.selected = (self.selected + 1) % count;
+            self.selected = Some(self.selected.map_or(0, |index| (index + 1) % count));
         }
     }
 
@@ -206,14 +208,18 @@ impl CommandPrompt {
     pub fn select_previous(&mut self) {
         let count = self.candidates().len();
         if count > 0 {
-            self.selected = (self.selected + count - 1) % count;
+            self.selected = Some(
+                self.selected
+                    .map_or(count - 1, |index| (index + count - 1) % count),
+            );
         }
     }
 
     /// The highlighted candidate.
     #[must_use]
     pub fn selected_candidate(&self) -> Option<&'static CommandSpec> {
-        self.candidates().get(self.selected).copied()
+        self.selected
+            .and_then(|index| self.candidates().get(index).copied())
     }
 
     /// Selects the next candidate and substitutes its canonical name into the
@@ -227,9 +233,9 @@ impl CommandPrompt {
             return;
         }
         if self.completion.is_some() {
-            self.selected = (self.selected + 1) % list.len();
+            self.selected = Some(self.selected.map_or(0, |index| (index + 1) % list.len()));
         } else {
-            self.selected = 0;
+            self.selected = Some(0);
             self.completion = Some(list);
         }
         self.apply_selected();
@@ -247,9 +253,11 @@ impl CommandPrompt {
             return;
         }
         if self.completion.is_some() {
-            self.selected = (self.selected + list.len() - 1) % list.len();
+            self.selected = Some(self.selected.map_or(list.len() - 1, |index| {
+                (index + list.len() - 1) % list.len()
+            }));
         } else {
-            self.selected = list.len() - 1;
+            self.selected = Some(list.len() - 1);
             self.completion = Some(list);
         }
         self.apply_selected();
@@ -319,7 +327,7 @@ impl CommandPrompt {
         };
         self.history_index = Some(index);
         self.input.clone_from(&self.history[index]);
-        self.selected = 0;
+        self.selected = None;
         self.completion = None;
         self.details = false;
         Some(&self.input)
@@ -331,14 +339,14 @@ impl CommandPrompt {
         if current + 1 < self.history.len() {
             self.history_index = Some(current + 1);
             self.input.clone_from(&self.history[current + 1]);
-            self.selected = 0;
+            self.selected = None;
             self.completion = None;
             self.details = false;
             Some(&self.input)
         } else {
             self.history_index = None;
             self.input.clear();
-            self.selected = 0;
+            self.selected = None;
             self.completion = None;
             self.details = false;
             None
@@ -409,11 +417,26 @@ mod tests {
         prompt.set_input("o");
         let count = prompt.candidates().len();
         assert!(count > 1);
-        assert_eq!(prompt.selected_index(), 0);
-        prompt.select_previous();
-        assert_eq!(prompt.selected_index(), count - 1);
+        assert_eq!(prompt.selected_index(), None);
         prompt.select_next();
-        assert_eq!(prompt.selected_index(), 0);
+        assert_eq!(prompt.selected_index(), Some(0));
+        prompt.select_previous();
+        assert_eq!(prompt.selected_index(), Some(count - 1));
+        prompt.select_next();
+        assert_eq!(prompt.selected_index(), Some(0));
+    }
+
+    #[test]
+    fn nothing_is_highlighted_until_navigation() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        assert_eq!(prompt.selected_index(), None);
+        prompt.set_input("o");
+        assert_eq!(prompt.selected_index(), None);
+        prompt.cycle_next();
+        assert_eq!(prompt.selected_index(), Some(0));
+        prompt.insert_char(' ');
+        assert_eq!(prompt.selected_index(), None);
     }
 
     #[test]

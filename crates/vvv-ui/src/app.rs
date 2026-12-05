@@ -201,70 +201,88 @@ impl VvvApp {
     }
 
     fn status_bar(&self, ui: &mut egui::Ui) {
-        let message = if self.status.is_empty() {
-            "ready".to_string()
+        // Dataset name, a short outcome, and compact stats. The full path and
+        // ranges stay in the `Ctrl+C` clipboard text.
+        let dataset = dataset_name(&self.core);
+        let message = display_status(&self.status);
+        let stats = status_stats(&self.core);
+        let message_color = if message.starts_with("error") {
+            DARK.danger
         } else {
-            self.status.replace('\n', " | ")
+            DARK.text_secondary
         };
-        let width = ui.available_width();
-        let message_width = (width * 0.32).max(0.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_sized(
-                [message_width, 20.0],
-                egui::Label::new(
-                    egui::RichText::new(message)
+        let size = ui.available_size();
+        ui.allocate_ui_with_layout(
+            size,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add(egui::Label::new(
+                    egui::RichText::new(stats)
                         .font(theme::meta_font())
-                        .color(theme::color(DARK.text_secondary)),
-                )
-                .truncate(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(context_text(&self.core))
+                        .color(theme::color(DARK.text_muted)),
+                ));
+                ui.add_space(theme::STATUS_GAP);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(dataset)
                             .font(theme::meta_font())
-                            .color(theme::color(DARK.text_muted)),
-                    )
-                    .truncate(),
-                );
-            });
-        });
+                            .color(theme::color(DARK.text_secondary)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
+                    if !message.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(message)
+                                    .font(theme::meta_font())
+                                    .color(theme::color(message_color)),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+            },
+        );
     }
 
     fn command_line(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(
-                egui::RichText::new(":")
-                    .font(theme::ui_font())
-                    .color(theme::color(DARK.text_muted)),
-            );
-            let mut line = self.prompt.input().to_string();
-            let width = ui.available_width();
-            let response = ui.add_sized(
-                [width, 20.0],
-                egui::TextEdit::singleline(&mut line)
-                    .id(command_input_id())
-                    .lock_focus(true)
-                    .font(theme::ui_font())
-                    .text_color(theme::color(DARK.text_primary))
-                    .frame(egui::Frame::NONE)
-                    .margin(egui::Margin::ZERO),
-            );
-            if line != self.prompt.input() {
-                self.prompt.set_input(&line);
-            }
-            // Keep keyboard focus in the command line while it is open.
-            response.request_focus();
-        });
+        let size = ui.available_size();
+        ui.allocate_ui_with_layout(
+            size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(
+                    egui::RichText::new(":")
+                        .font(theme::ui_font())
+                        .color(theme::color(DARK.text_muted)),
+                );
+                let mut line = self.prompt.input().to_string();
+                let width = ui.available_width();
+                let response = ui.add_sized(
+                    [width, theme::ROW_UI],
+                    egui::TextEdit::singleline(&mut line)
+                        .id(command_input_id())
+                        .lock_focus(true)
+                        .font(theme::ui_font())
+                        .text_color(theme::color(DARK.text_primary))
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::ZERO),
+                );
+                if line != self.prompt.input() {
+                    self.prompt.set_input(&line);
+                }
+                // Keep keyboard focus in the command line while it is open.
+                response.request_focus();
+            },
+        );
     }
 
     fn chart_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::color(DARK.canvas)))
             .show(ui, |ui| {
-                let rect = ui.max_rect();
+                let rect = ui.max_rect().shrink(theme::CHART_INSET);
                 let pixels_per_point = ui.ctx().pixels_per_point();
                 let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
                 let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
@@ -466,62 +484,49 @@ impl VvvApp {
 
     fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
         let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
+        let padding = theme::LEVEL2_PADDING;
         ui.scope(|ui| {
             ui.set_max_width(card_width);
             egui::Frame::NONE
                 .fill(theme::color(DARK.raised))
                 .stroke(egui::Stroke::new(1.0, theme::color(DARK.border_strong)))
-                .inner_margin(egui::Margin::same(20))
+                .inner_margin(egui::Margin::same(padding as i8))
                 .show(ui, |ui| {
-                    ui.set_width((card_width - 40.0).max(0.0));
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.set_width((card_width - 2.0 * padding).max(0.0));
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(
-                            egui::RichText::new(spec.name)
-                                .font(theme::ui_font())
-                                .strong()
-                                .color(theme::color(DARK.text_primary)),
-                        );
-                        ui.label(
-                            egui::RichText::new(spec.category.label())
-                                .font(theme::ui_font())
-                                .color(theme::color(DARK.text_muted)),
-                        );
+                        ui.label(level2_text(spec.name, theme::color(DARK.text_primary)).strong());
+                        ui.label(level2_text(
+                            spec.category.label(),
+                            theme::color(DARK.text_muted),
+                        ));
                     });
                     ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(spec.summary)
-                                .font(theme::ui_font())
-                                .color(theme::color(DARK.text_secondary)),
-                        )
+                        egui::Label::new(level2_text(
+                            spec.summary,
+                            theme::color(DARK.text_secondary),
+                        ))
                         .wrap(),
                     );
-                    ui.label(
-                        egui::RichText::new(spec.syntax)
-                            .font(theme::ui_font())
-                            .color(theme::color(DARK.text_primary)),
-                    );
+                    ui.label(level2_text(spec.syntax, theme::color(DARK.text_primary)));
                     if !spec.aliases.is_empty() {
-                        ui.label(
-                            egui::RichText::new(format!("aliases: {}", spec.aliases.join(", ")))
-                                .font(theme::ui_font())
-                                .color(theme::color(DARK.text_muted)),
-                        );
+                        ui.label(level2_text(
+                            format!("aliases: {}", spec.aliases.join(", ")),
+                            theme::color(DARK.text_muted),
+                        ));
                     }
                     if spec.syntax.contains("label=") {
-                        ui.label(
-                            egui::RichText::new("options: label=<text>")
-                                .font(theme::ui_font())
-                                .color(theme::color(DARK.text_muted)),
-                        );
+                        ui.label(level2_text(
+                            "options: label=<text>",
+                            theme::color(DARK.text_muted),
+                        ));
                     }
                     if let Some(reason) = crate::prompt::availability(spec, &self.core) {
-                        ui.label(
-                            egui::RichText::new(format!("unavailable: {reason}"))
-                                .font(theme::ui_font())
-                                .color(theme::color(DARK.warn)),
-                        );
+                        ui.label(level2_text(
+                            format!("unavailable: {reason}"),
+                            theme::color(DARK.warn),
+                        ));
                     }
                 });
         });
@@ -531,7 +536,7 @@ impl VvvApp {
         &self,
         ui: &mut egui::Ui,
         candidates: &[&'static CommandSpec],
-        selected: usize,
+        selected: Option<usize>,
         width: f32,
     ) {
         egui::Frame::NONE
@@ -541,7 +546,7 @@ impl VvvApp {
                 ui.set_width(width);
                 if candidates.is_empty() {
                     ui.add_sized(
-                        [width, 20.0],
+                        [width, theme::ROW_UI],
                         egui::Label::new(
                             egui::RichText::new("no matching commands")
                                 .font(theme::ui_font())
@@ -552,7 +557,7 @@ impl VvvApp {
                 }
 
                 egui::ScrollArea::vertical()
-                    .max_height(200.0)
+                    .max_height(theme::ROW_UI * theme::CANDIDATE_ROWS as f32)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let available = ui.available_width();
@@ -567,7 +572,7 @@ impl VvvApp {
                                 for column in 0..columns {
                                     let index = column * rows + row;
                                     let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(column_width, 20.0),
+                                        egui::vec2(column_width, theme::ROW_UI),
                                         egui::Sense::hover(),
                                     );
                                     let Some(spec) = candidates.get(index) else {
@@ -575,22 +580,7 @@ impl VvvApp {
                                     };
                                     let dimmed =
                                         crate::prompt::availability(spec, &self.core).is_some();
-                                    let selected = index == selected;
-                                    if selected {
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            egui::CornerRadius::ZERO,
-                                            theme::color(DARK.selection),
-                                        );
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_min_size(
-                                                rect.left_top(),
-                                                egui::vec2(2.0, rect.height()),
-                                            ),
-                                            egui::CornerRadius::ZERO,
-                                            theme::color(DARK.focus),
-                                        );
-                                    }
+                                    let selected = selected == Some(index);
                                     let color = if selected {
                                         DARK.text_primary
                                     } else if dimmed {
@@ -598,11 +588,36 @@ impl VvvApp {
                                     } else {
                                         DARK.text_secondary
                                     };
-                                    ui.painter().with_clip_rect(rect).text(
-                                        rect.left_center() + egui::vec2(4.0, 0.0),
-                                        egui::Align2::LEFT_CENTER,
-                                        spec.name,
+                                    let galley = ui.painter().layout_no_wrap(
+                                        spec.name.to_owned(),
                                         theme::ui_font(),
+                                        theme::color(color),
+                                    );
+                                    let center_y = rect.center().y;
+                                    let text_pos = egui::pos2(
+                                        rect.left() + theme::CANDIDATE_INSET_X,
+                                        center_y - galley.size().y * 0.5,
+                                    );
+                                    if selected {
+                                        // A text-width frame (Helix) drawn with the
+                                        // one accent radius (Zed) instead of a fill.
+                                        let frame = egui::Rect::from_min_max(
+                                            egui::pos2(text_pos.x - 4.0, center_y - 10.0),
+                                            egui::pos2(
+                                                text_pos.x + galley.size().x + 4.0,
+                                                center_y + 10.0,
+                                            ),
+                                        );
+                                        ui.painter().rect_stroke(
+                                            frame,
+                                            egui::CornerRadius::same(theme::ACCENT_RADIUS),
+                                            egui::Stroke::new(1.0, theme::color(DARK.focus)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    ui.painter().with_clip_rect(rect).galley(
+                                        text_pos,
+                                        galley,
                                         theme::color(color),
                                     );
                                 }
@@ -611,6 +626,14 @@ impl VvvApp {
                     });
             });
     }
+}
+
+/// Level-2 text with the shared line height.
+fn level2_text(text: impl Into<String>, color: egui::Color32) -> egui::RichText {
+    egui::RichText::new(text)
+        .font(theme::ui_font())
+        .line_height(Some(theme::LINE_UI))
+        .color(color)
 }
 
 /// Equal columns that fill the window without a partial column.
@@ -844,7 +867,46 @@ fn apply_line(core: &mut CoreState, status: &mut String, line: &str) -> bool {
     }
 }
 
-/// Compact right-side context for the status bar.
+/// Dataset basename for the status bar; the full path stays in the clipboard.
+fn dataset_name(core: &CoreState) -> String {
+    core.dataset_path()
+        .and_then(|path| path.file_name())
+        .map_or_else(
+            || "no dataset".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+}
+
+/// Short one-line outcome; path-carrying messages keep only the basename.
+fn display_status(status: &str) -> String {
+    let line = status.lines().next().unwrap_or("");
+    if let Some(path) = line.strip_prefix("opened ") {
+        return format!("opened {}", file_name(path));
+    }
+    if let Some(path) = line.strip_prefix("loaded session ") {
+        return format!("loaded {}", file_name(path));
+    }
+    line.to_string()
+}
+
+fn file_name(path: &str) -> &str {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path)
+}
+
+/// Compact right-side statistics for the status bar.
+fn status_stats(core: &CoreState) -> String {
+    let annotations = core.annotations().len();
+    if annotations > 0 {
+        format!("{} pts  {annotations} ann", core.point_count())
+    } else {
+        format!("{} pts", core.point_count())
+    }
+}
+
+/// Full context for the `Ctrl+C` clipboard text.
 fn context_text(core: &CoreState) -> String {
     let dataset = core
         .dataset_path()
@@ -1016,6 +1078,24 @@ mod tests {
         assert!(text.contains("<none>"));
         assert!(text.contains("points 0"));
         assert!(!text.contains("annotations"));
+    }
+
+    #[test]
+    fn status_bar_shows_a_short_dataset_and_outcome() {
+        let core = CoreState::new();
+        assert_eq!(dataset_name(&core), "no dataset");
+        assert_eq!(status_stats(&core), "0 pts");
+        assert_eq!(display_status("opened data/btc.csv"), "opened btc.csv");
+        assert_eq!(
+            display_status("loaded session runs/a.vvvs"),
+            "loaded a.vvvs"
+        );
+        assert_eq!(display_status("error: bad\nsecond"), "error: bad");
+        assert_eq!(display_status(""), "");
+
+        let mut annotated = CoreState::new();
+        let _ = annotated.execute("vline 42");
+        assert_eq!(status_stats(&annotated), "0 pts  1 ann");
     }
 
     #[test]
