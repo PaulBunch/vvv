@@ -88,6 +88,9 @@ pub struct CommandPrompt {
     /// Plain text edits clear it; an exact command or alias match still opens
     /// the card without navigation.
     details: bool,
+    /// The next command-input render should move the caret to the end.
+    /// `Tab`/`Shift+Tab` substitutions and ghost acceptance set it.
+    caret_to_end: bool,
 }
 
 impl CommandPrompt {
@@ -111,6 +114,7 @@ impl CommandPrompt {
         self.selected = None;
         self.completion = None;
         self.details = false;
+        self.caret_to_end = false;
     }
 
     /// Closes the prompt and clears the draft.
@@ -121,6 +125,7 @@ impl CommandPrompt {
         self.selected = None;
         self.completion = None;
         self.details = false;
+        self.caret_to_end = false;
     }
 
     /// The current command line (without the leading `:`).
@@ -136,6 +141,7 @@ impl CommandPrompt {
         self.selected = None;
         self.completion = None;
         self.details = false;
+        self.caret_to_end = false;
     }
 
     /// Appends a printable character while the prompt is open.
@@ -146,6 +152,7 @@ impl CommandPrompt {
             self.selected = None;
             self.completion = None;
             self.details = false;
+            self.caret_to_end = false;
         }
     }
 
@@ -164,6 +171,7 @@ impl CommandPrompt {
             self.selected = None;
             self.completion = None;
             self.details = false;
+            self.caret_to_end = false;
         }
     }
 
@@ -178,6 +186,7 @@ impl CommandPrompt {
             self.selected = None;
             self.completion = None;
             self.details = false;
+            self.caret_to_end = false;
         }
     }
 
@@ -278,6 +287,7 @@ impl CommandPrompt {
             self.input = format!("{} {}", spec.name, rest);
         }
         self.history_index = None;
+        self.caret_to_end = true;
     }
 
     /// The command to describe in the Level-2 card.
@@ -295,6 +305,54 @@ impl CommandPrompt {
             return None;
         }
         find(verb)
+    }
+
+    /// The untyped suffix of the best candidate for the typed verb.
+    ///
+    /// Ghost text follows the canonical name only: an alias prefix such as
+    /// `ca` does not produce a suffix, because appending it would not spell
+    /// the command. No ghost is shown while cycling or after a space, so
+    /// arguments and paste stay untouched.
+    #[must_use]
+    pub fn ghost(&self) -> Option<&'static str> {
+        let spec = self.ghost_spec()?;
+        spec.name
+            .get(self.input.len()..)
+            .filter(|suffix| !suffix.is_empty())
+    }
+
+    /// Completes the typed verb with the ghost suffix.
+    pub fn accept_ghost(&mut self) -> Option<&str> {
+        let spec = self.ghost_spec()?;
+        spec.name
+            .get(self.input.len()..)
+            .filter(|suffix| !suffix.is_empty())?;
+        self.input.clear();
+        self.input.push_str(spec.name);
+        self.history_index = None;
+        self.selected = None;
+        self.completion = None;
+        self.details = false;
+        self.caret_to_end = true;
+        Some(&self.input)
+    }
+
+    /// Whether the next render should put the caret at the end, consuming the
+    /// request.
+    pub fn take_caret_to_end(&mut self) -> bool {
+        std::mem::take(&mut self.caret_to_end)
+    }
+
+    fn ghost_spec(&self) -> Option<&'static CommandSpec> {
+        if !self.active || self.completion.is_some() || self.input.is_empty() {
+            return None;
+        }
+        if self.input.contains(char::is_whitespace) {
+            return None;
+        }
+        let spec = filter_candidates(&self.input).into_iter().next()?;
+        let prefix = spec.name.get(..self.input.len())?;
+        prefix.eq_ignore_ascii_case(&self.input).then_some(spec)
     }
 
     /// Remembers a submitted line in the history (bounded to 100 entries).
@@ -330,6 +388,7 @@ impl CommandPrompt {
         self.selected = None;
         self.completion = None;
         self.details = false;
+        self.caret_to_end = false;
         Some(&self.input)
     }
 
@@ -342,6 +401,7 @@ impl CommandPrompt {
             self.selected = None;
             self.completion = None;
             self.details = false;
+            self.caret_to_end = false;
             Some(&self.input)
         } else {
             self.history_index = None;
@@ -349,6 +409,7 @@ impl CommandPrompt {
             self.selected = None;
             self.completion = None;
             self.details = false;
+            self.caret_to_end = false;
             None
         }
     }
@@ -589,6 +650,58 @@ mod tests {
 
         prompt.set_input("op");
         assert!(prompt.highlighted().is_none());
+    }
+
+    #[test]
+    fn ghost_shows_the_untyped_canonical_suffix() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.set_input("op");
+        assert_eq!(prompt.ghost(), Some("en"));
+
+        prompt.set_input("vli");
+        assert_eq!(prompt.ghost(), Some("ne"));
+
+        // Alias prefixes do not spell the canonical name.
+        prompt.set_input("ca");
+        assert_eq!(prompt.ghost(), None);
+
+        prompt.set_input("open");
+        assert_eq!(prompt.ghost(), None);
+        prompt.set_input("open ");
+        assert_eq!(prompt.ghost(), None);
+    }
+
+    #[test]
+    fn accepting_the_ghost_completes_the_verb() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.set_input("op");
+
+        assert_eq!(prompt.accept_ghost(), Some("open"));
+        assert_eq!(prompt.input(), "open");
+        assert_eq!(prompt.selected_index(), None);
+        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("open"));
+
+        assert_eq!(prompt.accept_ghost(), None);
+        assert_eq!(prompt.input(), "open");
+    }
+
+    #[test]
+    fn tab_and_ghost_request_the_caret_at_the_end() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.cycle_next();
+        assert!(prompt.take_caret_to_end());
+        assert!(!prompt.take_caret_to_end());
+
+        prompt.set_input("op");
+        assert_eq!(prompt.accept_ghost(), Some("open"));
+        assert!(prompt.take_caret_to_end());
+
+        prompt.cycle_next();
+        prompt.insert_char(' ');
+        assert!(!prompt.take_caret_to_end());
     }
 
     #[test]

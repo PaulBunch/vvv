@@ -269,6 +269,25 @@ impl VvvApp {
                 let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ':'));
                 let (prompt_rect, prompt_response) = ui
                     .allocate_exact_size(egui::vec2(advance, theme::ROW_UI), egui::Sense::click());
+
+                // Ghost text is view-only until `Right` accepts it. Requiring
+                // the caret at the end keeps normal arrow-key editing intact.
+                let mut ghost =
+                    if command_caret_at_end(ui.ctx(), self.prompt.input().chars().count()) {
+                        self.prompt.ghost()
+                    } else {
+                        None
+                    };
+                let accepted = ghost.is_some()
+                    && ui.input(|input| input.modifiers.is_none())
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+                    });
+                if accepted {
+                    self.prompt.accept_ghost();
+                    ghost = None;
+                }
+
                 let mut line = self.prompt.input().to_string();
                 let width = ui.available_width();
                 let output = egui::TextEdit::singleline(&mut line)
@@ -285,15 +304,36 @@ impl VvvApp {
                 if line != self.prompt.input() {
                     self.prompt.set_input(&line);
                 }
+                if self.prompt.take_caret_to_end() {
+                    let end = egui::text::CCursor::new(self.prompt.input().chars().count());
+                    let mut state = output.state.clone();
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                    state.store(ui.ctx(), command_input_id());
+                }
                 // The prompt glyph sits on the editable text's baseline and
                 // occupies exactly one mono cell before the first character.
                 let color = theme::color(GRUVBOX_DARK.text_primary);
-                let colon = ui.painter().layout_no_wrap(":".to_owned(), font, color);
+                let colon = ui
+                    .painter()
+                    .layout_no_wrap(":".to_owned(), font.clone(), color);
                 ui.painter().galley(
                     egui::pos2(prompt_rect.left(), output.galley_pos.y),
                     colon,
                     color,
                 );
+                if let Some(suffix) = ghost {
+                    let ghost_color = theme::color(GRUVBOX_DARK.text_disabled);
+                    let ghost_pos = egui::pos2(
+                        output.galley_pos.x + output.galley.size().x,
+                        output.galley_pos.y,
+                    );
+                    let ghost =
+                        ui.painter()
+                            .layout_no_wrap(suffix.to_owned(), font.clone(), ghost_color);
+                    ui.painter().galley(ghost_pos, ghost, ghost_color);
+                }
                 if prompt_response.clicked() {
                     output.response.request_focus();
                 }
@@ -510,11 +550,18 @@ impl VvvApp {
         events
     }
 
-    fn command_overlay(&self, ctx: &egui::Context) -> egui::Rect {
+    /// Returns the Level-1 rect and, when open, the Level-2 card rect.
+    fn command_overlay(&self, ctx: &egui::Context) -> (egui::Rect, Option<egui::Rect>) {
         let candidates = self.prompt.candidates();
         let selected = self.prompt.selected_index();
         let highlighted = self.prompt.highlighted();
         let width = ctx.content_rect().width();
+
+        // Measure every card while no card is visible, so the first visible
+        // frame already knows its size and does not blink.
+        if highlighted.is_none() {
+            self.warm_level2(ctx, width);
+        }
 
         // Separate areas keep the Level-1 height limit (`10` rows) independent
         // from the Level-2 card: opening the card never moves or clips Level-1.
@@ -531,9 +578,19 @@ impl VvvApp {
         // would place Level-2 one row too low for a frame and make it jitter.
         let level_1_height = level1_height(candidates.len(), width);
 
-        if let Some(spec) = highlighted {
-            egui::Area::new(egui::Id::unique("vvv-level-2"))
+        let level_2 = if let Some(spec) = highlighted {
+            // A fresh id per command/width/availability makes `Area` run its
+            // sizing pass for the new content instead of constraining it to the
+            // previous card's height (which caused a scrollbar on larger cards).
+            let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
+            let id = level2_area_id(
+                spec,
+                card_width,
+                crate::prompt::availability(spec, &self.core),
+            );
+            let area = egui::Area::new(id)
                 .order(egui::Order::Foreground)
+                .fade_in(false)
                 .anchor(
                     egui::Align2::LEFT_BOTTOM,
                     egui::vec2(0.0, -(BOTTOM_HEIGHT + level_1_height)),
@@ -543,60 +600,107 @@ impl VvvApp {
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                     self.level2_card(ui, spec, width);
                 });
-        }
-        level_1.response.rect
+            Some(area.response.rect)
+        } else {
+            None
+        };
+        (level_1.response.rect, level_2)
     }
 
-    fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
+    /// Measures every Level-2 card once per width/state.
+    ///
+    /// `Area` runs a sizing pass on its first frame; doing it in advance while
+    /// no card is visible keeps the first visible frame blink-free.
+    fn warm_level2(&self, ctx: &egui::Context, width: f32) {
+        let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
+        let key = (
+            card_width.to_bits(),
+            self.core.data_generation(),
+            self.core.annotations_generation(),
+        );
+        let key_id = egui::Id::unique("vvv-level-2-warm");
+        if ctx.data(|data| data.get_temp::<(u32, u64, u64)>(key_id)) == Some(key) {
+            return;
+        }
+
+        for spec in vvv_core::command::catalog() {
+            let id = level2_area_id(
+                spec,
+                card_width,
+                crate::prompt::availability(spec, &self.core),
+            );
+            egui::Area::new(id)
+                .order(egui::Order::Foreground)
+                .fade_in(false)
+                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0.0, -BOTTOM_HEIGHT))
+                .sizing_pass(true)
+                .show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    self.level2_card(ui, spec, width);
+                });
+        }
+
+        ctx.data_mut(|data| data.insert_temp(key_id, key));
+    }
+
+    fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) -> egui::Rect {
         let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
         let padding = theme::LEVEL2_PADDING;
+        let content_width = (card_width - 2.0 * padding).max(0.0);
+        let content_height = (theme::LEVEL2_MAX_HEIGHT - 2.0 * padding).max(theme::LINE_UI);
         let card = ui.scope(|ui| {
             ui.set_max_width(card_width);
             egui::Frame::NONE
                 .fill(theme::color(GRUVBOX_DARK.card))
                 .inner_margin(egui::Margin::same(padding as i8))
                 .show(ui, |ui| {
-                    ui.set_width((card_width - 2.0 * padding).max(0.0));
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(
-                            level2_text(spec.name, theme::color(GRUVBOX_DARK.card_text)).strong(),
-                        );
-                        ui.label(level2_text(
-                            spec.category.label(),
-                            theme::color(GRUVBOX_DARK.card_muted),
-                        ));
-                    });
-                    ui.add(
-                        egui::Label::new(level2_text(
-                            spec.summary,
-                            theme::color(GRUVBOX_DARK.card_text),
-                        ))
-                        .wrap(),
-                    );
-                    ui.label(level2_text(
-                        spec.syntax,
-                        theme::color(GRUVBOX_DARK.card_text),
-                    ));
-                    if !spec.aliases.is_empty() {
-                        ui.label(level2_text(
-                            format!("aliases: {}", spec.aliases.join(", ")),
-                            theme::color(GRUVBOX_DARK.card_muted),
-                        ));
-                    }
-                    if spec.syntax.contains("label=") {
-                        ui.label(level2_text(
-                            "options: label=<text>",
-                            theme::color(GRUVBOX_DARK.card_muted),
-                        ));
-                    }
-                    if let Some(reason) = crate::prompt::availability(spec, &self.core) {
-                        ui.label(level2_text(
-                            format!("unavailable: {reason}"),
-                            theme::color(GRUVBOX_DARK.card_danger),
-                        ));
-                    }
+                    ui.set_width(content_width);
+                    // Long descriptions stay readable without pushing the card
+                    // over the chart: wrap at the card width and scroll inside
+                    // a bounded height. The cap is a reserve; normal catalog
+                    // entries never reach it.
+                    egui::ScrollArea::vertical()
+                        .max_height(content_height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(content_width);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add(
+                                egui::Label::new(level2_text(
+                                    spec.summary,
+                                    theme::color(GRUVBOX_DARK.card_text),
+                                ))
+                                .wrap(),
+                            );
+                            if let Some(args) = arguments_text(spec) {
+                                ui.add(
+                                    egui::Label::new(level2_text(
+                                        format!("Args: {args}"),
+                                        theme::color(GRUVBOX_DARK.card_text),
+                                    ))
+                                    .wrap(),
+                                );
+                            }
+                            if !spec.aliases.is_empty() {
+                                ui.add(
+                                    egui::Label::new(level2_text(
+                                        format!("Aliases: {}", spec.aliases.join(", ")),
+                                        theme::color(GRUVBOX_DARK.card_text),
+                                    ))
+                                    .wrap(),
+                                );
+                            }
+                            if let Some(reason) = crate::prompt::availability(spec, &self.core) {
+                                ui.add(
+                                    egui::Label::new(level2_text(
+                                        format!("Unavailable: {reason}"),
+                                        theme::color(GRUVBOX_DARK.card_danger),
+                                    ))
+                                    .wrap(),
+                                );
+                            }
+                        });
                 })
         });
         let rect = card.inner.response.rect;
@@ -607,6 +711,7 @@ impl VvvApp {
             ui.painter()
                 .vline(rect.right() - 0.5, rect.y_range(), separator);
         }
+        rect
     }
 
     fn level1_grid(
@@ -634,11 +739,10 @@ impl VvvApp {
 
                 let available = ui.available_width();
                 let columns = candidate_columns(available);
-                let rows = candidates.len().div_ceil(columns);
-                let visible_rows = rows.min(theme::CANDIDATE_ROWS);
+                let rows = candidate_rows(candidates.len(), columns);
                 // Draw the rows directly instead of a ScrollArea: a scroll
                 // viewport clamps to the Area's previous height and clips the
-                // last row. Column scrolling is task 1.9.
+                // last row. The visible column window scrolls instead.
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 self.level1_rows(
                     ui,
@@ -646,7 +750,6 @@ impl VvvApp {
                     selected,
                     columns,
                     rows,
-                    visible_rows,
                     available / columns as f32,
                 );
             });
@@ -665,14 +768,14 @@ impl VvvApp {
         selected: Option<usize>,
         columns: usize,
         rows: usize,
-        visible_rows: usize,
         column_width: f32,
     ) {
-        for row in 0..visible_rows {
+        let first = first_candidate_column(selected, rows, columns, candidates.len());
+        for row in 0..rows {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for column in 0..columns {
-                    let index = column * rows + row;
+                    let index = (first + column) * rows + row;
                     let (rect, _) = ui.allocate_exact_size(
                         egui::vec2(column_width, theme::ROW_UI),
                         egui::Sense::hover(),
@@ -730,6 +833,15 @@ impl VvvApp {
     }
 }
 
+/// `Area` id for the Level-2 card.
+///
+/// `Area` reuses the previous frame's size for the same id, so the id must
+/// change whenever the card content can change: command, wrapped width, or
+/// availability reason.
+fn level2_area_id(spec: &CommandSpec, card_width: f32, reason: Option<&'static str>) -> egui::Id {
+    egui::Id::unique(("vvv-level-2", spec.name, card_width.to_bits(), reason))
+}
+
 /// Level-2 text with the shared line height.
 fn level2_text(text: impl Into<String>, color: egui::Color32) -> egui::RichText {
     egui::RichText::new(text)
@@ -738,9 +850,43 @@ fn level2_text(text: impl Into<String>, color: egui::Color32) -> egui::RichText 
         .color(color)
 }
 
+/// Argument signature without repeating the command name.
+fn arguments_text(spec: &CommandSpec) -> Option<&str> {
+    let args = spec.syntax.strip_prefix(spec.name)?.trim();
+    (!args.is_empty()).then_some(args)
+}
+
 /// Equal columns that fill the window without a partial column.
 fn candidate_columns(width: f32) -> usize {
     (width / 320.0).ceil().max(1.0) as usize
+}
+
+/// Rows per visible column: balanced while the catalog fits, capped at
+/// [`theme::CANDIDATE_ROWS`].
+fn candidate_rows(candidates: usize, columns: usize) -> usize {
+    if candidates == 0 || columns == 0 {
+        return 1;
+    }
+    candidates.div_ceil(columns).clamp(1, theme::CANDIDATE_ROWS)
+}
+
+/// First logical column of the visible window.
+///
+/// The selection stays in view; once it leaves the first screen of columns it
+/// stays at the right edge, so the next `Tab` scrolls exactly one column.
+fn first_candidate_column(
+    selected: Option<usize>,
+    rows: usize,
+    columns: usize,
+    candidates: usize,
+) -> usize {
+    if rows == 0 || columns == 0 {
+        return 0;
+    }
+    let total_columns = candidates.div_ceil(rows);
+    let selected_column = selected.unwrap_or(0) / rows;
+    let first = selected_column.saturating_sub(columns.saturating_sub(1));
+    first.min(total_columns.saturating_sub(columns))
 }
 
 /// Deterministic Level-1 height so Level-2 anchors without a frame lag.
@@ -749,8 +895,7 @@ fn level1_height(candidates: usize, width: f32) -> f32 {
         return theme::ROW_UI;
     }
     let columns = candidate_columns(width);
-    let rows = candidates.div_ceil(columns);
-    rows.min(theme::CANDIDATE_ROWS) as f32 * theme::ROW_UI
+    candidate_rows(candidates, columns) as f32 * theme::ROW_UI
 }
 
 impl eframe::App for VvvApp {
@@ -760,7 +905,7 @@ impl eframe::App for VvvApp {
         self.bottom_panel(ui, &ctx);
         self.chart_panel(ui);
         if self.prompt.is_active() {
-            self.command_overlay(&ctx);
+            let _ = self.command_overlay(&ctx);
         }
         if self.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -965,18 +1110,26 @@ fn apply_cursor(ctx: &egui::Context, cursor: CursorIcon) {
 
 /// Applies one command line and stores its human-readable outcome in `status`.
 ///
-/// Returns `true` when the command asked the application to quit.
+/// `;`-separated commands run in order; an error is reported but does not stop
+/// the rest of the line, while `quit` does.
+///
+/// Returns `true` when a command asked the application to quit.
 fn apply_line(core: &mut CoreState, status: &mut String, line: &str) -> bool {
-    match core.execute(line) {
-        Ok(output) => {
-            status.clone_from(&output.message);
-            output.effects.quit
-        }
-        Err(error) => {
-            *status = format!("error: {error}");
-            false
+    let mut messages = Vec::new();
+    let mut quit = false;
+    for result in core.execute_sequence(line) {
+        match result {
+            Ok(output) => {
+                quit |= output.effects.quit;
+                messages.push(output.message);
+            }
+            Err(error) => messages.push(format!("error: {error}")),
         }
     }
+    if !messages.is_empty() {
+        *status = messages.join("; ");
+    }
+    quit
 }
 
 /// Dataset basename for the status bar; the full path stays in the clipboard.
@@ -1082,6 +1235,13 @@ fn command_input_has_selection(ctx: &egui::Context) -> bool {
         .is_some_and(|range| !range.is_empty())
 }
 
+/// Whether the command input has no selection and its caret is at `len`.
+fn command_caret_at_end(ctx: &egui::Context, len: usize) -> bool {
+    egui::widgets::text_edit::TextEditState::load(ctx, command_input_id())
+        .and_then(|state| state.cursor.char_range())
+        .is_none_or(|range| range.is_empty() && range.primary.index.0 == len)
+}
+
 /// Keys the command bar consumes before the text field sees them.
 #[derive(Debug, Default, Clone, Copy)]
 struct CommandKeys {
@@ -1181,6 +1341,26 @@ mod tests {
 
         assert!(!apply_line(&mut core, &mut status, "bogus"));
         assert!(status.starts_with("error:"));
+    }
+
+    #[test]
+    fn apply_line_runs_semicolon_sequences_and_stops_at_quit() {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+
+        assert!(!apply_line(
+            &mut core,
+            &mut status,
+            "vline 1; bogus; vline 2"
+        ));
+        assert_eq!(core.annotations().len(), 2);
+        assert!(status.contains("vertical line at 1"));
+        assert!(status.contains("error:"));
+        assert!(status.contains("vertical line at 2"));
+
+        assert!(apply_line(&mut core, &mut status, "vline 3; quit; vline 4"));
+        assert_eq!(core.annotations().len(), 3);
+        assert_eq!(status, "vertical line at 3; quit");
     }
 
     #[test]
@@ -1696,6 +1876,290 @@ mod tests {
     }
 
     #[test]
+    fn candidate_rows_balance_then_cap_at_ten() {
+        assert_eq!(candidate_rows(3, 3), 1);
+        assert_eq!(candidate_rows(14, 3), 5);
+        assert_eq!(candidate_rows(30, 3), 10);
+        assert_eq!(candidate_rows(31, 3), 10);
+        assert_eq!(candidate_rows(100, 6), 10);
+    }
+
+    #[test]
+    fn candidate_window_scrolls_one_column_at_the_edge() {
+        // Three visible columns of ten rows over a hundred candidates.
+        assert_eq!(first_candidate_column(None, 10, 3, 100), 0);
+        assert_eq!(first_candidate_column(Some(0), 10, 3, 100), 0);
+        assert_eq!(first_candidate_column(Some(29), 10, 3, 100), 0);
+        // Leaving the last visible column scrolls exactly one column right.
+        assert_eq!(first_candidate_column(Some(30), 10, 3, 100), 1);
+        assert_eq!(first_candidate_column(Some(49), 10, 3, 100), 2);
+        // `Shift+Tab` mirrors the same window arithmetic.
+        assert_eq!(first_candidate_column(Some(9), 10, 3, 100), 0);
+        assert_eq!(first_candidate_column(Some(99), 10, 3, 100), 7);
+        // Catalogs that fit in the first screen never scroll.
+        assert_eq!(first_candidate_column(Some(13), 5, 3, 14), 0);
+    }
+
+    #[test]
+    fn right_accepts_the_ghost_and_leaves_the_caret_at_the_end() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        app.prompt.activate();
+        app.prompt.set_input("op");
+
+        let raw = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        // Two frames: the first requests focus, the second puts the caret at
+        // the end and lets the ghost appear.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(raw(Vec::new()), |ui| {
+                let ctx = ui.ctx().clone();
+                app.bottom_panel(ui, &ctx);
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(app.prompt.ghost(), Some("en"));
+
+        let right = egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut output = ctx.run_ui(raw(vec![right]), |ui| {
+            let ctx = ui.ctx().clone();
+            app.bottom_panel(ui, &ctx);
+        });
+        output.textures_delta.clear();
+
+        assert_eq!(app.prompt.input(), "open");
+        let state = egui::widgets::text_edit::TextEditState::load(&ctx, command_input_id())
+            .expect("text edit state");
+        let range = state.cursor.char_range().expect("cursor range");
+        assert_eq!(range.primary.index.0, 4);
+    }
+
+    #[test]
+    fn tab_moves_the_caret_to_the_end_of_the_substituted_name() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        app.prompt.activate();
+        app.prompt.set_input("op");
+
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events: vec![tab],
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            let ctx = ui.ctx().clone();
+            app.bottom_panel(ui, &ctx);
+        });
+        output.textures_delta.clear();
+
+        assert_eq!(app.prompt.input(), "open");
+        let state = egui::widgets::text_edit::TextEditState::load(&ctx, command_input_id())
+            .expect("text edit state");
+        let range = state.cursor.char_range().expect("cursor range");
+        assert_eq!(range.primary.index.0, 4);
+    }
+
+    #[test]
+    fn level_2_area_id_changes_with_content_inputs() {
+        let status = vvv_core::command::find("status").expect("status");
+        let save = vvv_core::command::find("save").expect("save");
+        let reason = Some("No dataset loaded");
+
+        assert_ne!(
+            level2_area_id(status, 400.0, None),
+            level2_area_id(save, 400.0, None)
+        );
+        assert_ne!(
+            level2_area_id(save, 400.0, None),
+            level2_area_id(save, 400.0, reason)
+        );
+        assert_ne!(
+            level2_area_id(save, 400.0, reason),
+            level2_area_id(save, 500.0, reason)
+        );
+        assert_eq!(
+            level2_area_id(save, 400.0, reason),
+            level2_area_id(save, 400.0, reason)
+        );
+    }
+
+    #[test]
+    fn level_2_card_grows_after_a_shorter_card() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        app.prompt.activate();
+
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(420.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut render = |input: &str| {
+            app.prompt.set_input(input);
+            let mut rect = None;
+            // The first frame is `Area`'s sizing pass; read the visible one.
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(raw(), |ui| {
+                    let ctx = ui.ctx().clone();
+                    rect = app.command_overlay(&ctx).1;
+                });
+                output.textures_delta.clear();
+            }
+            rect.expect("level 2 card")
+        };
+
+        let open = render("open");
+        let save = render("save");
+        assert!(
+            save.height() > open.height(),
+            "open: {}, save: {}",
+            open.height(),
+            save.height()
+        );
+        let expected = 5.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
+        assert!(
+            (save.height() - expected).abs() < 0.5,
+            "save height: {}",
+            save.height()
+        );
+    }
+
+    #[test]
+    fn level_2_arguments_strip_the_command_name() {
+        let vline = vvv_core::command::find("vline").expect("vline");
+        assert_eq!(arguments_text(vline), Some("<x> [label=<text>]"));
+
+        let reset = vvv_core::command::find("reset").expect("reset");
+        assert_eq!(arguments_text(reset), None);
+    }
+
+    #[test]
+    fn normal_level_2_cards_stay_under_the_scroll_cap() {
+        let app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        let mut tallest: f32 = 0.0;
+        for spec in vvv_core::command::catalog() {
+            let mut rect = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(raw(), |ui| {
+                ui.set_width(320.0);
+                rect = app.level2_card(ui, spec, 320.0);
+            });
+            output.textures_delta.clear();
+            tallest = tallest.max(rect.height());
+        }
+
+        assert!(tallest > 0.0);
+        assert!(
+            tallest < theme::LEVEL2_MAX_HEIGHT,
+            "tallest card: {tallest}"
+        );
+    }
+
+    #[test]
+    fn save_card_uses_the_shared_line_height() {
+        let app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let save = vvv_core::command::find("save").expect("save");
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(raw, |ui| {
+            ui.set_width(1000.0);
+            rect = app.level2_card(ui, save, 1000.0);
+        });
+        output.textures_delta.clear();
+
+        let expected = 4.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
+        assert!(
+            (rect.height() - expected).abs() < 0.5,
+            "height {} expected {expected}",
+            rect.height()
+        );
+    }
+
+    #[test]
+    fn level_2_wraps_and_caps_a_long_summary() {
+        let app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+
+        let summary: &'static str = Box::leak("word ".repeat(200).into_boxed_str());
+        let spec = CommandSpec {
+            name: "save",
+            aliases: &[],
+            syntax: "save [path]",
+            summary,
+            category: vvv_core::command::Category::DataSession,
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(raw, |ui| {
+            ui.set_width(1000.0);
+            rect = app.level2_card(ui, &spec, 1000.0);
+        });
+        output.textures_delta.clear();
+
+        assert!((rect.width() - theme::LEVEL2_MAX_WIDTH).abs() < 0.5);
+        assert!(
+            (rect.height() - theme::LEVEL2_MAX_HEIGHT).abs() < 0.5,
+            "card height: {}",
+            rect.height()
+        );
+        assert!(
+            rect.height() > 3.0 * theme::LINE_UI,
+            "long summary did not wrap"
+        );
+    }
+
+    #[test]
     fn command_bar_renders_level_1_and_level_2() {
         let mut app = test_app();
         let ctx = egui::Context::default();
@@ -1713,7 +2177,7 @@ mod tests {
         let mut level_1 = ctx.run_ui(raw(), |ui| {
             let ctx = ui.ctx().clone();
             app.bottom_panel(ui, &ctx);
-            level_1_height = app.command_overlay(&ctx).height();
+            level_1_height = app.command_overlay(&ctx).0.height();
         });
         level_1.textures_delta.clear();
         assert!(app.prompt.highlighted().is_none());
@@ -1724,7 +2188,7 @@ mod tests {
         let mut level_2 = ctx.run_ui(raw(), |ui| {
             let ctx = ui.ctx().clone();
             app.bottom_panel(ui, &ctx);
-            level_2_height = app.command_overlay(&ctx).height();
+            level_2_height = app.command_overlay(&ctx).0.height();
         });
         level_2.textures_delta.clear();
         assert_eq!(level_1_height, level_2_height);

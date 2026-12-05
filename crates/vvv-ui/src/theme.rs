@@ -39,6 +39,10 @@ pub const LEVEL2_PADDING: f32 = 12.0;
 pub const ACCENT_RADIUS: u8 = 2;
 /// Level-2 maximum width: 54 em at the primary text size.
 pub const LEVEL2_MAX_WIDTH: f32 = 54.0 * TEXT_UI;
+/// Level-2 visible lines before the card scrolls.
+pub const LEVEL2_MAX_LINES: usize = 7;
+/// Level-2 maximum height before the card scrolls: seven lines plus padding.
+pub const LEVEL2_MAX_HEIGHT: f32 = LEVEL2_MAX_LINES as f32 * LINE_UI + 2.0 * LEVEL2_PADDING;
 
 /// Converts a chart palette color to an `egui` color.
 #[must_use]
