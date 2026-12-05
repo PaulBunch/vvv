@@ -258,7 +258,7 @@ impl VvvApp {
                 let font = theme::ui_font();
                 let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ':'));
                 let (prompt_rect, prompt_response) = ui
-                    .allocate_exact_size(egui::vec2(advance, theme::LINE_UI), egui::Sense::click());
+                    .allocate_exact_size(egui::vec2(advance, theme::ROW_UI), egui::Sense::click());
                 let mut line = self.prompt.input().to_string();
                 let width = ui.available_width();
                 let output = egui::TextEdit::singleline(&mut line)
@@ -268,7 +268,8 @@ impl VvvApp {
                     .text_color(theme::color(DARK.text_primary))
                     .frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
-                    .min_size(egui::vec2(width, theme::LINE_UI))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .min_size(egui::vec2(width, theme::ROW_UI))
                     .desired_width(width)
                     .show(ui);
                 if line != self.prompt.input() {
@@ -661,7 +662,7 @@ impl VvvApp {
                     let color = if selected {
                         DARK.chrome
                     } else if dimmed {
-                        DARK.text_muted
+                        DARK.text_disabled
                     } else {
                         DARK.text_secondary
                     };
@@ -682,10 +683,15 @@ impl VvvApp {
                             egui::pos2(text_pos.x - 4.0, center_y - 10.0),
                             egui::pos2(text_pos.x + galley.size().x + 4.0, center_y + 10.0),
                         );
+                        let fill = if dimmed {
+                            DARK.text_muted
+                        } else {
+                            DARK.text_primary
+                        };
                         ui.painter().rect_filled(
                             plate,
                             egui::CornerRadius::same(theme::ACCENT_RADIUS),
-                            theme::color(DARK.text_primary),
+                            theme::color(fill),
                         );
                     }
                     ui.painter()

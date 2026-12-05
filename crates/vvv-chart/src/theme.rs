@@ -28,8 +28,10 @@ pub struct Palette {
     pub text_primary: Rgba,
     /// Descriptions, axis labels and status message.
     pub text_secondary: Rgba,
-    /// Aliases, units and unavailable commands.
+    /// Aliases, units and secondary muted text.
     pub text_muted: Rgba,
+    /// Unavailable commands and disabled affordances.
+    pub text_disabled: Rgba,
     /// Caret, focus ring and selected-row bar.
     pub focus: Rgba,
     /// Selected row fill.
@@ -71,6 +73,7 @@ pub const DARK: Palette = Palette {
     text_primary: Rgba::hex(0xD8DAE0),
     text_secondary: Rgba::hex(0xA0A4AE),
     text_muted: Rgba::hex(0x8A8E99),
+    text_disabled: Rgba::hex(0x737782),
     focus: Rgba::hex(0x6FA8FF),
     selection: Rgba::hex(0x2A3549),
     grid: Rgba::hex(0x23252B),
