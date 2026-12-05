@@ -10,6 +10,9 @@ DEFAULT_CSV="$REPO_ROOT/crates/vvv-app/tests/fixtures/series.csv"
 
 CSV_PATH="$DEFAULT_CSV"
 SWAY_CONF=""
+SCREEN_SIZE="1920x1080"
+RES_SET=0
+USING_BUILTIN=0
 CMD=""
 KEY_NAME=""
 COMBO=""
@@ -36,11 +39,12 @@ quote_arg() {
 
 usage() {
   cat <<'EOF'
-Usage: gui-sway-screenshot.sh [-f csv] [-s sway_conf] [-x cmd] [-k key] [-m combo] [-o out.png] [-w sec] [-t ms] [-r] [-h]
+Usage: gui-sway-screenshot.sh [-f csv] [-s sway_conf] [-R WxH] [-x cmd] [-k key] [-m combo] [-o out.png] [-w sec] [-t ms] [-r] [-h]
 
 Options:
   -f PATH   Input CSV file (default: crates/vvv-app/tests/fixtures/series.csv)
-  -s PATH   Sway config file (default: built-in 1920x1080 headless config)
+  -s PATH   Sway config file (default: built-in headless config)
+  -R WxH    Headless output resolution for the built-in config (default: 1920x1080)
   -x CMD    Text/command sent via wtype (include leading ':' when testing ':' commands)
   -k KEY    Special key sent via wtype -k after -x/-r (e.g. Tab, Escape, Down, Up)
   -m COMBO  Key combo sent after -x/-r (e.g. Ctrl+n, Ctrl+p, Ctrl++, Shift+Tab)
@@ -141,10 +145,11 @@ send_combo() {
   wtype "$@"
 }
 
-while getopts "f:s:x:k:m:o:w:t:rh" opt; do
+while getopts "f:s:R:x:k:m:o:w:t:rh" opt; do
   case "$opt" in
     f) CSV_PATH="$OPTARG" ;;
     s) SWAY_CONF="$OPTARG" ;;
+    R) SCREEN_SIZE="$OPTARG"; RES_SET=1 ;;
     x) CMD="$OPTARG" ;;
     k) KEY_NAME="$OPTARG" ;;
     m) COMBO="$OPTARG" ;;
@@ -201,6 +206,22 @@ if [ -n "$SWAY_CONF" ] && [ ! -f "$SWAY_CONF" ]; then
   exit 1
 fi
 
+if [ "$RES_SET" -eq 1 ] && [ -n "$SWAY_CONF" ]; then
+  echo "error: -R only applies to the built-in sway config; do not combine it with -s" >&2
+  exit 1
+fi
+
+INVALID_RES=0
+case "$SCREEN_SIZE" in
+  *[!0-9x]*|x*|*x|*x*x*) INVALID_RES=1 ;;
+  *x*) ;;
+  *) INVALID_RES=1 ;;
+esac
+if [ "$INVALID_RES" -eq 1 ]; then
+  echo "error: invalid resolution '$SCREEN_SIZE' (expected WIDTHxHEIGHT, e.g. 1920x1080)" >&2
+  exit 1
+fi
+
 for cmd_name in sway wtype grim; do
   if ! command -v "$cmd_name" >/dev/null 2>&1; then
     echo "error: required tool '$cmd_name' not found in PATH" >&2
@@ -215,15 +236,22 @@ RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/vvv-gui-test.XXXXXX")
 chmod 700 "$RUN_DIR"
 
 if [ -z "$SWAY_CONF" ]; then
+  USING_BUILTIN=1
   SWAY_CONF="$RUN_DIR/sway.conf"
-  cat <<'EOF' >"$SWAY_CONF"
-output * resolution 1920x1080
+  cat >"$SWAY_CONF" <<EOF
+output * resolution $SCREEN_SIZE
 output * bg #202020 solid_color
 default_border none
 default_floating_border none
 for_window [app_id=".*"] fullscreen enable
 for_window [class=".*"] fullscreen enable
 EOF
+fi
+
+if [ "$USING_BUILTIN" -eq 1 ]; then
+  echo "gui-sway-screenshot: starting headless sway $SCREEN_SIZE; waiting for vvv..."
+else
+  echo "gui-sway-screenshot: starting headless sway (custom config); waiting for vvv..."
 fi
 
 SWAY_PID=""
