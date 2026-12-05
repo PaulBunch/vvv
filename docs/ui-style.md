@@ -75,7 +75,8 @@ Stage 1 ships **dark only**. A light theme is a separate pass: it is the same ro
 | `border.strong`        | `#3A3D46` | Level-2 frame, active borders               |
 | `text.primary`         | `#D8DAE0` | command input, titles, values               |
 | `text.secondary`       | `#A0A4AE` | descriptions, axis labels, status message   |
-| `text.muted`           | `#8A8E99` | aliases, units, unavailable commands        |
+| `text.muted`           | `#8A8E99` | aliases, units, muted secondary text      |
+| `text.disabled`        | `#737782` | unavailable commands, disabled controls   |
 | `focus`                | `#6FA8FF` | caret, focus ring                         |
 | `selection.fill`       | `#2A3549` | egui drag selection and pressed surfaces    |
 | `grid`                 | `#23252B` | chart grid                                  |
@@ -90,7 +91,7 @@ Stage 1 ships **dark only**. A light theme is a separate pass: it is the same ro
 | `up`                   | `#3FB58A` | up candle/volume                            |
 | `down`                 | `#E06C75` | down candle/volume                          |
 
-Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Color is never the only carrier: candidate selection inverts the text and plate, and errors are text plus role.
+Contrast on `bg.canvas`: primary `12.9:1`, secondary `7.2:1`, muted `5.5:1`, disabled `3.8:1`, annotation `7.1:1`, focus `7.5:1`. On `bg.raised`, muted is `4.68:1` (AA for 12 px text). Disabled commands stay readable but deliberately below body contrast; when selected, their plate uses `text.muted` instead of `text.primary`. Color is never the only carrier: candidate selection inverts the text and plate, and errors are text plus role.
 
 ### Typography
 
@@ -98,11 +99,11 @@ One monospace family for the whole application. Stage 1 uses the built-in `egui`
 
 | Token       | Size / line | Use                                                  |
 | ----------- | ----------- | ---------------------------------------------------- |
-| `text.ui`   | `13 / 20`   | command input, Level-2 text, empty state             |
+| `text.ui`   | `13 / 24`   | command input, Level-1 and Level-2 text, empty state |
 | `text.meta` | `12 / 18`   | status bar, chart axis/crosshair, numeric readouts   |
 | `text.tag`  | `10 / 14`   | provenance ` ·dsl` / ` ·agent`                       |
 
-Level-1 uses the same `13 px` font on a `24 px` row; that row ratio `24 / 13 = 1.85` sits deliberately between Helix (`20 / 15 = 1.33`) and Zed's command palette (`33 / 14 = 2.36`). The command input is a `20 px` control centered in the `30 px` bar; Level-2 wrapped text uses `20 px` lines. All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
+The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15 = 1.33`) and Zed's command palette (`33 / 14 = 2.36`). The command input uses the same `24 px` line so its baseline matches the status line; Level-2 wrapped text uses `20 px` lines. All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
 
 ### Spacing and density
 
@@ -135,9 +136,9 @@ Stage 1 is compact-only. A comfortable density mode is not planned.
 Measured from Helix and Zed, then adapted to the stable 30 px bar:
 
 - status bar: dataset basename on the left, a `24 px` gap, a short outcome message, and compact stats (`N pts`, `N ann`) right-aligned; `text.meta`, vertically centered; full path and ranges stay in the `Ctrl+C` clipboard text;
-- command line: `text.ui` (13 px) in a 20 px control, vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
+- command line: `text.ui` (13 px) on a 24 px line, vertically centered in a 30 px bar; no extra row; horizontal inset `space.chrome.x`;
 - Level-1: full window width, no vertical padding, up to 10 rows of 24 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
-- Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name; the plate uses `text.primary` as the fill and `bg.chrome` as the text color;
+- Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name; the plate uses `text.primary` as the fill and `bg.chrome` as the text color. Unavailable commands use `text.disabled`; when selected, their plate uses `text.muted`;
 - Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height, 1 px border; same 13 px font as Level-1;
 - command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.
 

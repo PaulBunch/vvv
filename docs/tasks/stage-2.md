@@ -55,6 +55,7 @@ Depends on: 2.3.
 - Expose mark kind as a series property: line, scatter, bars, histogram and heatmap; do not create separate “chart modes” with duplicated state.
 - Keep stem/needle and other exotic marks out of scope until a real use case appears.
 - Expose visual properties: color, line width/dash, log axes, stacking/overlay, and the active Y axis.
+- Add chart appearance settings, including axis visibility and axis-line visibility. `AxisOptions::visible` currently hides the line **and** ticks/labels, so add a narrow attributed `line_visible` flag (or `axis_line: Option<Rgba>`) to the vendored `ferrochart-plot`; update `VENDOR.md`, `NOTICE` and `REUSE.toml`, and test the label/grid/line combinations.
 - Keep defaults in the shared UI style tokens; user overrides are per series.
 - Tests: switching mark kind preserves data and anchors; log axes reject non-positive values; stack/overlay extents.
 
@@ -142,6 +143,7 @@ Depends on: the Stage 1 command bar and status bar.
 
 - **Fuzzy-match character highlight in Level-1.** Extend `filter_candidates`/`rank` to return matched character ranges (prefix, alias prefix, substring) and paint only those characters in an accent while the user types, Zed/Helix(boo-berry) style. Keep the row selection plate a separate state: `Tab` navigation clears the character highlight, and the first text edit restores it. Do not rely on color alone; the command name must stay readable without the highlight.
 - **Status line and `Ctrl+C` contract.** Define what belongs to the status bar (dataset identity, base statistics, transient outcome/error, what is deliberately excluded) and how it is displayed (single line, truncation, error color, compact numbers). Make copy predictable: one target, no competing label/text-selection copy; decide whether `Ctrl+C` copies the visible line or the full context and document the rule. Add a clipboard test and update `docs/command-bar-ui.md`.
+- **Command/status baseline.** Verify that the `24 px` command line and the `12 px` status line share a baseline and do not visibly jump when switching modes; tune the status line box if needed without changing the command font size.
 - **Argument hints after a space.** Once the command verb is complete and a space is typed, switch Level-1 from command names to command-specific argument, option and value hints. For `open`/`save`, offer filesystem paths and directory contents; for options, offer option names/values. Use the Helix completion menu as a UX reference, but keep one completion model in `vvv-core` (catalog metadata plus a path source) so CLI, GUI and MCP stay identical. Level-1 stays full width and keeps the same row metrics; the command list remains reachable by deleting back to the verb.
 
 Acceptance: fuzzy matches are visible without losing readability, the status/copy behavior is documented and tested, and after `command ` the popup offers the command's arguments or paths instead of unrelated command names.

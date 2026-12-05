@@ -58,7 +58,7 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 Entered exclusively by pressing `:`.
 
-- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) in a `20 px` control, vertically centered in the same `30 px` bar. The input has no frame; the bar supplies the background and the top `1 px` separator.
+- Bottom panel switches to a single-line command input in `text.ui` (`13 px` monospace) on a `24 px` line, vertically centered in the same `30 px` bar so its baseline matches the status line. The input has no frame; the bar supplies the background and the top `1 px` separator.
 - The prefix `:` is rendered inside the command input area as a non-deletable prompt glyph (pressing `Backspace` on an empty command buffer never deletes `:`). The underlying command draft buffer stores only the typed command text without `:`.
 - `:` and the editable text share one color and one baseline. `:` occupies exactly one monospace cell, and the first typed character starts in the next cell, so `:open` reads as one word. The cell starts at the same `12 px` inset as the first Level-1 text column; the two insets are one token.
 - Focus moves to the input field.
@@ -87,7 +87,7 @@ Entered exclusively by pressing `:`.
 - Each cell has a `12 px` left text inset (Zed-like); the column pitch is the only inter-column spacing, so there is no separate gutter.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
 - **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
-- The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `text.primary`, text `bg.chrome`. Other candidates are `text.secondary`. Unavailable commands stay visible in `text.muted`.
+- The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `text.primary`, text `bg.chrome`. Other candidates are `text.secondary`. Unavailable commands stay visible in `text.disabled`; when selected, their plate uses `text.muted` instead of `text.primary`.
 - Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows, Stage 1 shows the first 10; column scrolling/stepping is task 1.9, and typing narrows the list in the meantime.
 
 ### 4.2 Filtering & Ordering
@@ -137,7 +137,7 @@ When the command token is complete, Level-1 may optionally begin showing argumen
 
 - The catalog may mark a command as temporarily unavailable given `CoreState` (no open dataset, empty annotation list, etc.).
 - Unavailable commands:
-  - Stay visible in Level-1 but are dimmed / muted.
+  - Stay visible in Level-1 in `text.disabled`; when selected, the inverted plate uses `text.muted` instead of `text.primary`.
   - Can still be selected and typed.
   - Level-2 card explains why the command cannot succeed right now.
   - Execution still goes through the normal parser; `vvv-core` returns a clear `CommandError`. The UI simply surfaces that error in the status bar.

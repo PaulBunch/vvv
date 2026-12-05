@@ -93,7 +93,7 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `20 px` input control and `24 px` candidate rows), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius follows the single value recorded in `docs/ui-style.md`; the comparison options do not block the mechanical pass.
+Check (2026-12-05): the four-principle filter and review checklist are agreed; dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius follows the single value recorded in `docs/ui-style.md`; the comparison options do not block the mechanical pass.
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
@@ -110,7 +110,7 @@ Depends on: 1.7 for the agreed tokens; the Cyrillic work can start earlier.
 
 Acceptance: Russian labels render, overlays are stable, and no manual design decisions are needed in this task.
 
-Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `20 px` input control and `24 px` candidate rows, status/command bar `30 px` with `12 px` inset and vertically centered text, square structural geometry with the accent-radius widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, an inverted filled selection plate, independent Level-1/Level-2 height limits, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, hidden chart axes (grid only), `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the mono/Cyrillic choice (Lilex or JetBrains Mono) remain.
+Check (2026-12-05): 1.8a is applied — shared dark palette, one mono family at `13/12` with a `24 px` command line, status/command bar `30 px` with `12 px` inset and vertically centered text, square structural geometry with the accent-radius widgets, disabled `egui` shadows, full-width Level-1 with 10 rows of `24 px` and no selection until navigation, an inverted filled selection plate, independent Level-1/Level-2 height limits, width-limited Level-2 with `12 px` padding and `20 px` lines, compact status content, hidden chart axes (grid only), `8 px` chart field inset plus `3%` viewport breathing room. 1.8b (annotation labels inside the plot via the `ferrochart-plot` placement patch) and the mono/Cyrillic choice (Lilex or JetBrains Mono) remain.
 
 ## 1.9 Command-bar UX (agent-only)
 
@@ -120,6 +120,7 @@ Depends on: the existing command bar from Stage 1; independent of the visual-des
 - Navigate candidates in Helix column order: top-to-bottom within the first visible column, then the next visible column; at the bottom of the last visible column, the next `Tab` scrolls one column set right and selects the top of the first newly visible column. `Shift+Tab` mirrors the order.
 - Add ghost autocomplete: show the untyped suffix of the best candidate, accept it with `Right`, keep `Tab`/`Shift+Tab` for cycling, keep the caret at the end after completion, and never block normal typing or paste.
 - Keep the Level-2 card closed on activation and on partial prefixes; open it only for `Tab`/`Shift+Tab` cycling or an exact command/alias match (the state flag is `CommandPrompt::details`).
+- Define the Level-2 text contract: use `CommandSpec` for summary, syntax, aliases, options and the unavailable reason; wrap long summaries inside the `54em` card without breaking the `20 px` line rhythm; cap the card height and keep long descriptions readable. Add a layout test with a long summary and an unavailable command.
 - Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 3) or automation (Stage 4), and `&`/`|` require a job/stream model that does not exist yet.
 - Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
 - Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.
