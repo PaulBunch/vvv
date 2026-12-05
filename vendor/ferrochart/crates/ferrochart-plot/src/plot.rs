@@ -1333,3 +1333,97 @@ fn check_rule(r: &RuleOptions) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrochart_core::testing::MonoMeasurer;
+
+    fn plot() -> Plot {
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 1.0);
+        p.set_axis(
+            AxisId::Right,
+            AxisOptions {
+                range: AxisRange::Fixed(0.0, 9.0),
+                ..AxisOptions::linear()
+            },
+        )
+        .expect("right axis");
+        let m = p
+            .add_mark(MarkKind::Line, MarkOptions::default())
+            .expect("mark");
+        p.set_data(m, MarkData::xy(vec![0.0, 1.0], vec![1.0, 2.0]))
+            .expect("data");
+        p
+    }
+
+    fn right_width(p: &mut Plot) -> f32 {
+        p.build_frame(0.0, &MonoMeasurer);
+        p.layout().right_axis.w
+    }
+
+    fn text_runs(frame: &Frame) -> usize {
+        frame
+            .layers
+            .iter()
+            .flat_map(|layer| &layer.cmds)
+            .map(|cmd| match cmd {
+                DrawCmd::Text(span) => span.len as usize,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn axis_rule_labels_widen_the_axis() {
+        let mut p = plot();
+        let bare = right_width(&mut p);
+        p.add_rule(RuleOptions {
+            axis: AxisId::Right,
+            value: 5.0,
+            label: Some("a much longer target".into()),
+            ..RuleOptions::default()
+        })
+        .expect("rule");
+        assert!(right_width(&mut p) > bare);
+    }
+
+    #[test]
+    fn inside_rule_labels_do_not_widen_the_axis() {
+        let mut p = plot();
+        let bare = right_width(&mut p);
+        p.add_rule(RuleOptions {
+            axis: AxisId::Right,
+            value: 5.0,
+            label: Some("a much longer target".into()),
+            label_place: RuleLabelPlace::Inside,
+            ..RuleOptions::default()
+        })
+        .expect("rule");
+        let wide = right_width(&mut p);
+        assert!((wide - bare).abs() < f32::EPSILON, "{wide} != {bare}");
+    }
+
+    #[test]
+    fn inside_rule_labels_are_hidden_during_reveal() {
+        let mut p = plot();
+        p.add_rule(RuleOptions {
+            axis: AxisId::Right,
+            value: 5.0,
+            label: Some("target".into()),
+            label_place: RuleLabelPlace::Inside,
+            ..RuleOptions::default()
+        })
+        .expect("rule");
+        p.build_frame(0.0, &MonoMeasurer);
+        let full = text_runs(p.frame());
+        p.set_reveal(Some(Reveal {
+            progress: 0.3,
+            pen: None,
+        }));
+        p.build_frame(0.0, &MonoMeasurer);
+        let during = text_runs(p.frame());
+        assert!(during < full, "{during} of {full}");
+    }
+}

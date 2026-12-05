@@ -775,6 +775,21 @@ mod tests {
     }
 
     #[test]
+    fn default_font_answers_font_zero() {
+        let mut e = TextEngine::new();
+        let id = e.add_font(BUNDLED_FONT.to_vec()).expect("bundled font");
+        assert_eq!(id, 1);
+        e.set_default_font(id);
+        assert_eq!(e.glyph_key(0, 'A').map(|k| k.font), Some(1));
+        assert!((e.advance(0, 'A', 10.0) - e.advance(1, 'A', 10.0)).abs() < f32::EPSILON);
+        // 0 restores the bundled font; out-of-range ids are ignored.
+        e.set_default_font(0);
+        assert_eq!(e.glyph_key(0, 'A').map(|k| k.font), Some(0));
+        e.set_default_font(99);
+        assert_eq!(e.glyph_key(0, 'A').map(|k| k.font), Some(0));
+    }
+
+    #[test]
     fn bundled_font_has_the_listed_symbols() {
         let e = TextEngine::new();
         for c in "\u{a0}°±·×÷–—…₀₁₂₃₄₅₆₇₈₉←↑→↓−≈≠≤≥□▲▼".chars()
