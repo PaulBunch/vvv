@@ -9,7 +9,7 @@
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle, vec2};
 use ferrochart_core::geom::Rgba;
-use vvv_chart::theme::DARK;
+use vvv_chart::theme::GRUVBOX_DARK;
 
 /// Primary UI text: command input, Level-1 and Level-2.
 pub const TEXT_UI: f32 = 13.0;
@@ -69,33 +69,33 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     let visuals = &mut style.visuals;
-    let text_primary = color(DARK.text_primary);
-    let text_secondary = color(DARK.text_secondary);
-    let border = color(DARK.border_subtle);
+    let text_primary = color(GRUVBOX_DARK.text_primary);
+    let text_secondary = color(GRUVBOX_DARK.text_secondary);
+    let border = color(GRUVBOX_DARK.border_subtle);
 
     visuals.dark_mode = true;
     visuals.override_text_color = None;
-    visuals.weak_text_color = Some(color(DARK.text_muted));
-    visuals.hyperlink_color = color(DARK.focus);
-    visuals.window_fill = color(DARK.raised);
-    visuals.window_stroke = Stroke::new(1.0, border);
+    visuals.weak_text_color = Some(color(GRUVBOX_DARK.text_muted));
+    visuals.hyperlink_color = color(GRUVBOX_DARK.focus);
+    visuals.window_fill = color(GRUVBOX_DARK.raised);
+    visuals.window_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.separator));
     visuals.window_corner_radius = egui::CornerRadius::ZERO;
     visuals.window_shadow = egui::Shadow::NONE;
     visuals.menu_corner_radius = egui::CornerRadius::ZERO;
-    visuals.panel_fill = color(DARK.chrome);
+    visuals.panel_fill = color(GRUVBOX_DARK.chrome);
     visuals.popup_shadow = egui::Shadow::NONE;
-    visuals.extreme_bg_color = color(DARK.window);
-    visuals.text_edit_bg_color = Some(color(DARK.window));
-    visuals.code_bg_color = color(DARK.window);
-    visuals.faint_bg_color = color(DARK.chrome);
-    visuals.warn_fg_color = color(DARK.warn);
-    visuals.error_fg_color = color(DARK.danger);
+    visuals.extreme_bg_color = color(GRUVBOX_DARK.window);
+    visuals.text_edit_bg_color = Some(color(GRUVBOX_DARK.window));
+    visuals.code_bg_color = color(GRUVBOX_DARK.window);
+    visuals.faint_bg_color = color(GRUVBOX_DARK.chrome);
+    visuals.warn_fg_color = color(GRUVBOX_DARK.warn);
+    visuals.error_fg_color = color(GRUVBOX_DARK.danger);
     visuals.striped = false;
     visuals.button_frame = false;
     visuals.image_loading_spinners = false;
-    visuals.selection.bg_fill = color(DARK.selection);
-    visuals.selection.stroke = Stroke::new(1.0, color(DARK.focus));
-    visuals.text_cursor.stroke = Stroke::new(2.0, color(DARK.focus));
+    visuals.selection.bg_fill = color(GRUVBOX_DARK.selection);
+    visuals.selection.stroke = Stroke::new(1.0, color(GRUVBOX_DARK.focus));
+    visuals.text_cursor.stroke = Stroke::new(2.0, color(GRUVBOX_DARK.focus));
 
     for widget in [
         &mut visuals.widgets.noninteractive,
@@ -108,29 +108,29 @@ pub fn apply(ctx: &egui::Context) {
         widget.expansion = 0.0;
     }
 
-    visuals.widgets.noninteractive.bg_fill = color(DARK.chrome);
-    visuals.widgets.noninteractive.weak_bg_fill = color(DARK.chrome);
+    visuals.widgets.noninteractive.bg_fill = color(GRUVBOX_DARK.chrome);
+    visuals.widgets.noninteractive.weak_bg_fill = color(GRUVBOX_DARK.chrome);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, text_secondary);
 
-    visuals.widgets.inactive.bg_fill = color(DARK.chrome);
-    visuals.widgets.inactive.weak_bg_fill = color(DARK.chrome);
+    visuals.widgets.inactive.bg_fill = color(GRUVBOX_DARK.chrome);
+    visuals.widgets.inactive.weak_bg_fill = color(GRUVBOX_DARK.chrome);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, text_secondary);
 
-    visuals.widgets.hovered.bg_fill = color(DARK.raised);
-    visuals.widgets.hovered.weak_bg_fill = color(DARK.raised);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, color(DARK.border_strong));
+    visuals.widgets.hovered.bg_fill = color(GRUVBOX_DARK.raised);
+    visuals.widgets.hovered.weak_bg_fill = color(GRUVBOX_DARK.raised);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.separator));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, text_primary);
 
-    visuals.widgets.active.bg_fill = color(DARK.selection);
-    visuals.widgets.active.weak_bg_fill = color(DARK.selection);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, color(DARK.focus));
+    visuals.widgets.active.bg_fill = color(GRUVBOX_DARK.selection);
+    visuals.widgets.active.weak_bg_fill = color(GRUVBOX_DARK.selection);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.focus));
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, text_primary);
 
-    visuals.widgets.open.bg_fill = color(DARK.raised);
-    visuals.widgets.open.weak_bg_fill = color(DARK.raised);
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, color(DARK.border_strong));
+    visuals.widgets.open.bg_fill = color(GRUVBOX_DARK.raised);
+    visuals.widgets.open.weak_bg_fill = color(GRUVBOX_DARK.raised);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.separator));
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, text_primary);
 
     style.spacing.item_spacing = vec2(8.0, 4.0);

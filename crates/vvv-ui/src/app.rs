@@ -17,7 +17,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_chart::theme::DARK;
+use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_chart::{Backend, ChartRenderer};
 use vvv_core::CoreState;
 use vvv_core::command::CommandSpec;
@@ -27,9 +27,10 @@ use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
 use crate::theme;
 
-/// Height of the bottom panel, in points. Kept constant between idle and
-/// command modes so the chart never jumps.
-const BOTTOM_HEIGHT: f32 = theme::CHROME_HEIGHT;
+/// Height of the bottom panel, in points: the `30 px` content row plus the
+/// `1 px` top separator. Kept constant between idle and command modes so the
+/// chart never jumps.
+const BOTTOM_HEIGHT: f32 = theme::CHROME_HEIGHT + 1.0;
 
 /// Inputs the cached chart texture was rendered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,15 +141,24 @@ impl VvvApp {
             self.apply_navigation(keys);
         }
 
+        // Idle is a concrete wall (chrome); command mode is active editing on
+        // the canvas, so it borrows the chart background and text colour.
+        let background = if self.prompt.is_active() {
+            GRUVBOX_DARK.canvas
+        } else {
+            GRUVBOX_DARK.chrome
+        };
         let panel = egui::Panel::bottom("vvv-bottom")
             .exact_size(BOTTOM_HEIGHT)
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::color(DARK.chrome))
+                    .fill(theme::color(background))
                     .inner_margin(egui::Margin {
                         left: theme::CHROME_INSET_X as i8,
                         right: theme::CHROME_INSET_X as i8,
-                        top: 0,
+                        // `1 px` top margin centres the content in the `30 px`
+                        // fill left under the separator line.
+                        top: 1,
                         bottom: 0,
                     }),
             )
@@ -161,8 +171,8 @@ impl VvvApp {
             });
         ui.painter().hline(
             panel.response.rect.x_range(),
-            panel.response.rect.top(),
-            egui::Stroke::new(1.0, theme::color(DARK.border_subtle)),
+            panel.response.rect.top() + 0.5,
+            egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)),
         );
 
         if !self.prompt.is_active() {
@@ -210,9 +220,9 @@ impl VvvApp {
         let message = display_status(&self.status);
         let stats = status_stats(&self.core);
         let message_color = if message.starts_with("error") {
-            DARK.danger
+            GRUVBOX_DARK.status_danger
         } else {
-            DARK.text_secondary
+            GRUVBOX_DARK.text_primary
         };
         let size = ui.available_size();
         ui.allocate_ui_with_layout(
@@ -223,14 +233,14 @@ impl VvvApp {
                 ui.add(egui::Label::new(
                     egui::RichText::new(stats)
                         .font(theme::meta_font())
-                        .color(theme::color(DARK.text_muted)),
+                        .color(theme::color(GRUVBOX_DARK.text_muted)),
                 ));
                 ui.add_space(theme::STATUS_GAP);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(
                         egui::RichText::new(dataset)
                             .font(theme::meta_font())
-                            .color(theme::color(DARK.text_secondary)),
+                            .color(theme::color(GRUVBOX_DARK.text_primary)),
                     ));
                     ui.add_space(theme::STATUS_GAP);
                     if !message.is_empty() {
@@ -265,7 +275,7 @@ impl VvvApp {
                     .id(command_input_id())
                     .lock_focus(true)
                     .font(font.clone())
-                    .text_color(theme::color(DARK.text_primary))
+                    .text_color(theme::color(GRUVBOX_DARK.text_primary))
                     .frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
                     .align(egui::Align2::LEFT_CENTER)
@@ -277,7 +287,7 @@ impl VvvApp {
                 }
                 // The prompt glyph sits on the editable text's baseline and
                 // occupies exactly one mono cell before the first character.
-                let color = theme::color(DARK.text_primary);
+                let color = theme::color(GRUVBOX_DARK.text_primary);
                 let colon = ui.painter().layout_no_wrap(":".to_owned(), font, color);
                 ui.painter().galley(
                     egui::pos2(prompt_rect.left(), output.galley_pos.y),
@@ -295,7 +305,7 @@ impl VvvApp {
 
     fn chart_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::color(DARK.canvas)))
+            .frame(egui::Frame::NONE.fill(theme::color(GRUVBOX_DARK.canvas)))
             .show(ui, |ui| {
                 let rect = ui.max_rect().shrink(theme::CHART_INSET);
                 let pixels_per_point = ui.ctx().pixels_per_point();
@@ -325,7 +335,7 @@ impl VvvApp {
                         egui::Align2::CENTER_CENTER,
                         "No dataset loaded - press : to open a CSV",
                         theme::ui_font(),
-                        theme::color(DARK.text_secondary),
+                        theme::color(GRUVBOX_DARK.text_secondary),
                     );
                 }
             });
@@ -516,13 +526,10 @@ impl VvvApp {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 self.level1_grid(ui, &candidates, selected, width);
             });
-        let level_1_height = level_1.response.rect.height();
-        let bar_top = ctx.content_rect().bottom() - BOTTOM_HEIGHT;
-        if level_1.response.rect.bottom() > bar_top + 0.5 {
-            // The Area was positioned from its previous (shorter) height; one
-            // more frame settles it above the bar instead of over it.
-            ctx.request_repaint();
-        }
+        // Compute the height instead of reading the response rect: `Area`
+        // layout uses the previous frame's size, so a just-changed Level-1
+        // would place Level-2 one row too low for a frame and make it jitter.
+        let level_1_height = level1_height(candidates.len(), width);
 
         if let Some(spec) = highlighted {
             egui::Area::new(egui::Id::unique("vvv-level-2"))
@@ -543,51 +550,63 @@ impl VvvApp {
     fn level2_card(&self, ui: &mut egui::Ui, spec: &CommandSpec, width: f32) {
         let card_width = width.min(theme::LEVEL2_MAX_WIDTH);
         let padding = theme::LEVEL2_PADDING;
-        ui.scope(|ui| {
+        let card = ui.scope(|ui| {
             ui.set_max_width(card_width);
             egui::Frame::NONE
-                .fill(theme::color(DARK.raised))
-                .stroke(egui::Stroke::new(1.0, theme::color(DARK.border_strong)))
+                .fill(theme::color(GRUVBOX_DARK.card))
                 .inner_margin(egui::Margin::same(padding as i8))
                 .show(ui, |ui| {
                     ui.set_width((card_width - 2.0 * padding).max(0.0));
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(level2_text(spec.name, theme::color(DARK.text_primary)).strong());
+                        ui.label(
+                            level2_text(spec.name, theme::color(GRUVBOX_DARK.card_text)).strong(),
+                        );
                         ui.label(level2_text(
                             spec.category.label(),
-                            theme::color(DARK.text_muted),
+                            theme::color(GRUVBOX_DARK.card_muted),
                         ));
                     });
                     ui.add(
                         egui::Label::new(level2_text(
                             spec.summary,
-                            theme::color(DARK.text_secondary),
+                            theme::color(GRUVBOX_DARK.card_text),
                         ))
                         .wrap(),
                     );
-                    ui.label(level2_text(spec.syntax, theme::color(DARK.text_primary)));
+                    ui.label(level2_text(
+                        spec.syntax,
+                        theme::color(GRUVBOX_DARK.card_text),
+                    ));
                     if !spec.aliases.is_empty() {
                         ui.label(level2_text(
                             format!("aliases: {}", spec.aliases.join(", ")),
-                            theme::color(DARK.text_muted),
+                            theme::color(GRUVBOX_DARK.card_muted),
                         ));
                     }
                     if spec.syntax.contains("label=") {
                         ui.label(level2_text(
                             "options: label=<text>",
-                            theme::color(DARK.text_muted),
+                            theme::color(GRUVBOX_DARK.card_muted),
                         ));
                     }
                     if let Some(reason) = crate::prompt::availability(spec, &self.core) {
                         ui.label(level2_text(
                             format!("unavailable: {reason}"),
-                            theme::color(DARK.warn),
+                            theme::color(GRUVBOX_DARK.card_danger),
                         ));
                     }
-                });
+                })
         });
+        let rect = card.inner.response.rect;
+        let separator = egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator));
+        ui.painter()
+            .hline(rect.x_range(), rect.top() + 0.5, separator);
+        if width > card_width + 0.5 {
+            ui.painter()
+                .vline(rect.right() - 0.5, rect.y_range(), separator);
+        }
     }
 
     fn level1_grid(
@@ -597,9 +616,8 @@ impl VvvApp {
         selected: Option<usize>,
         width: f32,
     ) {
-        egui::Frame::NONE
-            .fill(theme::color(DARK.chrome))
-            .stroke(egui::Stroke::new(1.0, theme::color(DARK.border_subtle)))
+        let grid = egui::Frame::NONE
+            .fill(theme::color(GRUVBOX_DARK.raised))
             .show(ui, |ui| {
                 ui.set_width(width);
                 if candidates.is_empty() {
@@ -608,7 +626,7 @@ impl VvvApp {
                         egui::Label::new(
                             egui::RichText::new("no matching commands")
                                 .font(theme::ui_font())
-                                .color(theme::color(DARK.text_muted)),
+                                .color(theme::color(GRUVBOX_DARK.text_muted)),
                         ),
                     );
                     return;
@@ -632,6 +650,11 @@ impl VvvApp {
                     available / columns as f32,
                 );
             });
+        ui.painter().hline(
+            grid.response.rect.x_range(),
+            grid.response.rect.top() + 0.5,
+            egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -660,11 +683,15 @@ impl VvvApp {
                     let dimmed = crate::prompt::availability(spec, &self.core).is_some();
                     let selected = selected == Some(index);
                     let color = if selected {
-                        DARK.chrome
+                        if dimmed {
+                            GRUVBOX_DARK.text_muted
+                        } else {
+                            GRUVBOX_DARK.card_text
+                        }
                     } else if dimmed {
-                        DARK.text_disabled
+                        GRUVBOX_DARK.text_disabled
                     } else {
-                        DARK.text_secondary
+                        GRUVBOX_DARK.text_primary
                     };
                     let galley = ui.painter().layout_no_wrap(
                         spec.name.to_owned(),
@@ -684,9 +711,9 @@ impl VvvApp {
                             egui::pos2(text_pos.x + galley.size().x + 4.0, center_y + 10.0),
                         );
                         let fill = if dimmed {
-                            DARK.text_muted
+                            GRUVBOX_DARK.selection
                         } else {
-                            DARK.text_primary
+                            GRUVBOX_DARK.card
                         };
                         ui.painter().rect_filled(
                             plate,
@@ -714,6 +741,16 @@ fn level2_text(text: impl Into<String>, color: egui::Color32) -> egui::RichText 
 /// Equal columns that fill the window without a partial column.
 fn candidate_columns(width: f32) -> usize {
     (width / 320.0).ceil().max(1.0) as usize
+}
+
+/// Deterministic Level-1 height so Level-2 anchors without a frame lag.
+fn level1_height(candidates: usize, width: f32) -> f32 {
+    if candidates == 0 {
+        return theme::ROW_UI;
+    }
+    let columns = candidate_columns(width);
+    let rows = candidates.div_ceil(columns);
+    rows.min(theme::CANDIDATE_ROWS) as f32 * theme::ROW_UI
 }
 
 impl eframe::App for VvvApp {
@@ -1332,12 +1369,16 @@ mod tests {
             image.image.size()
         );
         let egui::ImageData::Color(color) = &image.image;
-        let blue = color
+        // The first series colour changed with the palette; detect it instead
+        // of a hard-coded hue so the test follows the theme.
+        let line = GRUVBOX_DARK.series[0];
+        let near = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs() < 40;
+        let series = color
             .pixels
             .iter()
-            .filter(|p| p.b() as i32 > p.r() as i32 + 40 && p.b() > 120)
+            .filter(|p| near(p.r(), line.r) && near(p.g(), line.g) && near(p.b(), line.b))
             .count();
-        assert!(blue > 0, "chart texture has no series pixels");
+        assert!(series > 0, "chart texture has no series pixels");
 
         let painted = second.shapes.iter().any(|clipped| {
             matches!(&clipped.shape, egui::Shape::Mesh(mesh)

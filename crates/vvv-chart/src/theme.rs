@@ -3,42 +3,55 @@
 
 //! Shared dark palette for the chart and the `egui` shell.
 //!
-//! The chart theme and the shell colors come from one role map so a series
-//! cannot drift from the command bar or the status bar.
+//! The palette is a Rust const, not a runtime JSON/CSS file: colours are
+//! type-checked, included at compile time, and one role map is shared by the
+//! chart and the shell. A second theme is a second `Palette` const.
+//!
+//! The current values are the Zed "Gruvbox Dark" theme roles. The theme file
+//! is MIT-licensed; only colour values are used here, not the JSON file.
 
 use ferrochart_core::geom::{Css, Rgba};
 use ferrochart_core::theme::Theme;
 
-/// Stage 1 dark-theme roles.
+/// Theme name shown by a future theme picker.
+pub const NAME: &str = "Gruvbox Dark";
+
+/// Gruvbox Dark roles used by both the chart and the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
-    /// Window and gutters.
+    /// Window and gutters (`editor.background`).
     pub window: Rgba,
-    /// Chart plane.
+    /// Chart plane (`editor.background`).
     pub canvas: Rgba,
-    /// Status bar, command bar and Level-1 popup.
+    /// Status and command bar (`status_bar.background`).
     pub chrome: Rgba,
-    /// Level-2 card, hover and selected row.
+    /// Level-1 popup and panels (`panel.background`).
     pub raised: Rgba,
-    /// Separators and popup frames.
+    /// Level-2 card: the light inverse surface (calmer cream).
+    pub card: Rgba,
+    /// Structural separator between adjacent surfaces (`border`).
+    pub separator: Rgba,
+    /// Internal hover and inactive border (`border.variant`).
     pub border_subtle: Rgba,
-    /// Level-2 frame and active borders.
-    pub border_strong: Rgba,
-    /// Command input, titles and values.
+    /// Command input, status text, command names and axis labels (`text`).
     pub text_primary: Rgba,
-    /// Descriptions, axis labels and status message.
+    /// Descriptions and weaker body text.
     pub text_secondary: Rgba,
-    /// Aliases, units and secondary muted text.
+    /// Aliases, units and compact statistics (`text.muted`).
     pub text_muted: Rgba,
-    /// Unavailable commands and disabled affordances.
+    /// Unavailable commands and disabled affordances (`text.disabled`).
     pub text_disabled: Rgba,
-    /// Caret, focus ring and selected-row bar.
+    /// Text on the light Level-2 card (`panel.background`).
+    pub card_text: Rgba,
+    /// Muted text on the light Level-2 card (`border`).
+    pub card_muted: Rgba,
+    /// Caret, focus ring and links (`text.accent`).
     pub focus: Rgba,
-    /// Selected row fill.
+    /// Selected unavailable command plate (`element.selected`).
     pub selection: Rgba,
     /// Chart grid.
     pub grid: Rgba,
-    /// Chart axes.
+    /// Reserved axis-line colour; Stage 1 hides the line.
     pub axis_line: Rgba,
     /// Crosshair lines.
     pub crosshair: Rgba,
@@ -48,54 +61,67 @@ pub struct Palette {
     pub crosshair_label_text: Rgba,
     /// Annotation lines and plates.
     pub annotation: Rgba,
-    /// Errors and destructive actions.
+    /// Errors and destructive actions (`error`).
     pub danger: Rgba,
-    /// Warnings and unavailable commands.
+    /// Error text on the dark status bar; a lightened Gruvbox red.
+    pub status_danger: Rgba,
+    /// Error text on the light Level-2 card.
+    pub card_danger: Rgba,
+    /// Warnings (`warning`).
     pub warn: Rgba,
-    /// Success.
+    /// Success (`success`).
     pub ok: Rgba,
-    /// Up candle and volume.
+    /// Up candle and volume (`diff.plus`).
     pub up: Rgba,
-    /// Down candle and volume.
+    /// Down candle and volume (`diff.minus`).
     pub down: Rgba,
     /// Series colors, assigned in order.
     pub series: [Rgba; 8],
 }
 
-/// Stage 1 dark palette.
-pub const DARK: Palette = Palette {
-    window: Rgba::hex(0x111216),
-    canvas: Rgba::hex(0x15161A),
-    chrome: Rgba::hex(0x1B1C21),
-    raised: Rgba::hex(0x23252B),
-    border_subtle: Rgba::hex(0x2A2C33),
-    border_strong: Rgba::hex(0x3A3D46),
-    text_primary: Rgba::hex(0xD8DAE0),
-    text_secondary: Rgba::hex(0xA0A4AE),
-    text_muted: Rgba::hex(0x8A8E99),
-    text_disabled: Rgba::hex(0x737782),
-    focus: Rgba::hex(0x6FA8FF),
-    selection: Rgba::hex(0x2A3549),
-    grid: Rgba::hex(0x23252B),
-    axis_line: Rgba::hex(0x34373F),
-    crosshair: Rgba::hex(0x8A8F9C),
-    crosshair_label_bg: Rgba::hex(0x2A2C33),
-    crosshair_label_text: Rgba::hex(0xE6E8ED),
-    annotation: Rgba::hex(0x9AA3B2),
-    danger: Rgba::hex(0xE06C75),
-    warn: Rgba::hex(0xD9A441),
-    ok: Rgba::hex(0x6FBF8F),
-    up: Rgba::hex(0x3FB58A),
-    down: Rgba::hex(0xE06C75),
+/// Gruvbox Dark palette.
+pub const GRUVBOX_DARK: Palette = Palette {
+    window: Rgba::hex(0x282828),
+    canvas: Rgba::hex(0x282828),
+    chrome: Rgba::hex(0x4C4642),
+    raised: Rgba::hex(0x3A3735),
+    card: Rgba::hex(0xEBDBB2),
+    separator: Rgba::hex(0x5B534D),
+    border_subtle: Rgba::hex(0x494340),
+    text_primary: Rgba::hex(0xFBF1C7),
+    text_secondary: Rgba::hex(0xEBDBB2),
+    text_muted: Rgba::hex(0xC5B597),
+    text_disabled: Rgba::hex(0x998B78),
+    card_text: Rgba::hex(0x3A3735),
+    card_muted: Rgba::hex(0x5B534D),
+    focus: Rgba::hex(0x83A598),
+    selection: Rgba::hex(0x5B524C),
+    // No grid token in the Zed theme; this is the suggested near-text value.
+    grid: Rgba::hex(0x3F3F3D),
+    axis_line: Rgba::hex(0x3F3F3D),
+    crosshair: Rgba::hex(0xC5B597),
+    crosshair_label_bg: Rgba::hex(0x3A3735),
+    crosshair_label_text: Rgba::hex(0xFBF1C7),
+    annotation: Rgba::hex(0xC5B597),
+    danger: Rgba::hex(0xFB4934),
+    status_danger: Rgba::hex(0xFF8A7A),
+    // Darker than Gruvbox red so the calmer card keeps AA contrast.
+    card_danger: Rgba::hex(0xA81F18),
+    warn: Rgba::hex(0xF9BD2F),
+    ok: Rgba::hex(0xB8BB26),
+    up: Rgba::hex(0xB8BB26),
+    down: Rgba::hex(0xFB4934),
+    // Bright Gruvbox hues ordered by prominence: warm/bright first, the
+    // muted blue kept but pushed back, cream last.
     series: [
-        Rgba::hex(0x5B9DFF),
-        Rgba::hex(0xE3A857),
-        Rgba::hex(0x49BFA3),
-        Rgba::hex(0xB48CF2),
-        Rgba::hex(0xE27A93),
-        Rgba::hex(0x56C1DC),
-        Rgba::hex(0xB4C46B),
-        Rgba::hex(0xC9A27E),
+        Rgba::hex(0xFABD2E),
+        Rgba::hex(0x8EC07C),
+        Rgba::hex(0xD3869B),
+        Rgba::hex(0xB8BB26),
+        Rgba::hex(0x83A598),
+        Rgba::hex(0xFE7F18),
+        Rgba::hex(0xFB4934),
+        Rgba::hex(0xEBDBB2),
     ],
 };
 
@@ -105,7 +131,8 @@ impl Palette {
     pub const fn chart_theme(&self) -> Theme {
         Theme {
             background: self.canvas,
-            text: self.text_secondary,
+            // Axis labels are data-adjacent; keep them readable but muted.
+            text: self.text_muted,
             grid: self.grid,
             // Stage 1 draws only the grid; the axis lines are hidden.
             axis_line: self.canvas,

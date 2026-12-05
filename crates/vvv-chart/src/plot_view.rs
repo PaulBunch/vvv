@@ -47,7 +47,7 @@ impl PlotView {
     pub fn new() -> Self {
         Self {
             plot: Plot::new(PlotOptions {
-                theme: crate::theme::DARK.chart_theme(),
+                theme: crate::theme::GRUVBOX_DARK.chart_theme(),
                 crosshair: true,
                 ..PlotOptions::default()
             }),
@@ -109,7 +109,7 @@ impl PlotView {
                 let id = self.plot.add_mark(
                     MarkKind::Line,
                     MarkOptions {
-                        color: Some(crate::theme::DARK.series[0]),
+                        color: Some(crate::theme::GRUVBOX_DARK.series[0]),
                         ..MarkOptions::default()
                     },
                 )?;
@@ -159,7 +159,7 @@ impl PlotView {
 
     fn rule_for(&self, annotation: &Annotation) -> Option<RuleOptions> {
         let style = RuleOptions {
-            color: Some(crate::theme::DARK.annotation),
+            color: Some(crate::theme::GRUVBOX_DARK.annotation),
             line_width: Css(1.0),
             line_style: LineDash::Solid,
             label_bg: true,
@@ -527,14 +527,14 @@ mod tests {
     #[test]
     fn annotations_use_solid_annotation_style() {
         let view = PlotView::new();
-        assert_eq!(view.plot().theme().background, crate::theme::DARK.canvas);
+        assert_eq!(view.plot().theme().background, crate::theme::GRUVBOX_DARK.canvas);
         let rule = view
             .rule_for(&Annotation::HorizontalLine {
                 y: 1.0,
                 label: Some("entry".to_string()),
             })
             .expect("horizontal rule");
-        assert_eq!(rule.color, Some(crate::theme::DARK.annotation));
+        assert_eq!(rule.color, Some(crate::theme::GRUVBOX_DARK.annotation));
         assert_eq!(rule.line_style, LineDash::Solid);
         assert_eq!(rule.line_width, Css(1.0));
         assert!(rule.label_bg);
