@@ -104,7 +104,7 @@ Contrast on `bg.canvas`: primary `13.0:1`, secondary `10.8:1`, muted `7.3:1`, di
 
 ### Typography
 
-One monospace family for the whole application. Stage 1 uses the built-in `egui` monospace; task 1.8 replaces it with one vendored mono family and adds Cyrillic coverage. Keep three sizes only:
+One monospace family for the whole application: **Lilex Regular 2.630** (SIL OFL 1.1, `crates/vvv-chart/assets/fonts`). The same bytes drive the `egui` shell and the chart `TextEngine`; Lilex is the engine's default font (it answers `FontId(0)`), while the bundled ASCII subset stays as the fallback for glyphs Lilex lacks (`□ ▲ ▼`). Lilex covers U+04xx. Keep three sizes only:
 
 | Token       | Size / line | Use                                                  |
 | ----------- | ----------- | ---------------------------------------------------- |
@@ -159,7 +159,7 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 - Structural separators follow the Zed convention: each surface draws only the single edge that faces its neighbour. Stacked chrome draws a top `separator`; Level-1 draws a top `separator`; Level-2 draws a top `separator` and a right `separator` only when the window is wider than the card. There is no full `Frame` outline, no line on the window's outer edges, and no doubled line at a shared boundary.
 - `separator` is the one structural line colour. `border.subtle` is only for internal hovers and inactive controls.
 - `egui` rounding and shadows are disabled globally in the style, not per-widget.
-- Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv uses **`2 px`** as the single accent radius, so widget rounding and the Level-1 selection plate share one value; `0`, `4` and `6` remain comparison options only.
+- Zed does not use one radius token: its scale is `2/4/6/8/12/16/24/full`; buttons use `4 px` (`rounded_sm`), some controls use `2 px` or `6 px`, and the client-side window decoration uses `10 px`. vvv uses **`2 px`** as the single accent radius, so widget rounding and the Level-1 selection plate share one value. This is final for Stage 1.
 - Structural elements remain `0`. Using more than one accent radius for different elements would be a revision of the fixed one-token invariant, not an implementation detail.
 
 ### Annotations
@@ -203,10 +203,10 @@ Manual annotations have no tag (absence means human). DSL- and agent-created ann
 
 ## Visual iteration (non-blocking)
 
-- Accent radius: the current value is in **Borders, rounding, shadows**; compare `0`, `4` and `6` live. Structural elements stay `0`.
-- Command-bar type: `13 px` on a `24 px` row is the first approximation; Helix and Zed remain the bounds if it still reads too large or too tight live.
+- Accent radius: `2 px` is confirmed for Stage 1 (see **Borders, rounding, shadows**). Structural elements stay `0`.
+- Command-bar type: `13 px` on a `24 px` row is confirmed for Stage 1.
 - Chart axes: hidden in Stage 1; keep the grid-only reading unless live use shows that the plot bounds need a stronger edge.
 - Status content: basename + short outcome + `N pts`/`N ann`; the fuller path/ranges stay in the clipboard until live use shows a missing readout.
-- Zone label: top-left-inside is confirmed for the first render; keep the centered-between-edges variant for comparison.
+- Zone label: top-left-inside is confirmed for Stage 1.
 - Chart breathing room: `3%` per side is confirmed; tune later if it reads wrong on dense data.
-- Light theme: deferred to a later stage; not part of the Stage 1 visual pass.
+- Light theme: deferred to Stage 2 (theme system); not part of the Stage 1 visual pass.
