@@ -264,7 +264,7 @@ vvv-core
 - Ручной `zoom`/`pan` по клавишам в `vvv-ui` — заменить на `InputEvent::Key`/`Wheel` в `handle_input`; командные `zoom`/`pan` оставить для CLI/скриптов.
 - `render_empty` — оставить только как «пустой `Plot`/`Chart`» для стартового экрана, без отдельной ветки данных.
 
-### 6.4 Статус рекомендаций (на 2026-12-02)
+### 6.4 Статус рекомендаций (на 2026-12-06)
 
 | Рекомендация                                    | Статус                             |
 | :---------------------------------------------- | :--------------------------------- |
@@ -278,7 +278,7 @@ vvv-core
 | Zero-copy `egui_wgpu::CallbackTrait`            | `(выполнено)` — Stage 1, task 1.6  |
 | UI visual design (user review)                  | `(выполнено)` — Stage 1, task 1.7; визуальный проход утверждён |
 | Mechanical UI and Cyrillic annotation text      | `(выполнено)` — Stage 1, task 1.8; токены, метки аннотаций внутри plot, Lilex 2.630 с кириллицей |
-| Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(открыто)` — Stage 1, task 1.9  |
+| Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(выполнено)` — Stage 1, task 1.9; Shift+Tab, column scroll, ghost/Right, caret-at-end, `;`, Level-2 contract |
 | CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(открыто)` — Stage 1, task 1.10 |
 | Command grammar usability (annotation options)  | `(открыто)` — Stage 1, task 1.11   |
 | Keyboard navigation в vendored `Plot`           | `(открыто)` — Stage 1, task 1.12   |

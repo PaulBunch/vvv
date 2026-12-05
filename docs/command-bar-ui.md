@@ -64,12 +64,14 @@ Entered exclusively by pressing `:`.
 - Focus moves to the input field.
 - Level-1 candidate popup appears immediately above the bottom panel, touching it with **zero gap** (initially showing the most relevant / frequent commands from the catalog).
 - The Level-2 card stays closed when the prompt opens; it appears only after `Tab` / `Shift+Tab` cycling or an exact typed command/alias (see §5).
+- Ghost text shows the untyped suffix of the best canonical-name candidate; it is display-only until accepted with `Right` (see §4.3).
 - The right-side chart context may stay visible or be temporarily replaced by the command line; the bottom panel height is stable.
 
 ### 3.3 Exit from active mode
 
 - `Esc` — cancel, discard current input, return to idle. No command is executed.
 - `Enter` — attempt to parse and execute the current line. On success or handled error the mode ends and the status bar shows the outcome message. On pure parse error the mode may stay open with the error shown, or close; prefer closing and showing the error in the status bar for Stage 1 simplicity.
+- A line may contain several commands separated by `;` outside quotes. They run in order and each outcome is shown in the status bar; errors do not stop the line, while `quit` does. `&&`/`||` are deferred and `&`/`|` need a job/stream model.
 - Successful execution of `quit` terminates the application (or the batch context).
 
 ## 4. Level-1 Candidate Popup
@@ -88,7 +90,7 @@ Entered exclusively by pressing `:`.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
 - **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
 - The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `bg.card`, text `card.text`. Other candidates are `text.primary`. Unavailable commands stay visible in `text.disabled`; when selected, their plate uses `selection.fill` and `text.muted`.
-- Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows, Stage 1 shows the first 10; column scrolling/stepping is task 1.9, and typing narrows the list in the meantime.
+- Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows per column, the grid shows a window of columns: `Tab` past the bottom of the last visible column scrolls exactly one column to the right and selects the top of the newly visible column; `Shift+Tab` mirrors the order.
 
 ### 4.2 Filtering & Ordering
 
@@ -104,9 +106,10 @@ Entered exclusively by pressing `:`.
 
 | Input                | Action                                                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `Tab`                | Select next candidate and **immediately substitute** its canonical name into the input line (replacing the current command token). Popup stays open. |
-| `Shift+Tab`          | Select previous candidate and substitute its name the same way.                                                                           |
+| `Tab`                | Select next candidate, **immediately substitute** its canonical name into the input line, and move the caret to the end. Popup stays open. |
+| `Shift+Tab`          | Select previous candidate, substitute its name the same way, and move the caret to the end.                                              |
 | `Ctrl+N` / `Ctrl+P`  | Same as Tab / Shift+Tab (optional convenience).                                                                                           |
+| `Right`              | When ghost text is visible and the caret is at the end, accept it: complete the typed verb to the canonical command name and leave the caret at the end. Otherwise it is a normal caret move. |
 | `↑` / `↓`            | Walk session history (previous / next command from the current session). Candidate selection is driven by `Tab` / `Shift+Tab` (or `Ctrl+N` / `Ctrl+P`). |
 | Printable characters | Append to the input and re-filter. After a Tab substitution the user can simply type a space and continue with arguments.                 |
 | `Enter`              | Execute the current line as-is (no extra “accept candidate” step).                                                                        |
@@ -123,14 +126,14 @@ When the command token is complete, Level-1 may optionally begin showing argumen
   - the typed verb exactly matches a canonical command name or alias.
   It is **not** shown merely because the prompt opened, because the input is empty, or because a partial prefix highlights a candidate.
 - Width: `min(54em, window width)`, left-aligned; at the `13 px` font this is at most `702 px`. On a narrower window the card shrinks with the window. Level-1 remains full width behind it.
-- Layout: `12 px` padding on all sides, `20 px` line height. All text uses the same `13 px` monospace as the command line and Level-1; hierarchy comes from color and weight, not size.
-- Surface: the calmer light `bg.card` with `card.text`/`card.muted`; the unavailable reason uses `card.danger`. The card draws one top `separator` and, only when the window is wider than the card, one right `separator`; no full frame, no bottom or left line.
-- Content (single command only):
-  - Full summary / description
-  - Aliases
-  - Syntax / signature
-  - Available options / flags (e.g. `label=<text>`)
-  - If the command is currently unavailable: a short reason (e.g. “No dataset loaded”, “No annotations to clear”)
+- Layout: `12 px` padding on all sides, `20 px` line height. All text uses the same `13 px` monospace as the command line and Level-1; all Level-2 lines use one `card.text` color, and only the unavailable reason uses `card.danger`. Summary, args and aliases wrap inside the card at the `20 px` line rhythm, with no extra gap between blocks.
+- Height: the card reserves seven lines (`164 px` including padding) and scrolls vertically only when the wrapped text needs an eighth line; normal catalog entries never reach the cap.
+- Surface: the calmer light `bg.card` with one `card.text` color for every line; the unavailable reason uses `card.danger`. The card draws one top `separator` and, only when the window is wider than the card, one right `separator`; no full frame, no bottom or left line.
+- Content (single command only, in order):
+  - Full summary / description; no command-name or category header.
+  - `Args:` with the signature minus the command name, including options inline (e.g. `Args: <x> [label=<text>]`); omitted when the command takes no arguments.
+  - `Aliases:` when the command has any.
+  - `Unavailable:` with a short reason (e.g. “No dataset loaded”, “No annotations to clear”) when the command cannot succeed now.
 - Visually distinct from the Level-1 grid by the light `bg.card` surface, not by a full outline or a different type scale.
 - Disappears when no command is matched or highlighted, and when the user edits the text after a Tab cycle unless the new text is an exact command/alias.
 
@@ -171,6 +174,7 @@ This remains out of scope for the initial command-bar implementation.
 | `Enter`             | Active           | Execute current line                               |
 | `Tab` / `Shift+Tab` | Active + popup   | Cycle candidates and substitute name into input    |
 | `Ctrl+N` / `Ctrl+P` | Active + popup   | Same as Tab / Shift+Tab                            |
+| `Right`             | Active + ghost   | Accept ghost completion and keep the caret at end  |
 | `↑` / `↓`           | Active           | Walk session history                               |
 | `?`                 | Idle (or Active) | Show help / key reference (via command or overlay) |
 

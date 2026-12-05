@@ -125,7 +125,9 @@ Depends on: the existing command bar from Stage 1; independent of the visual-des
 - Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
 - Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.
 
-Check (2026-12-05): `Shift+Tab` was swallowed by the plain-`Tab` check because `egui::InputState::consume_key` ignores extra Shift/Alt; `CommandKeys::read` now consumes Shift+Tab first and a regression test covers it. Verified through `scripts/gui-sway-screenshot.sh -x ':' -m 'Shift+Tab'`. Column-major scroll/ghost/`;` remain.
+Check (2026-12-05): `Shift+Tab` was swallowed by the plain-`Tab` check because `egui::InputState::consume_key` ignores extra Shift/Alt; `CommandKeys::read` now consumes Shift+Tab first and a regression test covers it. Verified through `scripts/gui-sway-screenshot.sh -x ':' -m 'Shift+Tab'`.
+
+Check (2026-12-06): Level-1 windows its columns (`candidate_rows` / `first_candidate_column`), ghost text is accepted with plain `Right` and leaves the caret at the end, `Tab`/`Shift+Tab` substitutions also move the caret to the end, the Level-2 card starts with the summary, shows `Args:` without repeating the command name, uses one text color except `Unavailable:`, stacks lines on the `20 px` rhythm and reserves seven lines before scrolling, and `;` sequences live in `vvv_core::command::split_sequence` / `CoreState::execute_sequence`. The Level-2 `Area` id is keyed by command/width/availability so a longer card can grow after a shorter one; cards are pre-measured when the prompt opens and `fade_in` is disabled, so switching commands does not blink. Verified with `scripts/gui-sway-screenshot.sh -R 420x400 -x ':' -k Tab -K 2` (five `save` lines with the full Level-1 list). Tests cover scroll-at-edge, ghost/Tab caret placement, quoted separators, continue-on-error and stop-on-quit.
 
 Acceptance: the command bar behaves like a Helix-style completion list and can apply a short annotation sequence in one line.
 

@@ -73,7 +73,7 @@ Themes are Rust `Palette` consts in `crates/vvv-chart/src/theme.rs`. There is no
 | ---------------------- | --------- | ------------------------------------------- |
 | `bg.window`            | `#282828` | window, gutters, area behind panels         |
 | `bg.canvas`            | `#282828` | chart plane                                 |
-| `bg.chrome`            | `#4C4642` | idle status bar ("concrete wall")            |
+| `bg.chrome`            | `#4C4642` | idle status bar ("concrete wall")           |
 | `bg.raised`            | `#3A3735` | Level-1 popup and panels                    |
 | `bg.card`              | `#EBDBB2` | Level-2 light card (calmer cream)           |
 | `separator`            | `#5B534D` | structural line between adjacent surfaces   |
@@ -83,7 +83,7 @@ Themes are Rust `Palette` consts in `crates/vvv-chart/src/theme.rs`. There is no
 | `text.muted`           | `#C5B597` | aliases, stats, annotation and axis labels  |
 | `text.disabled`        | `#998B78` | unavailable commands and disabled controls  |
 | `card.text`            | `#3A3735` | text on the light Level-2 card              |
-| `card.muted`           | `#5B534D` | aliases and categories on the light card    |
+| `card.muted`           | `#5B534D` | reserved secondary text on the light card   |
 | `card.danger`          | `#A81F18` | error text on the light card                |
 | `status.danger`        | `#FF8A7A` | error text on the dark status bar           |
 | `focus`                | `#83A598` | caret, focus ring and links                 |
@@ -118,25 +118,26 @@ The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15
 
 Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 text inset (Zed reaches 12 px as its 4 px outer plus 8 px list inset).
 
-| Token                | Value  | Use                                                      |
-| -------------------- | ------ | -------------------------------------------------------- |
-| `space.1`            | `4`    | inner gaps, label offset                                 |
-| `space.2`            | `8`    | card/panel padding, item gap                             |
-| `space.chrome.x`     | `12`   | status/command bar inset, synced with `cell.candidate.x` |
-| `space.3`            | `12`   | group spacing                                            |
-| `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter)   |
-| `space.5`            | `20`   | Level-2 line height                                      |
-| `space.6`            | `24`   | section spacing                                          |
+| Token                | Value  | Use                                                                     |
+| -------------------- | ------ | ----------------------------------------------------------------------- |
+| `space.1`            | `4`    | inner gaps, label offset                                                |
+| `space.2`            | `8`    | card/panel padding, item gap                                            |
+| `space.chrome.x`     | `12`   | status/command bar inset, synced with `cell.candidate.x`                |
+| `space.3`            | `12`   | group spacing                                                           |
+| `space.4`            | `16`   | group gutter (Level-1 columns have no separate gutter)                  |
+| `space.5`            | `20`   | Level-2 line height                                                     |
+| `space.6`            | `24`   | section spacing                                                         |
 | `row.chrome`         | `30`   | status/command content row; panel is `31` with the `1 px` top separator |
-| `row.candidate`      | `24`   | Level-1 row                                              |
-| `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`         |
-| `cell.candidate.min` | `240`  | comfortable minimum equal column width                   |
-| `cell.candidate.max` | `320`  | hard maximum equal column width                          |
-| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; scrolling is 1.9)  |
-| `level2.padding`     | `12`   | Level-2 card inset on all sides                          |
-| `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)                |
-| `chart.inset`        | `8`    | breathing room between the chart and panel edges         |
-| `border.width`       | `1`    | every border and separator                               |
+| `row.candidate`      | `24`   | Level-1 row                                                             |
+| `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`                        |
+| `cell.candidate.min` | `240`  | comfortable minimum equal column width                                  |
+| `cell.candidate.max` | `320`  | hard maximum equal column width                                         |
+| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; extra columns scroll)             |
+| `level2.padding`     | `12`   | Level-2 card inset on all sides                                         |
+| `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)                               |
+| `level2.max.height`  | `164`  | seven `20 px` lines plus padding; scroll beyond                         |
+| `chart.inset`        | `8`    | breathing room between the chart and panel edges                        |
+| `border.width`       | `1`    | every border and separator                                              |
 
 Stage 1 is compact-only. A comfortable density mode is not planned.
 
@@ -148,7 +149,7 @@ Measured from Helix and Zed, then adapted to the stable `30 px` content row (`31
 - command line: `text.ui` (13 px) on a 24 px line, vertically centered in the 30 px fill; no extra row; horizontal inset `space.chrome.x`; command mode paints the bar with `bg.canvas` and `text.primary` (active editing happens on the canvas), while idle keeps the `bg.chrome` wall; the bar content is the 30 px fill under a `1 px` top separator;
 - Level-1: full window width, no vertical padding, up to 10 rows of 24 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
 - Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name. An available command uses `bg.card` as the fill and `card.text` as the text; an unavailable command uses `selection.fill` and `text.muted`. Other commands use `text.primary`; unavailable ones use `text.disabled`;
-- Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height; the calmer light `bg.card` with `card.text`/`card.muted` and `card.danger` for the unavailable reason. It draws one top separator and, only when the window is wider than the card, one right separator; no full frame, no bottom or left line; same 13 px font as Level-1;
+- Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height; the calmer light `bg.card` with one `card.text` color and `card.danger` only for the unavailable reason. It draws one top separator and, only when the window is wider than the card, one right separator; no full frame, no bottom or left line; same 13 px font as Level-1. Wrapped text scrolls only after seven lines; normal catalog entries never reach the cap.
 - command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.
 
 Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
@@ -176,16 +177,16 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 
 Eight explicit colors, assigned in order and never silently recycled past eight:
 
-| #   | Hex       | Role                          |
-| --- | --------- | ----------------------------- |
+| #   | Hex       | Role                                  |
+| --- | --------- | ------------------------------------- |
 | 1   | `#FABD2E` | primary series / chart `line`, yellow |
-| 2   | `#8EC07C` | green                         |
-| 3   | `#D3869B` | purple                        |
-| 4   | `#B8BB26` | lime                          |
-| 5   | `#83A598` | blue (kept, not first)        |
-| 6   | `#FE8019` | orange                        |
-| 7   | `#FB4934` | red                          |
-| 8   | `#EBDBB2` | light cream                   |
+| 2   | `#8EC07C` | green                                 |
+| 3   | `#D3869B` | purple                                |
+| 4   | `#B8BB26` | lime                                  |
+| 5   | `#83A598` | blue (kept, not first)                |
+| 6   | `#FE8019` | orange                                |
+| 7   | `#FB4934` | red                                   |
+| 8   | `#EBDBB2` | light cream                           |
 
 Bright hues lead so the first series carries the eye; the muted blue stays available but is not ranked first. The first four are the primary set. Beyond four series a legend is required; beyond eight the palette must not repeat silently. Up/down, danger/warn and annotation colors are separate roles and are not reused for series.
 
