@@ -257,6 +257,43 @@ pub fn parse(line: &str) -> Result<Command, CommandError> {
     })
 }
 
+/// Splits one interactive line into `;`-separated commands.
+///
+/// Semicolons inside double quotes are literal, matching [`parse`] quoting.
+/// Blank segments are dropped.
+#[must_use]
+pub fn split_sequence(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+
+    for (index, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                let part = line[start..index].trim();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
 fn tokenize(line: &str) -> Result<Vec<String>, CommandError> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -389,6 +426,23 @@ impl CoreState {
         let output = self.execute_command(spec, &command)?;
         self.generation = self.generation.wrapping_add(1);
         Ok(output)
+    }
+
+    /// Executes `;`-separated commands in order.
+    ///
+    /// Errors are returned in place and do not stop the sequence; a command
+    /// that requests quit ends it.
+    pub fn execute_sequence(&mut self, line: &str) -> Vec<Result<CommandOutput, CommandError>> {
+        let mut results = Vec::new();
+        for part in split_sequence(line) {
+            let result = self.execute(part);
+            let quit = result.as_ref().is_ok_and(|output| output.effects.quit);
+            results.push(result);
+            if quit {
+                break;
+            }
+        }
+        results
     }
 
     /// Executes a multi-line script, skipping blank lines and `#` comments.
@@ -854,6 +908,36 @@ mod tests {
             parse("open \"data.csv"),
             Err(CommandError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn sequence_splits_outside_quotes() {
+        assert_eq!(split_sequence("vline 1; vline 2"), ["vline 1", "vline 2"]);
+        assert_eq!(
+            split_sequence("vline 1 label=\"a;b\";"),
+            ["vline 1 label=\"a;b\""]
+        );
+        assert!(split_sequence("  ;  ").is_empty());
+    }
+
+    #[test]
+    fn sequence_continues_after_errors_and_stops_at_quit() {
+        let mut state = CoreState::new();
+        let results = state.execute_sequence("vline 1; bogus; vline 2");
+        assert_eq!(results.len(), 3);
+        assert!(results.first().is_some_and(Result::is_ok));
+        assert!(results.get(1).is_some_and(Result::is_err));
+        assert!(results.get(2).is_some_and(Result::is_ok));
+        assert_eq!(state.annotations().len(), 2);
+
+        let results = state.execute_sequence("vline 3; quit; vline 4");
+        assert_eq!(results.len(), 2);
+        assert!(
+            results
+                .get(1)
+                .is_some_and(|result| result.as_ref().is_ok_and(|output| output.effects.quit))
+        );
+        assert_eq!(state.annotations().len(), 3);
     }
 
     #[test]
