@@ -1,6 +1,6 @@
 # Stage 2 — atomic tasks
 
-Execution breakdown of Stage 2 in [ROADMAP.md](../../ROADMAP.md). `ROADMAP.md` is the status source; this file is the working checklist.
+Execution breakdown of Stage 2 in [ROADMAP.md](../../ROADMAP.md), including the 0.1.0 release gate after task 2.7. `ROADMAP.md` is the status source; this file is the working checklist.
 
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task.
 
@@ -83,6 +83,37 @@ Depends on: 2.3, 2.5.
 
 Acceptance: at least two synchronized views of the same dataset pan/zoom together without drift.
 
+## Milestone 0.1.0 — first public release
+
+Cut the first public release after 2.7, before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7.
+
+**In 0.1.0**
+
+- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation, candlesticks with volume, and multiple series/panels/Y axes.
+- Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, and session save/restore.
+
+**Not in 0.1.0** (post-release): data composition (2.8), columnar cache (2.9), screenshot-overlay (2.10), image export (2.11), the Stage 2 test/documentation sweep (2.12), command-bar/status polish (2.13), and the theme system (2.14).
+
+**Release checklist**
+
+- [ ] Scope: 2.1–2.7 acceptance criteria pass; no release-blocking bugs remain.
+- [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, open multiple series/panes, annotate, then save and restore a session; repeat the supported paths through the headless CLI.
+- [ ] Version/tag: workspace version `0.1.0` (already set), `vvv --version` reports it, `Cargo.lock` is committed, and an annotated `v0.1.0` tag is created on `main`.
+- [ ] Release notes: user-facing summary, known limitations and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.
+- [ ] Docs: update `README.md`, `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`; keep `ROADMAP.md` and this file in sync.
+- [ ] CI (currently absent): add a GitHub Actions workflow on Linux with `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and a release build; cache Cargo; keep GPU tests on the CPU fallback where no adapter is available.
+- [ ] Binary packaging: build `vvv-app`, attach archives (`.tar.gz` on Linux/macOS, `.zip` on Windows) with SHA-256 checksums to the GitHub Release.
+- [ ] Organization: create the `0.1.0` milestone and issue labels, decide the release owner, and release from `main`; a `CONTRIBUTING.md` and issue templates are optional for 0.1.0.
+
+**Open questions**
+
+- Target platform matrix: propose Linux x86_64 and Windows x86_64 as tier 1, macOS arm64/x86_64 as tier 2 or source-build only; decide before the first artifact build.
+- Code signing/notarization: Windows Authenticode and macOS notarization need accounts and cost; 0.1.0 can ship unsigned if that is acceptable.
+- Distribution: GitHub Releases only; crates.io publication stays deferred until the first-party crates have metadata and a stable API.
+- Release cadence and support: 0.x may change session/command formats; state the compatibility policy in the release notes.
+- MSRV: advertise Rust 1.95 or keep the current workspace requirement as build-from-source guidance.
+- CI depth: whether tag builds alone produce artifacts or every `main` push also runs the release profile.
+
 ## 2.8 Data composition
 
 Depends on: 2.2, 2.3.
@@ -148,3 +179,11 @@ Depends on: the Stage 1 command bar and status bar.
 - **Argument hints after a space.** Once the command verb is complete and a space is typed, switch Level-1 from command names to command-specific argument, option and value hints. For `open`/`save`, offer filesystem paths and directory contents; for options, offer option names/values. Use the Helix completion menu as a UX reference, but keep one completion model in `vvv-core` (catalog metadata plus a path source) so CLI, GUI and MCP stay identical. Level-1 stays full width and keeps the same row metrics; the command list remains reachable by deleting back to the verb.
 
 Acceptance: fuzzy matches are visible without losing readability, the status/copy behavior is documented and tested, and after `command ` the popup offers the command's arguments or paths instead of unrelated command names.
+
+## 2.14 Theme system
+
+- Add a light theme from the same role map as the current dark theme.
+- Support font selection (Lilex default, JetBrains Mono option) and user-editable themes.
+- Keep one palette/typography source shared by the shell and the chart.
+
+Acceptance: switching theme updates the shell and chart from one source; no hard-coded colours live outside the theme definitions.

@@ -61,20 +61,29 @@ Status (2026-12-06): Stage 1 is complete. `cargo test --workspace` is green, the
 
 ## Stage 2. Data and Verification
 
-Atomic breakdown: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
+Atomic breakdown and 0.1.0 release checklist: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
 
-- [ ] Research spike: study binjr (Java) CSV/datetime parsing, reusable parsing profiles, workspace/session UX, and record reusable patterns plus rejected ideas in `docs/binjr-research.ru.md` (RU)
-- [ ] Parsing profiles for "raw" CSVs (date/time, delimiters, column mapping), including universal X/Y series selection (which column is X, which is Y)
-- [ ] Data table for loaded datasets with search and filtering (inspect raw rows without leaving the chart)
-- [ ] Chart type and presentation selection: line, scatter, bars, histogram, heatmap; colors, log axes, stacking and overlay as series properties, not separate chart modes; chart appearance settings including axis visibility, with a vendor `AxisOptions::line_visible` (or `axis_line: Option<Rgba>`) so labels/grid can remain when the axis line is hidden
-- [ ] Candlestick (OHLC) series rendering on the shared axis model using `ferrochart-core::Chart` (`SeriesKind::Candlestick`/`Volume`, time-indexed discrete X, optional panes) rather than a first-party candlestick glyph
-- [ ] Multiple series / panels / multiple Y axes: multiple marks with left/right axes on one `Plot`; multiple panes via `Chart` panes + `SyncGroup`, or several `Plot` instances with `vvv-chart` view synchronization (`PlotEvent::ViewChanged`)
-- [ ] Data composition: concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision
-- [ ] Working cache for large series (columnar binary: Parquet / Arrow / custom)
-- [ ] Screenshot-overlay: image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
-- [ ] Image export: `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
-- [ ] Command bar and status polish: fuzzy-matched character highlight in Level-1, command-specific argument/option/path hints after a space, a single `Ctrl+C`/status contract (what the status line owns, how it is displayed, and what copy does), and a dedicated GUI widget for the `help` result (the grouped catalog does not fit the status line)
-- [ ] Theme system: a light theme from the same role map, font selection (Lilex default, JetBrains Mono option) and user-editable themes; keep one palette/typography source shared by the shell and the chart
+### 0.1.0 scope (tasks 2.1–2.7)
+
+- [ ] Research spike (2.1): study binjr (Java) CSV/datetime parsing, reusable parsing profiles, workspace/session UX, and record reusable patterns plus rejected ideas in `docs/binjr-research.ru.md` (RU)
+- [ ] Parsing profiles for "raw" CSVs (2.2): date/time, delimiters, header detection, column mapping, numeric locale and skip/comment rows; save, load and reapply named profiles without changing the source file
+- [ ] Series mapping and selection (2.3): choose which column is X and which columns are Y; support indexed, timestamp and categorical X and one or more Y series from one table; persist the mapping in the profile/session
+- [ ] Data table (2.4): show loaded rows with search and column filtering, virtualized for large datasets, without leaving the chart window
+- [ ] Chart type and presentation selection (2.5): line, scatter, bars, histogram, heatmap; colors, log axes, stacking and overlay as series properties, not separate chart modes; chart appearance settings including axis visibility, with a vendor `AxisOptions::line_visible` (or `axis_line: Option<Rgba>`) so labels/grid can remain when the axis line is hidden
+- [ ] Candlestick (OHLC) (2.6): series rendering on the shared axis model using `ferrochart-core::Chart` (`SeriesKind::Candlestick`/`Volume`, time-indexed discrete X, optional panes) rather than a first-party candlestick glyph
+- [ ] Multiple series / panels / multiple Y axes (2.7): multiple marks with left/right axes on one `Plot`; multiple panes via `Chart` panes + `SyncGroup`, or several `Plot` instances with `vvv-chart` view synchronization (`PlotEvent::ViewChanged`)
+
+- [ ] **Milestone 0.1.0 — first public release (after 2.7):** cut the release once tasks 2.1–2.7 are accepted and the release checklist in [docs/tasks/stage-2.md](docs/tasks/stage-2.md) is green. CI, version/tag, changelog, docs and binary packaging are part of this gate; target platforms, signing and crates.io publishing remain open questions.
+
+### After 0.1.0 (tasks 2.8–2.14)
+
+- [ ] Data composition (2.8): concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision
+- [ ] Working cache for large series (2.9): columnar binary (Parquet / Arrow / custom)
+- [ ] Screenshot-overlay (2.10): image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
+- [ ] Image export (2.11): `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
+- [ ] Stage 2 test and documentation pass (2.12): integration fixtures for parsing profiles and OHLC files, render smoke tests for candles/volume/overlay/table/multi-view, and updates to `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`
+- [ ] Command bar and status polish (2.13): fuzzy-matched character highlight in Level-1, command-specific argument/option/path hints after a space, a single `Ctrl+C`/status contract (what the status line owns, how it is displayed, and what copy does), and a dedicated GUI widget for the `help` result (the grouped catalog does not fit the status line)
+- [ ] Theme system (2.14): a light theme from the same role map, font selection (Lilex default, JetBrains Mono option) and user-editable themes; keep one palette/typography source shared by the shell and the chart
 
 ## Stage 3. Research and Systems
 
