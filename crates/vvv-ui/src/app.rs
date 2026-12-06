@@ -1683,6 +1683,29 @@ mod tests {
     }
 
     #[test]
+    fn pointer_positions_map_to_pixels_relative_to_the_chart() {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 100.0));
+        assert_eq!(
+            map_pos(egui::pos2(30.0, 45.0), rect, 2.0),
+            PointCss { x: 40.0, y: 50.0 }
+        );
+    }
+
+    #[test]
+    fn engine_cursor_maps_to_an_egui_cursor() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx().clone();
+            apply_cursor(&ctx, CursorIcon::EwResize);
+        });
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeHorizontal
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn chart_capture_keeps_dragging_outside() {
         let rect = chart_rect();
         let mut capture = false;

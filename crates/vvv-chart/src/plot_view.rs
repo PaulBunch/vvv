@@ -458,6 +458,39 @@ mod tests {
     }
 
     #[test]
+    fn hit_test_finds_the_point_under_the_pointer() -> TestResult {
+        use ferrochart_core::geom::PointCss;
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data(&series, 1)?;
+        view.apply_core_view(full(), 1)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        let plot = view.plot();
+        let x = plot
+            .value_to_px(AxisId::X, 20.0)
+            .ok_or("x has no position")?;
+        let expected_y = (20.0_f64 * 0.2).sin();
+        let y = plot
+            .value_to_px(AxisId::Right, expected_y)
+            .ok_or("y has no position")?;
+        let hit = plot
+            .hit_test(PointCss {
+                x: x.to_css(1.0).0,
+                y: y.to_css(1.0).0,
+            })
+            .ok_or("no point under the pointer")?;
+
+        assert_eq!(hit.index, 20);
+        assert!((hit.x - 20.0).abs() < 1e-9);
+        assert!((hit.y - expected_y).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
     fn timestamp_axis_uses_date_format_and_milliseconds() -> TestResult {
         let seconds = 1_704_153_600.0;
         let series = Series::new(

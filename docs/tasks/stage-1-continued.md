@@ -180,4 +180,6 @@ Runs alongside the tasks above.
 - `vvv-ui`: event mapping, command-bar focus/history, cursor mapping.
 - No `.unwrap()`/`.expect()` outside tests.
 
+Check (2026-12-06): `cargo test --workspace` is green. `vvv-core` covers CSV parsing/errors, axis classification, annotation anchoring across viewport/prepend, command parsing/aliases/quoting/`;`-sequences/script execution, and `tests/acceptance.rs` runs the minimal scenario (open CSV, pan/zoom, annotate, save session, reopen, restore). `vvv-chart` covers plot input, hit-test, decimation, stable data/viewport revisions, and CPU/GPU render smoke. `vvv-ui` covers event/pointer/cursor mapping, prompt focus/history, and chart redraw. No `.unwrap()`/`.expect()` exists outside test modules.
+
 Acceptance: `cargo test --workspace` is green and the minimal acceptance scenario in [../spec.md](../spec.md#minimal-acceptance-scenario-stage-1-prototype) passes.

@@ -53,9 +53,11 @@ Atomic breakdown: [docs/tasks/stage-1-continued.md](docs/tasks/stage-1-continued
 - [x] CLI semantics clarity (agent-only): bare `vvv` opens the GUI; every other CLI invocation is headless; state this explicitly in `--help`, README/CLI docs and examples, with a hint when a positional looks like a file path; do not add `--session` or `vvv <file>` GUI shortcuts until the Session entry point exists
 - [x] Command grammar usability (user review): keep `label=...` as the only annotation-label form (no positional/space-separated labels or `-l` alias on Stage 1); option entry is accelerated by Stage 2 argument/option hints instead of alternative grammar; decision recorded in `docs/commands.md`
 - [x] Vendor `Plot` keyboard navigation (agent-only): patch `ferrochart-plot` to handle arrow keys and Home/End, with SPDX attribution, `VENDOR.md` update and tests; keep the fallback of a thin `vvv-chart` adapter only if the vendor patch is rejected
-- [ ] Stage 1 tests (agent-only): `vvv-core` unit/integration tests (CSV parsing, axis mapping, annotation anchoring across prepend/pan/zoom, command parser) and `vvv-chart` tests (plot input/hit-test/decimation + render smoke, stable viewport after data set once)
+- [x] Stage 1 tests (agent-only): `vvv-core` unit/integration tests (CSV parsing, axis mapping, annotation anchoring across prepend/pan/zoom, command parser) and `vvv-chart` tests (plot input/hit-test/decimation + render smoke, stable viewport after data set once)
 
 Criterion: [minimal acceptance scenario](docs/spec.md#minimal-acceptance-scenario-stage-1-prototype) passes.
+
+Status (2026-12-06): Stage 1 is complete. `cargo test --workspace` is green, the minimal acceptance scenario is covered by `crates/vvv-core/tests/acceptance.rs` and the `vvv-chart` render tests.
 
 ## Stage 2. Data and Verification
 
