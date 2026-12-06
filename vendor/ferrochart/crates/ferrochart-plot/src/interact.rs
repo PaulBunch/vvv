@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Arrow/Home/End keyboard navigation for the generic plot.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Input handling (pan, zoom, kinetic panning, hover, click) and the events
 //! a plot reports to the host.
 //!
@@ -8,6 +16,9 @@
 //!   category x axis); over a y axis, or with Alt, it zooms that y axis.
 //!   Shift and horizontal scrolls pan. Dragging along an axis zooms it.
 //! - Double click fits.
+//! - Arrow keys pan by 10% and zoom in or out with the right edge fixed;
+//!   Home/End move the first or latest value to that edge, keeping the span
+//!   (the same steps as the chart's time axis).
 //! - Touch: a press shows the hover at the finger (no hover otherwise);
 //!   moving more than 8 CSS px pans and clears it; two fingers zoom x and
 //!   the unlocked y axes by the change of their distance along each
@@ -19,7 +30,7 @@ use ferrochart_core::frame::Invalidation;
 use ferrochart_core::geom::{PointCss, PointPx};
 use ferrochart_core::interaction::{
     Button, CursorIcon, GesturePhase, InputEvent, InputResult, KINETIC_MIN_SPEED, KINETIC_TAU_MS,
-    Modifiers, PointerKind, VelocityTracker, WheelDelta,
+    Key, Modifiers, PointerKind, VelocityTracker, WheelDelta,
 };
 
 use crate::axis::{AxisId, AxisKind};
@@ -319,6 +330,12 @@ impl Plot {
                 }
                 consumed(CursorIcon::Default)
             }
+            InputEvent::Key {
+                key,
+                pressed: true,
+                mods,
+            } => self.key(key, mods),
+            InputEvent::Key { .. } => InputResult::default(),
             InputEvent::DoubleClick {
                 pos,
                 button: Button::Left,
@@ -579,6 +596,71 @@ impl Plot {
             Region::Axis(a) => axis_cursor(a),
             _ => self.hover_cursor(),
         })
+    }
+
+    /// Arrow keys and Home/End navigate the x axis with the same steps as
+    /// `ferrochart_core::Chart`: pan by 10% of the width, zoom in or out
+    /// against the right edge, jump to the first or latest value.
+    fn key(&mut self, key: Key, _mods: Modifiers) -> InputResult {
+        // A locked x axis, or a plot with no layout yet, takes no keys.
+        if self.x.opts.locked || self.x.len <= 0.0 {
+            return InputResult::default();
+        }
+        let n = self.category_count(AxisId::X);
+        let right = self.x.start + self.x.len;
+        let changed = match key {
+            Key::ArrowLeft => self.x.pan_px(self.x.len * 0.1, n),
+            Key::ArrowRight => self.x.pan_px(-self.x.len * 0.1, n),
+            Key::ArrowUp => self.x.zoom_px(right, 1.25),
+            Key::ArrowDown => self.x.zoom_px(right, 0.8),
+            Key::Home => self.jump_x(false),
+            Key::End => self.jump_x(true),
+            _ => return InputResult::default(),
+        };
+        if changed {
+            self.view_changed();
+        }
+        InputResult {
+            consumed: true,
+            cursor: CursorIcon::Default,
+        }
+    }
+
+    /// Moves the x view so the first (`to_latest` false) or latest value sits
+    /// on the matching edge, keeping the current span; whether it moved.
+    fn jump_x(&mut self, to_latest: bool) -> bool {
+        let (lo, hi) = if self.x.opts.kind == AxisKind::Category {
+            let n = self.category_count(AxisId::X).max(1) as f64;
+            (0.0, n)
+        } else {
+            let mut ext = None;
+            for m in self.marks.iter().filter(|m| m.opts.visible) {
+                let e = if m.horizontal() {
+                    m.stack_ext.or(m.ext_x)
+                } else {
+                    m.ext_x
+                };
+                ext = crate::mark::merge(ext, e);
+            }
+            let Some((lo, hi)) = ext else {
+                return false;
+            };
+            (lo, hi)
+        };
+        let span = (self.x.view.1 - self.x.view.0).min(hi - lo);
+        if !(span.is_finite() && span > 0.0) {
+            return false;
+        }
+        let (na, nb) = if to_latest {
+            (hi - span, hi)
+        } else {
+            (lo, lo + span)
+        };
+        let before = self.x.view;
+        if self.set_view(AxisId::X, na, nb).is_err() {
+            return false;
+        }
+        self.x.view != before
     }
 
     /// Number of categories of axis `id` (labels or data, whichever is more).

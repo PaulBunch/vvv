@@ -406,6 +406,36 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_navigation_moves_the_visible_range() -> TestResult {
+        use ferrochart_core::interaction::{InputEvent, Key, Modifiers};
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let series = numeric_series();
+        let mut view = PlotView::new();
+        view.set_data(&series, 1)?;
+        view.apply_core_view(full(), 1)?;
+        // Key navigation uses the plot rectangle, so lay it out first.
+        view.resize(320, 200);
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+        let pressed = |key| InputEvent::Key {
+            key,
+            pressed: true,
+            mods: Modifiers::default(),
+        };
+
+        let before = view.live_view();
+        view.handle_input(pressed(Key::ArrowLeft));
+        let panned = view.live_view();
+        assert!(panned.x_min < before.x_min && panned.x_max < before.x_max);
+
+        view.handle_input(pressed(Key::End));
+        assert_eq!(view.live_view().x_max, 63.0);
+        view.handle_input(pressed(Key::Home));
+        assert_eq!(view.live_view().x_min, 0.0);
+        Ok(())
+    }
+
+    #[test]
     fn engine_view_is_read_back_once() -> TestResult {
         let series = numeric_series();
         let mut view = PlotView::new();

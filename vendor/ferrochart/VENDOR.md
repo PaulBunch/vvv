@@ -20,11 +20,13 @@ Not vendored: `ferrochart-winit` (desktop host, superseded by the first-party `e
 
 ## Modifications
 
-`ferrochart-plot` carries one narrow attributed patch: `mark.rs` adds `RuleLabelPlace` and `RuleOptions::label_place`; `draw.rs` draws inside labels (vertical rules at the bottom edge, horizontal rules at the right edge, zones at the top-left with a narrow-band fallback); `plot.rs` skips inside labels when reserving axis width and when hiding tick labels and otherwise keeps the upstream defaults; `lib.rs` re-exports `RuleLabelPlace`. Those four files carry the dual copyright header.
+`ferrochart-plot` carries two narrow attributed patches. The first adds inside rule labels: `mark.rs` adds `RuleLabelPlace` and `RuleOptions::label_place`; `draw.rs` draws inside labels (vertical rules at the bottom edge, horizontal rules at the right edge, zones at the top-left with a narrow-band fallback); `plot.rs` skips inside labels when reserving axis width and when hiding tick labels and otherwise keeps the upstream defaults; `lib.rs` re-exports `RuleLabelPlace`. Those four files carry the dual copyright header.
+
+The second adds keyboard navigation to `interact.rs`, which upstream left to the time-series `Chart`: arrows pan the x axis by 10% and zoom it in or out against the right edge, and Home/End move the first or latest value (the mark extents; all categories for a category axis) to that edge while keeping the span. `interact.rs` carries the dual copyright header.
 
 `ferrochart-text` adds `TextEngine::set_default_font`, the font that answers `FontId(0)`, so the host can make its own font the engine default without changing `Plot`/`Chart`; its `src/lib.rs` carries the dual copyright header. The first-party Lilex font lives outside the vendor tree in `crates/vvv-chart/assets/fonts`; the bundled JetBrains subset stays in the engine as the fallback for glyphs Lilex lacks (`□ ▲ ▼`).
 
-All other library source files (`src/`) are unmodified from upstream.
+All other library source files (`src/`) are unmodified from upstream. Keyboard navigation for time-charts stays in `ferrochart-core`; the `ferrochart-plot` implementation is a separate, minimal copy of the same semantics, so the two crates remain independent. A shared helper can be considered if the duplication becomes a problem or the changes are sent upstream.
 
 Non-library directories and files (tests, benches, examples, golden images, and proptest regressions) along with their `dev-dependencies` were removed because this workspace builds only the library crates. For `ferrochart-plot` this means `benches/`, `tests/` (including `tests/decimation.proptest-regressions`), and the `criterion`, `image`, renderer and text dev-dependencies. `proptest` and `ferrochart-core` with the `testing` feature remain as dev-dependencies because `src` unit tests and doctests use them.
 

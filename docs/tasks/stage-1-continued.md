@@ -167,6 +167,8 @@ Depends on: 1.3.
 - Prefer the vendor patch: keep it minimal, add the modified-file SPDX header, update `vendor/ferrochart/VENDOR.md`, and add a first-party test that forwards a key event and checks the visible range.
 - Do not put pan/zoom key math in `vvv-ui`.
 
+Check (2026-12-06): `ferrochart-plot/src/interact.rs` handles `InputEvent::Key` (arrows pan 10%/zoom against the right edge, Home/End jump to the first/latest mark extent), carries the dual copyright header, and is documented in `vendor/ferrochart/VENDOR.md` and `docs/ferrochart-audit.ru.md`. The first-party test `keyboard_navigation_moves_the_visible_range` forwards key events through `PlotView` and checks the visible range. No pan/zoom math was added to `vvv-ui`.
+
 Acceptance: keyboard navigation reaches the plot and changes the viewport; the vendor modification is attributed.
 
 ## 1.13 Stage 1 test pass (agent-only)

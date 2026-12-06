@@ -130,6 +130,8 @@
 
 Для vvv это означает: не нужно писать собственную математику pan/zoom, hit-testing и crosshair. `vvv-ui` остаётся только преобразование событий `egui` в `InputEvent` и обратное применение курсора. Текущие ручные `zoom 1.25` / `pan dx` по клавишам в `vvv-ui` — временная замена; их место занимает `handle_input`, а текстовые команды остаются как программный/CLI-путь.
 
+Клавиатурная навигация для time-chart живёт в `ferrochart-core`. В `ferrochart-plot` её не было, поэтому task 1.12 добавила в `interact.rs` отдельную минимальную реализацию той же семантики: стрелки панорамируют X на 10 % и масштабируют его от правого края, Home/End ставят первое/последнее значение (extents марок; для категориальной оси — все категории) к соответствующему краю с сохранением span. Крейты остаются независимыми; общий helper можно рассмотреть позже, если дублирование станет проблемой или изменения будут отправлены в upstream.
+
 ### 3.4 Модель отрисовки (`Frame`)
 
 `Frame` — плоский список команд с тремя слоями и ревизиями:
@@ -281,7 +283,7 @@ vvv-core
 | Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(выполнено)` — Stage 1, task 1.9; Shift+Tab, column scroll, ghost/Right, caret-at-end, `;`, Level-2 contract |
 | CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(выполнено)` — Stage 1, task 1.10; правило в `--help`, README, `commands.md`, `--stdin` как скрипт команд, подсказки для пути и неизвестной команды (`vvv --help`, затем `vvv help`) |
 | Command grammar usability (annotation options)  | `(выполнено)` — Stage 1, task 1.11; `label=` остаётся единственной формой (без позиционного label, `label text` и `-l`), сахар не добавлялся, ускорение ввода — подсказки опций в Stage 2 (task 2.13), решение в `commands.md` |
-| Keyboard navigation в vendored `Plot`           | `(открыто)` — Stage 1, task 1.12   |
+| Keyboard navigation в vendored `Plot`           | `(выполнено)` — Stage 1, task 1.12; `interact.rs` обрабатывает стрелки/Home/End с семантикой `Chart` |
 | Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.10   |
 
 После выполнения задачи статус в этой таблице и маркеры в §6.1 обновляются вместе с кодом. Это предотвращает чтение аудита как описания текущих багов.
@@ -291,7 +293,7 @@ vvv-core
 Задачи Stage 1 (Continued), которые теперь решаются штатными средствами:
 
 - **Числовая ось X**: `Plot` + `AxisKind::Linear`/`AxisFormat`; отдельный патч временных подписей `Chart` не нужен.
-- **Pointer interaction**: `handle_input` + `InputResult.cursor` + `PlotEvent`/`ChartEvent`; не нужна собственная математика pan/zoom/hit-testing. Клавиатурная навигация требует vendor-патча `Plot` (task 1.12), а не bespoke-математики в `vvv-ui`.
+- **Pointer interaction**: `handle_input` + `InputResult.cursor` + `PlotEvent`/`ChartEvent`; не нужна собственная математика pan/zoom/hit-testing. Клавиатурная навигация сделана vendor-патчем `interact.rs` в `ferrochart-plot` (task 1.12), без bespoke-математики в `vvv-ui`.
 - **Pan/zoom на сотнях тысяч точек**: `Plot` с децимацией по пиксельным колонкам и `set_data` один раз; `Chart` — LOD + GPU-чанки.
 - **Аннотации**: `Plot` `RuleOptions`/`LabelOptions` для линий/зон/подписей в координатах оси; `Chart` drawings для `(time, price)`; `vvv-core` хранит типизированные якоря.
 - **Несколько серий**: несколько `MarkId` на одном `Plot`; левая/правая оси; панели — `Chart` или несколько `Plot` с синхронизацией.
