@@ -6,6 +6,7 @@
 pub mod command;
 pub mod csv;
 pub mod datetime;
+pub mod profile;
 pub mod session;
 
 pub use command::{

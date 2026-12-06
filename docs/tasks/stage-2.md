@@ -34,6 +34,8 @@ Goal: define the profile type without touching the parser.
 - Derive `Serialize`/`Deserialize`; add `serde` (workspace, `derive`) and `serde_json` to `vvv-core` deps; `pub mod profile` in `lib.rs`.
 - Tests: JSON round-trip of a full profile and defaults; `on_error`/`kind`/`zone`/`epoch` serialize as stable strings; unknown enum value handling (reject or default — pick one, document).
 
+Check (2026-12-07): `profile::ParsingProfile` + `FormatOptions`/`DateTimeOptions`/`ColumnRef`/`OnError` with `#[serde(default)]`; reuses `datetime::{Zone, EpochUnit}` (from 2.2.2) instead of duplicating them, and the `AxisKind` tokens. Enum tokens serialize as stable strings; unknown tokens are rejected on deserialization. 6 unit tests, clippy clean.
+
 ### 2.2.2 Datetime template parsing
 
 Goal: turn `DateTimeOptions.format` into a timestamp, reusing the existing hand-rolled ISO code.
