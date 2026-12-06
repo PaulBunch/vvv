@@ -39,17 +39,22 @@ MCP Adapter (Stage 4) ──────────────────┘
 
 **Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space (Stage 2, task 2.13), not by alternative grammar.
 
-## 3. Stage 1 Command Catalog
+## 3. Command Catalog
 
-The Stage 1 catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, and saving/restoring markup).
+The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup) and Stage 2 parsing profiles.
 
 ### Data & Session
 
-| Command        | Alias | Syntax                | Description                                                                                    |
-| :------------- | :---- | :-------------------- | :--------------------------------------------------------------------------------------------- |
-| `open`         | `o`   | `open <path>`         | Load a local CSV dataset into `CoreState` and reset the viewport to fit the series.            |
-| `save`         | `w`   | `save [path]`         | Save current annotations and session state (defaults to sidecar path next to the opened file). |
-| `load-session` | —     | `load-session <path>` | Restore annotations and viewport state from a saved session file.                              |
+| Command          | Alias | Syntax                        | Description                                                                                    |
+| :--------------- | :---- | :---------------------------- | :--------------------------------------------------------------------------------------------- |
+| `open`           | `o`   | `open <path> [key=value ...]` | Load a local CSV dataset and reset the viewport; optional parsing-profile options (below).     |
+| `save`           | `w`   | `save [path]`                 | Save current annotations and session state (defaults to sidecar path next to the opened file). |
+| `load-session`   | —     | `load-session <path>`         | Restore annotations and viewport state from a saved session file.                              |
+| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.                                                  |
+| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                                                   |
+| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                                                                |
+
+**Parsing profile on `open`.** `open` accepts the same `key=value` options as the profile schema: `delimiter`, `comment`, `trim`, `header`, `datetime-column`, `datetime-format`, `zone`, `epoch`, `x`, `x-kind`, `y`, `exclude`, `number-locale`, `on-error`. Boolean values are `true`/`false` (`1`/`0`, `yes`/`no`); `y`/`exclude` are comma-separated column names; unknown options, zones, epoch units, axis kinds and `on-error` values are rejected. `open <path> profile=<name>` applies a saved profile and cannot be combined with inline options. Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows).
 
 ### Viewport & Navigation
 

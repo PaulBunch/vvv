@@ -66,7 +66,7 @@ Atomic breakdown and 0.1.0 release checklist: [docs/tasks/stage-2.md](docs/tasks
 ### 0.1.0 scope (tasks 2.1–2.7)
 
 - [x] Research spike (2.1): study binjr (Java) CSV/datetime parsing, reusable parsing profiles, workspace/session UX, and record reusable patterns plus rejected ideas in `docs/binjr-research.ru.md` (RU)
-- [ ] Parsing profiles for "raw" CSVs (2.2): date/time, delimiters, header detection, column mapping, numeric locale and skip/comment rows; save, load and reapply named profiles without changing the source file
+- [x] Parsing profiles for "raw" CSVs (2.2): date/time, delimiters, header detection, column mapping, numeric locale and skip/comment rows; save, load and reapply named profiles without changing the source file
 - [ ] Series mapping and selection (2.3): choose which column is X and which columns are Y; support indexed, timestamp and categorical X and one or more Y series from one table; persist the mapping in the profile/session
 - [ ] Data table (2.4): show loaded rows with search and column filtering, virtualized for large datasets, without leaving the chart window
 - [ ] Chart type and presentation selection (2.5): line, scatter, bars, histogram, heatmap; colors, log axes, stacking and overlay as series properties, not separate chart modes; chart appearance settings including axis visibility, with a vendor `AxisOptions::line_visible` (or `axis_line: Option<Rgba>`) so labels/grid can remain when the axis line is hidden

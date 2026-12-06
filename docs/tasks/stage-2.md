@@ -67,6 +67,8 @@ Goal: drive the profile from the `open` command and persist named profiles.
 - Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file in a config directory resolved by a tiny hand-rolled helper (`$VVV_CONFIG_DIR` override, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv` on Unix, `%APPDATA%\vvv` on Windows; no `dirs` dependency); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand). Profiles are embedded in the session later (Stage 3) for reproducibility; the store is the reusable app-level registry.
 - Tests: inline options parse; save/load round-trip; `profile=<name>` reproduces identical series; missing profile / unknown option errors.
 
+Check (2026-12-07): `open` accepts the §8 `key=value` options and rejects unknown keys/values; `profile=<name>` loads from `profile_store` and cannot be mixed with inline options. New `profile_store` resolves `VVV_CONFIG_DIR` / `XDG_CONFIG_HOME` / `HOME` / `APPDATA` (no `dirs`) and offers `profile-save`/`profile-list`/`profile-delete`; `CoreState` keeps the active profile and an optional store path so tests never touch the real config. Inline profile, reopen-by-name, skipped-row summary and error paths covered; workspace tests and clippy green.
+
 Acceptance (whole 2.2): a non-standard CSV can be opened reproducibly by reusing a profile; the same file with the same profile yields identical series.
 
 ## 2.3 Series mapping and selection

@@ -173,11 +173,26 @@ pub struct ProfileParse {
 /// [`CsvError::Io`] when the file cannot be read, or a parse error from
 /// [`parse`].
 pub fn load(path: &Path) -> Result<Series, CsvError> {
-    let text = fs::read_to_string(path).map_err(|error| CsvError::Io {
+    let text = read(path)?;
+    parse(&text)
+}
+
+/// Reads and parses a local CSV file by applying a [`ParsingProfile`].
+///
+/// # Errors
+///
+/// [`CsvError::Io`] when the file cannot be read, or any error from
+/// [`parse_with_profile`].
+pub fn load_with_profile(path: &Path, profile: &ParsingProfile) -> Result<ProfileParse, CsvError> {
+    let text = read(path)?;
+    parse_with_profile(&text, profile)
+}
+
+fn read(path: &Path) -> Result<String, CsvError> {
+    fs::read_to_string(path).map_err(|error| CsvError::Io {
         path: path.to_path_buf(),
         message: error.to_string(),
-    })?;
-    parse(&text)
+    })
 }
 
 /// Parses CSV text into a [`Series`] using Stage 1 auto-detection.

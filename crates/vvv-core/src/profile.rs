@@ -132,6 +132,18 @@ pub enum OnError {
     Ignore,
 }
 
+impl OnError {
+    /// Parses the profile token (`abort` or `ignore`).
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "abort" => Some(Self::Abort),
+            "ignore" => Some(Self::Ignore),
+            _ => None,
+        }
+    }
+}
+
 impl Serialize for AxisKind {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())

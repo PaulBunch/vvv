@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::datetime::{EpochUnit, Zone};
+use crate::profile::{OnError, ParsingProfile};
 use crate::{Anchor, Annotation, AxisKind, CoreState, KeyKind, Viewport};
 
 /// Catalog grouping shown by `help`.
@@ -54,12 +56,12 @@ pub struct CommandSpec {
 }
 
 /// The Stage 1 command catalog.
-pub const CATALOG: [CommandSpec; 14] = [
+pub const CATALOG: [CommandSpec; 17] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
-        syntax: "open <path>",
-        summary: "Load a local CSV dataset and reset the viewport.",
+        syntax: "open <path> [key=value ...]",
+        summary: "Load a local CSV dataset (optional profile options) and reset the viewport.",
         category: Category::DataSession,
     },
     CommandSpec {
@@ -74,6 +76,27 @@ pub const CATALOG: [CommandSpec; 14] = [
         aliases: &[],
         syntax: "load-session <path>",
         summary: "Restore annotations and viewport state from a session file.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "profile-save",
+        aliases: &["ps"],
+        syntax: "profile-save <name>",
+        summary: "Save the active parsing profile under a name.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "profile-list",
+        aliases: &["pl"],
+        syntax: "profile-list",
+        summary: "List saved parsing profiles.",
+        category: Category::DataSession,
+    },
+    CommandSpec {
+        name: "profile-delete",
+        aliases: &["pd"],
+        syntax: "profile-delete <name>",
+        summary: "Delete a saved parsing profile.",
         category: Category::DataSession,
     },
     CommandSpec {
@@ -537,6 +560,9 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         match spec.name {
             "open" => self.command_open(command),
+            "profile-save" => self.command_profile_save(command),
+            "profile-list" => self.command_profile_list(),
+            "profile-delete" => self.command_profile_delete(command),
             "save" => self.command_save(command),
             "load-session" => self.command_load_session(command),
             "range" => self.command_range(command),
@@ -565,8 +591,20 @@ impl CoreState {
     fn command_open(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         let raw = required_arg(command, 0, "<path>")?;
         let path = PathBuf::from(raw);
-        let series = crate::csv::load(&path)
-            .map_err(|error| CommandError::execution(format!("open: {error}")))?;
+        let profile = self.resolve_open_profile(&command.options)?;
+
+        let (series, summary) = match &profile {
+            Some(profile) => {
+                let parsed = crate::csv::load_with_profile(&path, profile)
+                    .map_err(|error| CommandError::execution(format!("open: {error}")))?;
+                (parsed.series, Some(parsed.summary))
+            }
+            None => (
+                crate::csv::load(&path)
+                    .map_err(|error| CommandError::execution(format!("open: {error}")))?,
+                None,
+            ),
+        };
         let range = series.bounds().ok_or_else(|| {
             CommandError::execution(format!("open: {}: no data rows", path.display()))
         })?;
@@ -575,19 +613,107 @@ impl CoreState {
         self.session_path = None;
         self.series = Some(series);
         self.series_count = 1;
+        self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
         self.touch_viewport();
         self.annotations.clear();
         self.touch_annotations();
+
+        let mut message = format!("opened {}", path.display());
+        if let Some(summary) = summary
+            && summary.skipped > 0
+        {
+            message.push_str(&format!("\n{summary}"));
+        }
         Ok(CommandOutput::with_effects(
-            format!("opened {}", path.display()),
+            message,
             Effects {
                 viewport_dirty: true,
                 annotations_dirty: true,
                 quit: false,
             },
         ))
+    }
+
+    fn resolve_open_profile(
+        &self,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Option<ParsingProfile>, CommandError> {
+        if options.is_empty() {
+            return Ok(None);
+        }
+        if let Some(name) = options.get("profile") {
+            if options.len() > 1 {
+                return Err(CommandError::execution(
+                    "open: profile=<name> cannot be combined with inline options",
+                ));
+            }
+            let profile = crate::profile_store::find_in(&self.profile_store_path(), name)
+                .map_err(|error| CommandError::execution(format!("open: {error}")))?
+                .ok_or_else(|| {
+                    CommandError::execution(format!("open: unknown profile `{name}`"))
+                })?;
+            return Ok(Some(profile));
+        }
+        profile_from_options(options).map(Some)
+    }
+
+    fn profile_store_path(&self) -> PathBuf {
+        self.profile_store
+            .clone()
+            .unwrap_or_else(crate::profile_store::path)
+    }
+
+    fn command_profile_save(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let name = required_arg(command, 0, "<name>")?.to_string();
+        let mut profile = self.profile.clone().ok_or_else(|| {
+            CommandError::execution(
+                "profile-save: no active profile; open with options or profile=<name> first",
+            )
+        })?;
+        profile.name.clone_from(&name);
+        if profile.id.is_empty() {
+            profile.id = crate::profile_store::new_id();
+        }
+        crate::profile_store::upsert_at(&self.profile_store_path(), profile.clone())
+            .map_err(|error| CommandError::execution(format!("profile-save: {error}")))?;
+        self.profile = Some(profile);
+        Ok(CommandOutput::new(format!("saved profile `{name}`")))
+    }
+
+    fn command_profile_list(&self) -> Result<CommandOutput, CommandError> {
+        let profiles = crate::profile_store::load_from(&self.profile_store_path())
+            .map_err(|error| CommandError::execution(format!("profile-list: {error}")))?;
+        let message = if profiles.is_empty() {
+            "no saved profiles".to_string()
+        } else {
+            let mut text = String::from("saved profiles:");
+            for profile in &profiles {
+                text.push_str(&format!("\n  {}", profile.name));
+            }
+            text
+        };
+        Ok(CommandOutput::new(message))
+    }
+
+    fn command_profile_delete(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        let name = required_arg(command, 0, "<name>")?;
+        let removed = crate::profile_store::delete_at(&self.profile_store_path(), name)
+            .map_err(|error| CommandError::execution(format!("profile-delete: {error}")))?;
+        if !removed {
+            return Err(CommandError::execution(format!(
+                "profile-delete: unknown profile `{name}`"
+            )));
+        }
+        if self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.name == name)
+        {
+            self.profile = None;
+        }
+        Ok(CommandOutput::new(format!("deleted profile `{name}`")))
     }
 
     fn command_save(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
@@ -851,6 +977,84 @@ impl CoreState {
             payload: Some(Payload::Help(HelpReport { query, commands })),
             effects: Effects::default(),
         })
+    }
+}
+
+fn profile_from_options(
+    options: &BTreeMap<String, String>,
+) -> Result<ParsingProfile, CommandError> {
+    let mut profile = ParsingProfile::default();
+    for (key, value) in options {
+        match key.as_str() {
+            "delimiter" => profile.format.delimiter = Some(value.clone()),
+            "header" => profile.format.header = parse_option_bool("header", value)?,
+            "comment" => profile.format.comment = parse_option_char("comment", value)?,
+            "trim" => profile.format.trim = parse_option_bool("trim", value)?,
+            "datetime-column" => profile.datetime.column = Some(value.clone()),
+            "datetime-format" => profile.datetime.format = Some(value.clone()),
+            "zone" => {
+                profile.datetime.zone = Zone::from_token(value).ok_or_else(|| {
+                    CommandError::execution(format!("open: unknown zone `{value}`"))
+                })?;
+            }
+            "epoch" => {
+                profile.datetime.epoch = Some(EpochUnit::from_token(value).ok_or_else(|| {
+                    CommandError::execution(format!("open: unknown epoch unit `{value}`"))
+                })?);
+            }
+            "x" => profile.x.column = Some(value.clone()),
+            "x-kind" => {
+                profile.x.kind = Some(AxisKind::from_token(value).ok_or_else(|| {
+                    CommandError::execution(format!("open: unknown axis kind `{value}`"))
+                })?);
+            }
+            "y" => profile.y = split_list(value),
+            "exclude" => profile.exclude = split_list(value),
+            "number-locale" => {
+                profile.number_locale = (!value.is_empty()).then(|| value.clone());
+            }
+            "on-error" => {
+                profile.on_error = OnError::from_token(value).ok_or_else(|| {
+                    CommandError::execution(format!("open: unknown on-error mode `{value}`"))
+                })?;
+            }
+            other => {
+                return Err(CommandError::execution(format!(
+                    "open: unknown option `{other}`"
+                )));
+            }
+        }
+    }
+    Ok(profile)
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn parse_option_bool(key: &str, value: &str) -> Result<bool, CommandError> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        _ => Err(CommandError::execution(format!(
+            "open: {key} must be true or false, got `{value}`"
+        ))),
+    }
+}
+
+fn parse_option_char(key: &str, value: &str) -> Result<Option<char>, CommandError> {
+    let mut chars = value.chars();
+    match (chars.next(), chars.next()) {
+        (None, _) => Ok(None),
+        (Some(ch), None) => Ok(Some(ch)),
+        _ => Err(CommandError::execution(format!(
+            "open: {key} must be one character, got `{value}`"
+        ))),
     }
 }
 
@@ -1465,5 +1669,138 @@ mod tests {
         assert_eq!(find("INFO").map(|spec| spec.name), Some("status"));
         assert_eq!(find("?").map(|spec| spec.name), Some("help"));
         assert!(find("missing").is_none());
+    }
+
+    fn temp_file(name: &str, extension: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("vvv-{name}-{}.{extension}", std::process::id()))
+    }
+
+    #[test]
+    fn open_inline_profile_builds_options() -> TestResult {
+        let dataset = temp_file("inline", "csv");
+        std::fs::write(&dataset, "! note\n1;2\n3;4\n")?;
+        let path = quote(&dataset.to_string_lossy());
+
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {path} delimiter=; header=false comment=! trim=true"
+        ))?;
+        assert_eq!(state.point_count(), 2);
+        assert_eq!(
+            state.data_range(),
+            Some(Viewport {
+                x_min: 1.0,
+                x_max: 3.0,
+                y_min: 2.0,
+                y_max: 4.0,
+            })
+        );
+        assert!(state.profile.is_some());
+
+        let error = state.execute(&format!("open {path} bogus=1"));
+        assert!(
+            matches!(error, Err(CommandError::Execution(message)) if message.contains("unknown option `bogus`"))
+        );
+        let _ = std::fs::remove_file(&dataset);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_save_list_delete_and_reopen_by_name() -> TestResult {
+        let dataset = temp_file("profiles", "csv");
+        std::fs::write(
+            &dataset,
+            "date;open;close\n02/01/2024;5;6\n03/01/2024;7;8\n",
+        )?;
+        let store = temp_file("profiles", "json");
+        let _ = std::fs::remove_file(&store);
+        let path = quote(&dataset.to_string_lossy());
+
+        let mut state = CoreState::new();
+        state.profile_store = Some(store.clone());
+        state.execute(&format!(
+            "open {path} delimiter=; datetime-column=date datetime-format=%d/%m/%Y x=date y=open"
+        ))?;
+        let points = state.series().map(|series| series.points().to_vec());
+        state.execute("profile-save btc")?;
+        assert!(state.execute("profile-list")?.message.contains("btc"));
+
+        let mut reopened = CoreState::new();
+        reopened.profile_store = Some(store.clone());
+        reopened.execute(&format!("open {path} profile=btc"))?;
+        assert_eq!(
+            reopened.series().map(|series| series.points().to_vec()),
+            points
+        );
+        assert_eq!(reopened.axis_kind(), Some(AxisKind::ContinuousDateTime));
+
+        reopened.execute("profile-delete btc")?;
+        assert_eq!(
+            reopened.execute("profile-list")?.message,
+            "no saved profiles"
+        );
+
+        let _ = std::fs::remove_file(&dataset);
+        let _ = std::fs::remove_file(&store);
+        Ok(())
+    }
+
+    #[test]
+    fn open_profile_reports_skipped_rows() -> TestResult {
+        let dataset = temp_file("skipped", "csv");
+        std::fs::write(&dataset, "x,y\n1,2\n3,oops\n")?;
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {} on-error=ignore x=x y=y",
+            quote(&dataset.to_string_lossy())
+        ))?;
+        assert_eq!(state.point_count(), 1);
+        assert_eq!(state.series().map(|series| series.points()[0].y), Some(2.0));
+        Ok(())
+    }
+
+    #[test]
+    fn profile_errors_are_reported() {
+        let mut state = CoreState::new();
+        state.profile_store = Some(temp_file("errors", "json"));
+        assert!(matches!(
+            state.execute("profile-save x"),
+            Err(CommandError::Execution(message)) if message.contains("no active profile")
+        ));
+
+        let path = quote(&fixture("simple.csv").to_string_lossy());
+        assert!(matches!(
+            state.execute(&format!("open {path} profile=missing")),
+            Err(CommandError::Execution(message)) if message.contains("unknown profile")
+        ));
+        assert!(matches!(
+            state.execute(&format!("open {path} profile=x delimiter=,")),
+            Err(CommandError::Execution(message)) if message.contains("cannot be combined")
+        ));
+        assert!(matches!(
+            state.execute("profile-delete missing"),
+            Err(CommandError::Execution(message)) if message.contains("unknown profile")
+        ));
+    }
+
+    #[test]
+    fn open_rejects_bad_inline_option_values() {
+        let path = quote(&fixture("simple.csv").to_string_lossy());
+        let mut state = CoreState::new();
+        for option in [
+            "on-error=concat",
+            "zone=Mars/Olympus",
+            "epoch=nanos",
+            "x-kind=logarithmic",
+            "header=maybe",
+        ] {
+            assert!(
+                matches!(
+                    state.execute(&format!("open {path} {option}")),
+                    Err(CommandError::Execution(_))
+                ),
+                "accepted {option}"
+            );
+        }
     }
 }

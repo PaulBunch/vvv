@@ -7,6 +7,7 @@ pub mod command;
 pub mod csv;
 pub mod datetime;
 pub mod profile;
+pub mod profile_store;
 pub mod session;
 
 pub use command::{
@@ -277,6 +278,8 @@ pub enum Annotation {
 pub struct CoreState {
     pub(crate) dataset: Option<PathBuf>,
     pub(crate) session_path: Option<PathBuf>,
+    pub(crate) profile: Option<crate::profile::ParsingProfile>,
+    pub(crate) profile_store: Option<PathBuf>,
     pub(crate) series: Option<Series>,
     pub(crate) series_count: usize,
     pub(crate) viewport: Viewport,
