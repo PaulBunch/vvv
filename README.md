@@ -54,6 +54,7 @@ A `script.vvv` is a plain command script (one command per line, with `#` comment
   - [architecture.md](docs/architecture.md) — layers, data flow and engine boundaries
   - [commands.md](docs/commands.md) — command grammar and catalog
   - [command-bar-ui.md](docs/command-bar-ui.md) — in-GUI command bar behavior
+  - [ui-style.md](docs/ui-style.md) — UI principles and style tokens
 - [ROADMAP.md](ROADMAP.md) — stages, current progress and next work
 - [AGENTS.md](AGENTS.md) — engineering rules for contributors and coding agents
 
@@ -61,7 +62,7 @@ Research notes and atomic task checklists live inside `docs/`; start with the do
 
 ## Status
 
-Early prototype in active development (**Stage 1** in [ROADMAP.md](ROADMAP.md)): Cargo workspace, unified CLI / in-GUI command surface, local CSV loading, and basic series rendering are in place.
+Stage 1 is complete; Stage 2 (data and verification) is next — see [ROADMAP.md](ROADMAP.md). The current prototype provides a single binary with a headless command CLI and an `egui` GUI, local CSV loading with explicit numeric, date/time and categorical axes, line rendering with pan/zoom, navigation and large-series decimation, typed logical annotations, session save/restore, and an in-GUI `:` command bar backed by the same command catalog as the CLI.
 
 ## Acknowledgments
 
