@@ -98,7 +98,7 @@ The architecture must allow adding UI without rewriting the data or chart layers
 
 From the first prototype, all operations are driven by a unified text command grammar in `vvv-core`:
 
-- **Terminal CLI (`vvv-app`):** standard CLI arguments and stdin/pipe mode for scripting, reproducibility, and headless execution.
+- **Terminal CLI (`vvv-app`):** standard CLI arguments and stdin/pipe mode for scripting and reproducible headless execution; bare `vvv` is the only GUI entry point and every other invocation is headless.
 - **In-GUI Command Line (`vvv-ui`):** modal command bar inside the chart window (triggered by `:` as in Helix or direct typing as in SolidCraft and OpenCADStudio) that dispatches into the exact same core command parser.
 - **MCP (Stage 4):** thin wrapper over the same operations.
 

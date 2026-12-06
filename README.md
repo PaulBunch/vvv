@@ -25,6 +25,26 @@ Priority is to build on existing open-source components (such as the chart engin
 - **Extensible geometry:** treat market candlesticks as an important special case within a general axis and series model.
 - **Command-driven & agent-ready:** core operations share a unified command surface across terminal CLI, an in-GUI command prompt, and future MCP—never locked inside GUI-only workflows.
 
+## Usage
+
+Bare `vvv` opens the GUI. Every other invocation is headless: it runs commands, prints results to `stdout`, exits, and never opens a window.
+
+```sh
+# Launch the GUI
+vvv
+
+# Headless: load the CSV, print the result, and exit (no window)
+vvv open data/sample.csv
+
+# Headless: run several commands in order
+vvv exec "open data/sample.csv" "range 0 100" "status"
+
+# Headless: run a command script from stdin
+vvv --stdin < script.vvv
+```
+
+A `script.vvv` is a plain command script (one command per line, with `#` comments allowed), not a saved session. Open a dataset in the GUI with `:open <path>`; there is no `vvv <file>` shortcut. `vvv --help` restates the rule, and `vvv help [command]` lists the DSL commands; a path-like first argument points back to the GUI `:open` flow.
+
 ## Project map
 
 - [`crates/`](crates/) — first-party workspace: domain core, chart layer, `egui` shell and the single binary.

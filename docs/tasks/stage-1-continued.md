@@ -138,9 +138,11 @@ Depends on: the existing `vvv-core` command parser; independent of the visual-de
 - Bare `vvv` opens the GUI (empty now; the last session may become its default later).
 - Every other CLI invocation is headless: `vvv open data.csv`, `vvv exec ...`, `-c/--command`, `--stdin` and `--headless`. State this at the top of `--help`, in the README/CLI docs and in every example.
 - Do not add `--session` flags or `vvv <file>` GUI shortcuts in Stage 1. A dataset is opened inside the GUI via `:open`; the stateful GUI entry point will be the Session file (`vvv <session-file>`) once the session model exists.
-- If the first positional looks like a file path rather than a known command, return a hint: run `vvv` and `:open ...`, or use `--headless open ...`.
+- If the first positional looks like a file path rather than a known command, return a hint: run `vvv` and `:open ...`, or use `vvv open ...` headlessly.
 - Keep `exec` as the headless multi-command runner for now and document it as such.
 - Tests: bare `vvv` selects GUI; every command path is headless; the help text contains the rule; an unknown path produces the hint.
+
+Check (2026-12-06): bare `vvv` still launches the GUI; every other form is headless and exits after printing; `--headless` is accepted as an optional explicit prefix. Usage states the rule at the top, README/`commands.md`/`architecture.md` repeat it and explain that a single command exits, `--stdin` is a command script (not a saved session), a path-like first positional returns the `:open` / `vvv open ...` hint, and unknown commands print a separate `hint:` line that points to `vvv --help` first and `vvv help` second. Tests cover GUI selection, headless prefixes, help text, the path hint and the unknown-command hint.
 
 Acceptance: help and docs leave no doubt that CLI commands are headless; only bare `vvv` starts the GUI.
 

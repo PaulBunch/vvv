@@ -12,9 +12,9 @@ Unified text command grammar, Stage 1 command catalog, and interactive completio
 All user and programmatic operations go through a single command engine in `vvv-core`:
 
 ```text
-Terminal CLI (args / stdin) ──┐
-In-GUI Prompt (`:`) ──────────┼──→ vvv_core::command::parse & execute ──→ CommandOutcome
-MCP Adapter (Stage 4) ────────┘
+Terminal CLI (args / stdin, headless) ──┐
+In-GUI Prompt (`:`) ────────────────────┼──→ vvv_core::command::parse & execute ──→ CommandOutcome
+MCP Adapter (Stage 4) ──────────────────┘
 ```
 
 - **Single source of truth:** `vvv-core` owns the command AST, parser, metadata registry (names, aliases, signatures, descriptions), and execution against `CoreState`. Neither `vvv-app` nor `vvv-ui` implements separate business logic.
@@ -23,7 +23,7 @@ MCP Adapter (Stage 4) ────────┘
   - human-readable status message (shown in the UI status line or printed to `stdout`),
   - optional structured payload (e.g., `status` / `help` data),
   - state-change hints (e.g., viewport dirty, annotations dirty, quit requested).
-- **Script / batch execution:** `vvv-core` supports executing multi-line text (`execute_script`), skipping blank lines and lines starting with `#`. Feeding a `.vvv` script or pipe into `vvv` via `stdin` runs the exact same commands deterministically.
+- **Script / batch execution:** `vvv-core` supports executing multi-line text (`execute_script`), skipping blank lines and lines starting with `#`. Feeding a command script (`.vvv`, one command per line) or pipe into `vvv` via `stdin` runs the exact same commands deterministically. A `--stdin` input is a command script, not a saved session; sessions are loaded with `load-session`.
 
 ## 2. Syntax & Lexical Rules
 
@@ -75,14 +75,26 @@ The Stage 1 catalog covers the minimal prototype scenario (loading a series, nav
 | `help`   | `?`    | `help [command]` | List available commands or show detailed syntax for a single command.                      |
 | `quit`   | `q`    | `quit`           | Exit the application (or terminate `stdin` batch execution).                               |
 
+### Output Conventions
+
+`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds aliases and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
+
 ## 4. Terminal CLI (`vvv-app`) Contract
 
-- **Direct command execution:**
+- **Bare `vvv` opens the GUI.** Every other invocation is headless: it executes commands, prints their results to `stdout`, exits, and never opens a window.
+- **Single command:** `vvv open data/btcusd.csv` loads the file, prints `opened ...`, and exits. This is useful in scripts and for validating a path; to inspect the data visually run bare `vvv` and use `:open`.
   ```sh
   vvv open data/btcusd.csv
+  ```
+- **Multiple commands via `exec`:** `exec` takes one command line per argument and runs them in order.
+  ```sh
   vvv exec "open data/btcusd.csv" "range 100 500" "status"
   ```
-- **Batch / pipe via `stdin`:**
+- **One command line via `-c` / `--command`:**
+  ```sh
+  vvv -c "vline 42 label=Breakout"
+  ```
+- **Batch / pipe via `stdin`:** the input is a command script (one command per line, `#` comments allowed), not a saved session.
   ```sh
   vvv --stdin << 'EOF'
   open data/sample.csv
@@ -91,6 +103,10 @@ The Stage 1 catalog covers the minimal prototype scenario (loading a series, nav
   status
   EOF
   ```
+- **`--headless`** is accepted before any command form for explicitness; commands are headless whether or not it is present.
+- **GUI entry point:** run bare `vvv` and open a dataset with `:open <path>`. There is no `vvv <file>` GUI shortcut and no `--session` flag in Stage 1; the stateful entry point becomes the Session file (`vvv <session-file>`) once the session model exists.
+- **Path-like positional hint:** `vvv data.csv` returns a hint to run `vvv` and `:open data.csv`, or to run `vvv open data.csv`, instead of reporting a bare unknown command.
+- **Unknown commands** suggest the command list: `unknown command: exe; run `help` to list commands`.
 - **Exit codes:** `0` when all commands succeed; non-zero on parse/execution failure (printing the error message to `stderr`).
 
 ## 5. In-GUI Command Prompt (`vvv-ui`)
@@ -113,6 +129,6 @@ The command bar is the `vvv-ui` presentation of the same engine. Its layout, sta
 For Stage 1 Task 4 (_Unified command surface_), keep the scope tight:
 
 - Implement the command AST, parser, static catalog, and `CoreState::execute` / `execute_script` in `vvv-core` with unit tests covering valid commands, aliases, quoted arguments, comments, and error cases.
-- Wire CLI argument and `--stdin` batch execution in `vvv-app` with headless integration tests.
+- Wire CLI argument and `--stdin` batch execution in `vvv-app` with headless integration tests; bare `vvv` alone launches the GUI.
 - Provide the prompt state/filtering helper (or minimal `egui` command-bar widget) in `vvv-ui` backed by the `vvv-core` catalog, without building full side panels yet.
 - File I/O in `open` / `save` may use lightweight state/stub hooks if Stage 1 Task 6 (CSV loader) is not yet implemented, keeping the command signatures stable.

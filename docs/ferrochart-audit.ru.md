@@ -279,7 +279,7 @@ vvv-core
 | UI visual design (user review)                  | `(выполнено)` — Stage 1, task 1.7; визуальный проход утверждён |
 | Mechanical UI and Cyrillic annotation text      | `(выполнено)` — Stage 1, task 1.8; токены, метки аннотаций внутри plot, Lilex 2.630 с кириллицей |
 | Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(выполнено)` — Stage 1, task 1.9; Shift+Tab, column scroll, ghost/Right, caret-at-end, `;`, Level-2 contract |
-| CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(открыто)` — Stage 1, task 1.10 |
+| CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(выполнено)` — Stage 1, task 1.10; правило в `--help`, README, `commands.md`, `--stdin` как скрипт команд, подсказки для пути и неизвестной команды (`vvv --help`, затем `vvv help`) |
 | Command grammar usability (annotation options)  | `(открыто)` — Stage 1, task 1.11   |
 | Keyboard navigation в vendored `Plot`           | `(открыто)` — Stage 1, task 1.12   |
 | Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.10   |
