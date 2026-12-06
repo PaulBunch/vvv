@@ -281,12 +281,21 @@ impl CommandPrompt {
             .input
             .split_once(char::is_whitespace)
             .map_or("", |(_, rest)| rest.trim_start());
-        if rest.is_empty() {
-            self.input = spec.name.to_string();
+        let next = if rest.is_empty() {
+            spec.name.to_string()
         } else {
-            self.input = format!("{} {}", spec.name, rest);
-        }
+            format!("{} {}", spec.name, rest)
+        };
         self.history_index = None;
+        self.replace_input_at_end(&next);
+    }
+
+    /// Replaces the input and asks the next render to put the caret after the
+    /// new text. Shared by `Tab`/`Shift+Tab` substitution and history recall;
+    /// callers keep their own selection/completion state.
+    fn replace_input_at_end(&mut self, input: &str) {
+        self.input.clear();
+        self.input.push_str(input);
         self.caret_to_end = true;
     }
 
@@ -383,12 +392,12 @@ impl CommandPrompt {
             Some(current) => current - 1,
             None => self.history.len() - 1,
         };
+        let line = self.history[index].clone();
         self.history_index = Some(index);
-        self.input.clone_from(&self.history[index]);
         self.selected = None;
         self.completion = None;
         self.details = false;
-        self.caret_to_end = false;
+        self.replace_input_at_end(&line);
         Some(&self.input)
     }
 
@@ -396,12 +405,13 @@ impl CommandPrompt {
     pub fn history_next(&mut self) -> Option<&str> {
         let current = self.history_index?;
         if current + 1 < self.history.len() {
-            self.history_index = Some(current + 1);
-            self.input.clone_from(&self.history[current + 1]);
+            let index = current + 1;
+            let line = self.history[index].clone();
+            self.history_index = Some(index);
             self.selected = None;
             self.completion = None;
             self.details = false;
-            self.caret_to_end = false;
+            self.replace_input_at_end(&line);
             Some(&self.input)
         } else {
             self.history_index = None;
@@ -551,6 +561,29 @@ mod tests {
         assert_eq!(prompt.history_next(), Some("status"));
         assert_eq!(prompt.history_next(), None);
         assert_eq!(prompt.input(), "");
+    }
+
+    #[test]
+    fn history_recall_requests_the_caret_at_the_end() {
+        let mut prompt = CommandPrompt::new();
+        prompt.activate();
+        prompt.remember("open data.csv");
+        prompt.remember("status");
+
+        assert_eq!(prompt.history_previous(), Some("status"));
+        assert!(prompt.take_caret_to_end());
+        assert!(!prompt.take_caret_to_end());
+
+        assert_eq!(prompt.history_previous(), Some("open data.csv"));
+        assert!(prompt.take_caret_to_end());
+
+        assert_eq!(prompt.history_next(), Some("status"));
+        assert!(prompt.take_caret_to_end());
+
+        // Clearing past the newest entry leaves an empty input, nothing to
+        // place the caret after.
+        assert_eq!(prompt.history_next(), None);
+        assert!(!prompt.take_caret_to_end());
     }
 
     #[test]

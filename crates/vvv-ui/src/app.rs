@@ -2022,6 +2022,51 @@ mod tests {
     }
 
     #[test]
+    fn history_navigation_moves_the_caret_to_the_end() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        app.prompt.activate();
+        app.prompt.remember("open data.csv");
+        app.prompt.remember("status");
+
+        let key = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let render = |app: &mut VvvApp, event: egui::Event| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                events: vec![event],
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                let ctx = ui.ctx().clone();
+                app.bottom_panel(ui, &ctx);
+            });
+            output.textures_delta.clear();
+        };
+
+        render(&mut app, key(egui::Key::ArrowUp));
+        render(&mut app, key(egui::Key::ArrowUp));
+        assert_eq!(app.prompt.input(), "open data.csv");
+
+        render(&mut app, key(egui::Key::ArrowDown));
+        assert_eq!(app.prompt.input(), "status");
+
+        let state = egui::widgets::text_edit::TextEditState::load(&ctx, command_input_id())
+            .expect("text edit state");
+        let range = state.cursor.char_range().expect("cursor range");
+        assert_eq!(range.primary.index.0, app.prompt.input().chars().count());
+    }
+
+    #[test]
     fn level_2_area_id_changes_with_content_inputs() {
         let status = vvv_core::command::find("status").expect("status");
         let save = vvv_core::command::find("save").expect("save");
