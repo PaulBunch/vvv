@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Paul Bunch
+# SPDX-License-Identifier: Apache-2.0
+
 set -eu
 
 CALL_PWD=$(pwd)
