@@ -44,6 +44,42 @@ fn version_prints_package_version() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn help_states_that_only_bare_vvv_opens_the_gui() -> Result<(), Box<dyn std::error::Error>> {
+    let output = vvv().arg("--help").output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("Bare `vvv` opens the GUI"));
+    assert!(stdout.contains("headless"));
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn headless_prefix_runs_a_single_command() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("series.csv");
+    let output = vvv()
+        .args(["--headless", "open"])
+        .arg(path.as_os_str())
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains(&format!("opened {}", path.display())));
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn file_path_positional_reports_the_gui_hint() -> Result<(), Box<dyn std::error::Error>> {
+    let output = vvv().arg("data/series.csv").output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("looks like a file path"));
+    assert!(stderr.contains(":open data/series.csv"));
+    assert!(stderr.contains("vvv open data/series.csv"));
+    Ok(())
+}
+
+#[test]
 fn exec_runs_commands_in_order() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("series.csv");
     let open = open_command(&path);
@@ -93,6 +129,8 @@ fn failure_returns_nonzero_and_reports_on_stderr() -> Result<(), Box<dyn std::er
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr)?;
     assert!(stderr.contains("unknown command: bogus"));
+    assert!(stderr.contains("run `vvv --help` for CLI usage"));
+    assert!(stderr.contains("vvv help` for the command list"));
     Ok(())
 }
 

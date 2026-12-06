@@ -24,7 +24,15 @@ where
     let mut iter = args.into_iter();
     let _program = iter.next();
     let mut rest: Vec<String> = iter.collect();
-    if rest.is_empty() {
+
+    // `--headless` may prefix any command form; the command forms are always
+    // headless anyway, so the flag only makes that explicit.
+    if rest.first().is_some_and(|arg| arg == "--headless") {
+        rest.remove(0);
+        if rest.is_empty() {
+            return Ok(CliAction::Execute(Vec::new()));
+        }
+    } else if rest.is_empty() {
         return Ok(CliAction::Gui);
     }
 
@@ -37,12 +45,6 @@ where
                 return Err(format!("unexpected argument after --stdin: {}", rest[1]));
             }
             Ok(CliAction::Stdin)
-        }
-        "--headless" => {
-            if rest.len() > 1 {
-                return Err(format!("unexpected argument after --headless: {}", rest[1]));
-            }
-            Ok(CliAction::Execute(Vec::new()))
         }
         "-c" | "--command" => {
             let value = rest
@@ -63,6 +65,12 @@ where
         }
         option if option.starts_with('-') => Err(format!("unknown argument: {option}")),
         _ => {
+            if vvv_core::command::find(&first).is_none() && looks_like_path(&first) {
+                return Err(format!(
+                    "`{first}` looks like a file path, not a command\n\
+                     hint: run `vvv` and open it with `:open {first}`, or run `vvv open {first}`"
+                ));
+            }
             let line = rest
                 .iter()
                 .map(|arg| quote_arg(arg))
@@ -71,6 +79,15 @@ where
             Ok(CliAction::Execute(vec![line]))
         }
     }
+}
+
+/// Heuristic: a first positional that names a file rather than a command.
+fn looks_like_path(arg: &str) -> bool {
+    arg.contains('/')
+        || arg.contains('\\')
+        || std::path::Path::new(arg)
+            .extension()
+            .is_some_and(|ext| !ext.is_empty())
 }
 
 /// Re-quotes one already-split CLI argument so the core parser sees the same
@@ -93,21 +110,28 @@ fn quote_arg(arg: &str) -> String {
 
 fn usage() -> &'static str {
     "vvv — local-first 2D numerical dataset visualizer\n\n\
+     Bare `vvv` opens the GUI. Every other invocation is headless:\n\
+     it runs commands, prints the results to stdout, and exits without opening a window.\n\n\
      USAGE:\n    \
-         vvv [OPTIONS]\n    \
-         vvv <command> [args...]\n    \
-         vvv exec <command> [<command> ...]\n    \
-         vvv --stdin\n\n\
+         vvv                          Open the GUI\n    \
+         vvv <command> [args...]      Run one command headlessly, then exit\n    \
+         vvv exec <command> ...       Run several commands headlessly\n    \
+         vvv --stdin                  Run a command script from stdin headlessly\n\n\
      OPTIONS:\n    \
          -h, --help             Print help information\n    \
          -V, --version          Print version information\n    \
-         --headless             Run status/--command in headless mode\n    \
+         --headless             Accepted for clarity; commands are always headless\n    \
          -c, --command <CMD>    Execute one command line headlessly\n    \
          --stdin                Read commands from stdin (blank lines and # comments ignored)\n\n\
-     EXAMPLES:\n    \
+     COMMAND HELP:\n    \
+         vvv help [command]     List DSL commands or show one command in detail\n\n\
+     To open a dataset in the GUI run `vvv` and use `:open <path>`.\n\
+     A `--stdin` file is a command script, not a saved session.\n\n\
+     EXAMPLES (headless unless bare `vvv`):\n    \
+         vvv\n    \
          vvv open data/btcusd.csv\n    \
          vvv exec \"open data/btcusd.csv\" \"range 100 500\" \"status\"\n    \
-         vvv --stdin < session.vvv\n"
+         vvv --stdin < script.vvv\n"
 }
 
 fn run_commands(
@@ -130,6 +154,12 @@ fn run_commands(
         }
         Err(error) => {
             let _ = writeln!(err, "error: {error}");
+            if error.is_unknown_command() {
+                let _ = writeln!(
+                    err,
+                    "hint: run `vvv --help` for CLI usage, or `vvv help` for the command list"
+                );
+            }
             ExitCode::FAILURE
         }
     }
@@ -219,6 +249,68 @@ mod tests {
             parse_args(args(&["vvv", "--version"])),
             Ok(CliAction::Version)
         );
+    }
+
+    #[test]
+    fn bare_invocation_selects_gui() {
+        assert_eq!(parse_args(args(&["vvv"])), Ok(CliAction::Gui));
+        assert_eq!(
+            parse_args(args(&["vvv", "--headless"])),
+            Ok(CliAction::Execute(Vec::new()))
+        );
+    }
+
+    #[test]
+    fn headless_prefixes_every_command_form() {
+        assert_eq!(
+            parse_args(args(&["vvv", "--headless", "open", "data.csv"])),
+            Ok(CliAction::Execute(vec!["open data.csv".to_string()]))
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "vvv",
+                "--headless",
+                "exec",
+                "open data.csv",
+                "status"
+            ])),
+            Ok(CliAction::Execute(vec![
+                "open data.csv".to_string(),
+                "status".to_string()
+            ]))
+        );
+        assert_eq!(
+            parse_args(args(&["vvv", "--headless", "-c", "status"])),
+            Ok(CliAction::Execute(vec!["status".to_string()]))
+        );
+        assert_eq!(
+            parse_args(args(&["vvv", "--headless", "--stdin"])),
+            Ok(CliAction::Stdin)
+        );
+    }
+
+    #[test]
+    fn help_states_bare_vvv_is_the_gui() {
+        let (code, stdout, stderr) = run_with(&["vvv", "--help"], &mut &b""[..]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(stdout.contains("Bare `vvv` opens the GUI"));
+        assert!(stdout.contains("headless"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn file_path_positional_suggests_gui_open() {
+        let error = parse_args(args(&["vvv", "data.csv"])).unwrap_err();
+        assert!(error.contains("looks like a file path"));
+        assert!(error.contains(":open data.csv"));
+        assert!(error.contains("vvv open data.csv"));
+
+        // A known command that takes a path stays a normal command.
+        assert_eq!(
+            parse_args(args(&["vvv", "open", "data.csv"])),
+            Ok(CliAction::Execute(vec!["open data.csv".to_string()]))
+        );
+        assert!(parse_args(args(&["vvv", "load-session", "sessions/a.vvv"])).is_ok());
     }
 
     #[test]
@@ -319,5 +411,7 @@ mod tests {
         assert_eq!(code, ExitCode::FAILURE);
         assert!(stdout.is_empty());
         assert!(stderr.contains("unknown command: bogus"));
+        assert!(stderr.contains("run `vvv --help` for CLI usage"));
+        assert!(stderr.contains("vvv help` for the command list"));
     }
 }

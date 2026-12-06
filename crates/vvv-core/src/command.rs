@@ -173,6 +173,59 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
     })
 }
 
+const CATEGORY_ORDER: [Category; 4] = [
+    Category::DataSession,
+    Category::Viewport,
+    Category::Annotations,
+    Category::Control,
+];
+
+/// Renders the whole catalog as category sections with aligned columns.
+fn help_catalog_message(commands: &[&'static CommandSpec]) -> String {
+    let width = commands
+        .iter()
+        .map(|spec| spec.syntax.len())
+        .max()
+        .unwrap_or(0);
+    let mut text = String::new();
+    for category in CATEGORY_ORDER {
+        let section: Vec<_> = commands
+            .iter()
+            .copied()
+            .filter(|spec| spec.category == category)
+            .collect();
+        if section.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(category.label());
+        for spec in section {
+            text.push('\n');
+            text.push_str("  ");
+            text.push_str(spec.syntax);
+            for _ in 0..width.saturating_sub(spec.syntax.len()) + 2 {
+                text.push(' ');
+            }
+            text.push_str(spec.summary);
+        }
+    }
+    text
+}
+
+/// Renders one catalog entry with its aliases and category.
+fn help_detail_message(spec: &CommandSpec) -> String {
+    let mut text = format!("{}\n  {}", spec.syntax, spec.summary);
+    if !spec.aliases.is_empty() {
+        text.push_str("\n  aliases: ");
+        text.push_str(&spec.aliases.join(", "));
+    }
+    text.push_str("\n  category: ");
+    text.push_str(spec.category.label());
+    text
+}
+
 /// Error from parsing or executing a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandError {
@@ -196,6 +249,12 @@ impl CommandError {
             Self::Parse(message) => Self::Parse(format!("line {line}: {message}")),
             Self::Execution(message) => Self::Execution(format!("line {line}: {message}")),
         }
+    }
+
+    /// Whether this error was caused by an unknown command name.
+    #[must_use]
+    pub fn is_unknown_command(&self) -> bool {
+        matches!(self, Self::Execution(message) if message.contains("unknown command: "))
     }
 }
 
@@ -729,15 +788,16 @@ impl CoreState {
             annotations,
         };
         let axis_label = axis.map_or("<none>", AxisKind::as_str);
-        let mut message = format!(
-            "dataset: {dataset}, points: {points}, axis: {axis_label}, viewport: [{x_min}, {x_max}] x [{y_min}, {y_max}], annotations: {annotations}"
-        );
+        let mut message = format!("dataset: {dataset}\naxis: {axis_label}");
         if let Some(range) = data_range {
             message.push_str(&format!(
-                ", data: x [{}, {}] y [{}, {}]",
+                "\ndata: x [{}, {}] y [{}, {}]",
                 range.x_min, range.x_max, range.y_min, range.y_max
             ));
         }
+        message.push_str(&format!(
+            "\npoints: {points}\nannotations: {annotations}\nviewport: x [{x_min}, {x_max}] y [{y_min}, {y_max}]"
+        ));
         CommandOutput {
             message,
             payload: Some(Payload::Status(report)),
@@ -782,20 +842,12 @@ impl CoreState {
             }
             None => catalog().iter().collect(),
         };
-        let mut text = String::new();
-        for spec in &commands {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(spec.syntax);
-            text.push_str(" - ");
-            text.push_str(spec.summary);
-            text.push_str(" [");
-            text.push_str(spec.category.label());
-            text.push(']');
-        }
+        let message = match commands.as_slice() {
+            [spec] if query.is_some() => help_detail_message(spec),
+            _ => help_catalog_message(&commands),
+        };
         Ok(CommandOutput {
-            message: text,
+            message,
             payload: Some(Payload::Help(HelpReport { query, commands })),
             effects: Effects::default(),
         })
@@ -1301,6 +1353,13 @@ mod tests {
         assert!(output.message.contains("points: 3"));
         assert!(output.message.contains("axis: continuous-numeric"));
         assert!(output.message.contains("data: x [0, 2] y [1, 5]"));
+        assert!(output.message.contains("viewport: x ["));
+        let position = |needle: &str| output.message.find(needle).unwrap_or(usize::MAX);
+        assert!(position("dataset:") < position("axis:"));
+        assert!(position("axis:") < position("data:"));
+        assert!(position("data:") < position("points:"));
+        assert!(position("points:") < position("annotations:"));
+        assert!(position("annotations:") < position("viewport:"));
         Ok(())
     }
 
@@ -1319,6 +1378,37 @@ mod tests {
         };
         assert_eq!(report.commands.len(), 1);
         assert_eq!(report.commands[0].name, "zoom");
+        Ok(())
+    }
+
+    #[test]
+    fn help_groups_commands_and_aligns_descriptions() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("help")?;
+        assert_eq!(output.message.lines().next(), Some("Data & Session"));
+        assert!(output.message.contains("\n\nViewport & Navigation\n"));
+        assert!(output.message.contains("\n  open <path>"));
+        assert!(!output.message.contains("[Data & Session]"));
+
+        let range = output
+            .message
+            .lines()
+            .find(|line| line.trim_start().starts_with("range <x_min>"))
+            .ok_or("missing range row")?;
+        let zoom = output
+            .message
+            .lines()
+            .find(|line| line.trim_start().starts_with("zoom <factor>"))
+            .ok_or("missing zoom row")?;
+        assert_eq!(
+            range.find("Set the visible"),
+            zoom.find("Zoom the horizontal")
+        );
+
+        let output = state.execute("help zoom")?;
+        assert!(output.message.starts_with("zoom <factor>\n  Zoom"));
+        assert!(output.message.contains("aliases: z"));
+        assert!(output.message.contains("category: Viewport & Navigation"));
         Ok(())
     }
 
