@@ -56,6 +56,8 @@ Goal: make `csv.rs` honor a profile and report bad rows with context.
 - Bounded error summary: `parsed N, skipped M (K errors)` plus the first few full errors (cap detailed count, e.g. 20), the rest as a counter. No silent `NaN`: numeric failures honor `on_error` too.
 - Tests: quoted fields, delimiter/comment/trim/header combos, bad timestamp and bad number (line/column/value), abort vs ignore, error cap, `parse` (no profile) unchanged.
 
+Check (2026-12-07): `csv::parse_with_profile` returns `ProfileParse { series, summary }`; `FormatOptions` (delimiter/quote/comment/trim/header), datetime templates/epoch/zone and `on_error` are wired, with column-name or index mapping for `x`/`datetime.column`/first `y`. `CsvError::Parse` now carries `column` and the truncated `value`; `ParseSummary` caps full errors at `MAX_DETAILED_ERRORS` (20) and renders `parsed N, skipped M (K errors)`. Numeric failures honor `on_error` (no silent `NaN`); `parse`/`load` remain the no-profile path. 14 new unit tests; workspace tests and clippy green.
+
 ### 2.2.4 `open` options + named profile store
 
 Goal: drive the profile from the `open` command and persist named profiles.

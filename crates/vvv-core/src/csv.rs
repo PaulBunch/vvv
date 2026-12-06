@@ -3,19 +3,32 @@
 
 //! Minimal CSV loader for local numeric series.
 //!
-//! Each non-empty line that does not start with `#` is one point. Lines with
-//! two or more fields use the first two as `x,y`; a single field is a
-//! `y` value with the row index as `x`. A numeric first column is a continuous
-//! numeric axis; an ISO-8601 date/time first column is a continuous date/time
-//! axis. The delimiter is `,`, `;`, or whitespace, detected per line. A first
-//! row with no numeric field is treated as a header and skipped. Row order is
-//! preserved.
+//! The no-profile path ([`parse`] / [`load`]) keeps the Stage 1 behavior: each
+//! non-empty line that does not start with `#` is one point, the delimiter is
+//! `,`, `;`, or whitespace, and a first row with no numeric field is a header.
+//!
+//! The profile path ([`parse_with_profile`]) honors a [`ParsingProfile`]:
+//! delimiter, quote, comment, trim, header detection, the datetime template /
+//! zone / epoch from `datetime`, and the `abort` / `ignore` error policy.
+//! Malformed rows carry `line`, `column`, the offending value and a message;
+//! `ignore` collects a bounded summary instead of silently yielding `NaN`.
+//!
+//! shortcut: quoted fields may contain delimiters and doubled quotes but not
+//! embedded newlines; add streaming records when such files appear.
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::datetime::{self, Zone};
+use crate::profile::{DateTimeOptions, FormatOptions, OnError, ParsingProfile};
 use crate::{AxisKind, KeyKind, Point, Series};
+
+/// Maximum number of full malformed-row errors kept in a [`ParseSummary`].
+pub const MAX_DETAILED_ERRORS: usize = 20;
+
+/// Longest offending value kept in an error (matches binjr's ellipsis cap).
+const MAX_VALUE_LEN: usize = 100;
 
 /// Error from reading or parsing a CSV series.
 #[derive(Debug)]
@@ -31,9 +44,15 @@ pub enum CsvError {
     Parse {
         /// 1-based line number.
         line: usize,
+        /// 1-based column number, or `0` when the row as a whole is wrong.
+        column: usize,
+        /// Truncated offending value, when there is one.
+        value: String,
         /// What was wrong on that line.
         message: String,
     },
+    /// The profile's column mapping cannot be satisfied.
+    Profile(String),
     /// The file has no data rows.
     Empty,
 }
@@ -42,13 +61,110 @@ impl fmt::Display for CsvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, message } => write!(f, "cannot read {}: {message}", path.display()),
-            Self::Parse { line, message } => write!(f, "line {line}: {message}"),
+            Self::Parse {
+                line,
+                column,
+                value,
+                message,
+            } => {
+                write!(f, "line {line}")?;
+                if *column > 0 {
+                    write!(f, ", column {column}")?;
+                }
+                write!(f, ": {message}")?;
+                if !value.is_empty() {
+                    write!(f, " `{value}`")?;
+                }
+                Ok(())
+            }
+            Self::Profile(message) => write!(f, "invalid profile: {message}"),
             Self::Empty => f.write_str("no data rows"),
         }
     }
 }
 
 impl std::error::Error for CsvError {}
+
+/// One malformed row with context for reporting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowError {
+    /// 1-based line number.
+    pub line: usize,
+    /// 1-based column number.
+    pub column: usize,
+    /// Truncated offending value.
+    pub value: String,
+    /// What was wrong on that row.
+    pub message: String,
+}
+
+impl fmt::Display for RowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.column, self.message
+        )?;
+        if !self.value.is_empty() {
+            write!(f, " `{}`", self.value)?;
+        }
+        Ok(())
+    }
+}
+
+impl RowError {
+    fn into_csv_error(self) -> CsvError {
+        CsvError::Parse {
+            line: self.line,
+            column: self.column,
+            value: self.value,
+            message: self.message,
+        }
+    }
+}
+
+/// Bounded malformed-row summary for profile-driven parsing.
+///
+/// `errors` keeps the first [`MAX_DETAILED_ERRORS`] full errors; `error_count`
+/// is the total, so the remainder can be reported as a counter.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ParseSummary {
+    /// Rows that became points.
+    pub parsed: usize,
+    /// Rows skipped because they were malformed.
+    pub skipped: usize,
+    /// Total number of malformed rows (equal to `skipped` today).
+    pub error_count: usize,
+    /// The first [`MAX_DETAILED_ERRORS`] full errors.
+    pub errors: Vec<RowError>,
+}
+
+impl fmt::Display for ParseSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "parsed {}, skipped {} ({} errors)",
+            self.parsed, self.skipped, self.error_count
+        )?;
+        for error in &self.errors {
+            write!(f, "\n{error}")?;
+        }
+        let hidden = self.error_count.saturating_sub(self.errors.len());
+        if hidden > 0 {
+            write!(f, "\n... {hidden} more errors")?;
+        }
+        Ok(())
+    }
+}
+
+/// Successful result of profile-driven parsing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileParse {
+    /// The parsed series.
+    pub series: Series,
+    /// Parsed/skipped counts and the first malformed rows.
+    pub summary: ParseSummary,
+}
 
 /// Reads and parses a local CSV file into a [`Series`].
 ///
@@ -64,7 +180,7 @@ pub fn load(path: &Path) -> Result<Series, CsvError> {
     parse(&text)
 }
 
-/// Parses CSV text into a [`Series`].
+/// Parses CSV text into a [`Series`] using Stage 1 auto-detection.
 ///
 /// # Errors
 ///
@@ -106,6 +222,78 @@ pub fn parse(text: &str) -> Result<Series, CsvError> {
     ))
 }
 
+/// Parses CSV text into one series by applying a [`ParsingProfile`].
+///
+/// Honors `format` (delimiter, quote, comment, trim, header), the datetime
+/// column/template/zone/epoch, and `on_error`. With [`OnError::Ignore`], bad
+/// rows are skipped and summarized; with [`OnError::Abort`] the first bad row
+/// is returned as [`CsvError::Parse`].
+///
+/// # Errors
+///
+/// [`CsvError::Parse`] on the first malformed row in abort mode,
+/// [`CsvError::Profile`] for an unsatisfiable column mapping, and
+/// [`CsvError::Empty`] when no data rows parse.
+pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<ProfileParse, CsvError> {
+    let delimiter = resolve_delimiter(text, &profile.format);
+    let records = collect_records(text, &profile.format, delimiter.as_deref());
+
+    let (headers, data_start) = if profile.format.header {
+        match records.first() {
+            Some(record) => (Some(record.fields.as_slice()), 1),
+            None => return Err(CsvError::Empty),
+        }
+    } else {
+        (None, 0)
+    };
+    let data = &records[data_start..];
+    if data.is_empty() {
+        return Err(CsvError::Empty);
+    }
+
+    let ncols = records
+        .iter()
+        .map(|record| record.fields.len())
+        .max()
+        .unwrap_or(0);
+    let layout = Layout::resolve(profile, headers, ncols, data.first())?;
+
+    let mut points = Vec::with_capacity(data.len());
+    let mut categories = Vec::new();
+    let mut summary = ParseSummary::default();
+
+    for record in data {
+        match layout.parse_row(record, profile, points.len(), categories.len()) {
+            Ok((x, y, category)) => {
+                if let Some(category) = category {
+                    categories.push(category);
+                }
+                points.push(Point { x, y });
+                summary.parsed += 1;
+            }
+            Err(error) => {
+                summary.error_count += 1;
+                summary.skipped += 1;
+                if summary.errors.len() < MAX_DETAILED_ERRORS {
+                    summary.errors.push(error.clone());
+                }
+                if profile.on_error == OnError::Abort {
+                    return Err(error.into_csv_error());
+                }
+            }
+        }
+    }
+
+    if points.is_empty() {
+        return Err(CsvError::Empty);
+    }
+
+    Ok(ProfileParse {
+        series: Series::with_categories(points, layout.axis_kind, layout.domain_key(), categories),
+        summary,
+    })
+}
+
 fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind, Vec<String>), CsvError> {
     if rows.iter().all(|(_, fields)| fields.len() == 1) {
         return Ok((AxisKind::DiscreteIndexed, KeyKind::Number, Vec::new()));
@@ -115,32 +303,23 @@ fn classify(rows: &[(usize, Vec<&str>)]) -> Result<(AxisKind, KeyKind, Vec<Strin
         return Err(CsvError::Empty);
     };
     let Some(first) = fields.first() else {
-        return Err(CsvError::Parse {
-            line: *line,
-            message: "empty row".to_string(),
-        });
+        return Err(parse_error(*line, 1, "", "empty row"));
     };
 
     if first.parse::<f64>().is_ok() {
         return Ok((AxisKind::ContinuousNumeric, KeyKind::Number, Vec::new()));
     }
-    if parse_timestamp(first).is_some() {
+    if datetime::parse(first, None, Zone::Utc, None).is_some() {
         return Ok((AxisKind::ContinuousDateTime, KeyKind::Timestamp, Vec::new()));
     }
 
     let mut categories = Vec::with_capacity(rows.len());
     for (line, fields) in rows {
         let Some(key) = fields.first() else {
-            return Err(CsvError::Parse {
-                line: *line,
-                message: "empty row".to_string(),
-            });
+            return Err(parse_error(*line, 1, "", "empty row"));
         };
         if key.is_empty() {
-            return Err(CsvError::Parse {
-                line: *line,
-                message: "empty category key".to_string(),
-            });
+            return Err(parse_error(*line, 1, "", "empty category key"));
         }
         categories.push((*key).to_string());
     }
@@ -168,127 +347,439 @@ fn parse_row(
     axis_kind: AxisKind,
 ) -> Result<Point, CsvError> {
     let Some(first) = fields.first() else {
-        return Err(CsvError::Parse {
-            line,
-            message: "empty row".to_string(),
-        });
+        return Err(parse_error(line, 1, "", "empty row"));
     };
 
     if fields.len() == 1 {
-        let y = parse_number(first, line, "y")?;
+        let y = parse_number(first, line, 1, "y")?;
         return Ok(Point { x: index as f64, y });
     }
 
     if axis_kind == AxisKind::Categorical {
-        let second = fields.get(1).ok_or_else(|| CsvError::Parse {
-            line,
-            message: "missing y value".to_string(),
-        })?;
-        let y = parse_number(second, line, "y")?;
+        let second = fields
+            .get(1)
+            .ok_or_else(|| parse_error(line, 2, "", "missing y value"))?;
+        let y = parse_number(second, line, 2, "y")?;
         return Ok(Point { x: index as f64, y });
     }
 
     let x = if axis_kind == AxisKind::ContinuousDateTime {
-        parse_timestamp(first).ok_or_else(|| CsvError::Parse {
-            line,
-            message: format!("invalid x timestamp `{first}`"),
-        })?
+        datetime::parse(first, None, Zone::Utc, None)
+            .ok_or_else(|| parse_error(line, 1, truncate_value(first), "invalid x timestamp"))?
     } else {
-        parse_number(first, line, "x")?
+        parse_number(first, line, 1, "x")?
     };
-    let second = fields.get(1).ok_or_else(|| CsvError::Parse {
-        line,
-        message: "missing y value".to_string(),
-    })?;
-    let y = parse_number(second, line, "y")?;
+    let second = fields
+        .get(1)
+        .ok_or_else(|| parse_error(line, 2, "", "missing y value"))?;
+    let y = parse_number(second, line, 2, "y")?;
     Ok(Point { x, y })
 }
 
-/// Parses `YYYY-MM-DD[ T]HH:MM[:SS[.fff]][Z]` as Unix seconds, UTC.
-fn parse_timestamp(raw: &str) -> Option<f64> {
-    let (date, time) = match raw.find(['T', ' ']) {
-        Some(position) => (&raw[..position], Some(&raw[position + 1..])),
-        None => (raw, None),
-    };
-
-    let mut parts = date.split('-');
-    let year: i32 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-
-    let mut seconds = days_from_civil(year, month, day) as f64 * 86_400.0;
-    if let Some(time) = time {
-        let time = time.strip_suffix('Z').unwrap_or(time);
-        let mut parts = time.split(':');
-        let hour: u32 = parts.next()?.parse().ok()?;
-        let minute: u32 = parts.next()?.parse().ok()?;
-        let second = parts.next();
-        if parts.next().is_some() || hour > 23 || minute > 59 {
-            return None;
-        }
-        seconds += f64::from(hour) * 3600.0 + f64::from(minute) * 60.0;
-        if let Some(second) = second {
-            let (whole, fraction) = match second.split_once('.') {
-                Some((whole, fraction)) => (whole, Some(fraction)),
-                None => (second, None),
-            };
-            let whole: u32 = whole.parse().ok()?;
-            if whole > 59 {
-                return None;
-            }
-            seconds += f64::from(whole);
-            if let Some(fraction) = fraction {
-                if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                let denominator = 10f64.powi(i32::try_from(fraction.len()).ok()?);
-                seconds += fraction.parse::<f64>().ok()? / denominator;
-            }
-        }
-    }
-    Some(seconds)
-}
-
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
-    let year = i64::from(year) - i64::from(u8::from(month <= 2));
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day_of_year =
-        (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-fn parse_number(raw: &str, line: usize, axis: &str) -> Result<f64, CsvError> {
+fn parse_number(raw: &str, line: usize, column: usize, axis: &str) -> Result<f64, CsvError> {
     if raw.is_empty() {
-        return Err(CsvError::Parse {
-            line,
-            message: format!("empty {axis} value"),
-        });
+        return Err(parse_error(line, column, "", format!("empty {axis} value")));
     }
-    let value: f64 = raw.parse().map_err(|_| CsvError::Parse {
-        line,
-        message: format!("invalid {axis} value `{raw}`"),
+    let value: f64 = raw.parse().map_err(|_| {
+        parse_error(
+            line,
+            column,
+            truncate_value(raw),
+            format!("invalid {axis} value"),
+        )
     })?;
     if !value.is_finite() {
-        return Err(CsvError::Parse {
+        return Err(parse_error(
             line,
-            message: format!("non-finite {axis} value `{raw}`"),
-        });
+            column,
+            truncate_value(raw),
+            format!("non-finite {axis} value"),
+        ));
     }
     Ok(value)
+}
+
+fn parse_error(
+    line: usize,
+    column: usize,
+    value: impl Into<String>,
+    message: impl Into<String>,
+) -> CsvError {
+    CsvError::Parse {
+        line,
+        column,
+        value: value.into(),
+        message: message.into(),
+    }
+}
+
+fn truncate_value(raw: &str) -> String {
+    if raw.chars().count() <= MAX_VALUE_LEN {
+        return raw.to_string();
+    }
+    let mut truncated: String = raw.chars().take(MAX_VALUE_LEN - 1).collect();
+    truncated.push('…');
+    truncated
+}
+
+/// One physical CSV record.
+struct Record {
+    line: usize,
+    fields: Vec<String>,
+}
+
+/// Resolved x/y column mapping for one profile.
+struct Layout {
+    /// X column, or `None` when X is the row position.
+    x: Option<usize>,
+    /// Y column.
+    y: usize,
+    /// Role of the horizontal axis.
+    axis_kind: AxisKind,
+}
+
+impl Layout {
+    fn resolve(
+        profile: &ParsingProfile,
+        headers: Option<&[String]>,
+        ncols: usize,
+        first: Option<&Record>,
+    ) -> Result<Self, CsvError> {
+        if ncols == 0 {
+            return Err(CsvError::Empty);
+        }
+
+        let datetime_mode = profile.datetime.column.is_some()
+            || profile.datetime.format.is_some()
+            || profile.datetime.epoch.is_some()
+            || profile.x.kind == Some(AxisKind::ContinuousDateTime);
+
+        let x_ref = profile
+            .x
+            .column
+            .as_deref()
+            .or(profile.datetime.column.as_deref());
+
+        let mut x = match x_ref {
+            Some(reference) => Some(resolve_column(reference, headers, ncols)?),
+            None if ncols <= 1 && profile.y.is_empty() => None,
+            None => Some(0),
+        };
+        if profile.x.kind == Some(AxisKind::DiscreteIndexed) {
+            x = None;
+        }
+
+        let y = match profile.y.first() {
+            Some(reference) => resolve_column(reference, headers, ncols)?,
+            None => auto_y(profile, headers, ncols, x)?,
+        };
+        if Some(y) == x {
+            return Err(CsvError::Profile(
+                "x and y map to the same column".to_string(),
+            ));
+        }
+
+        let first_x = x
+            .and_then(|index| first.and_then(|record| record.fields.get(index)))
+            .map(String::as_str);
+        let axis_kind = match profile.x.kind {
+            Some(kind) => kind,
+            None if x.is_none() => AxisKind::DiscreteIndexed,
+            None if datetime_mode => AxisKind::ContinuousDateTime,
+            None => infer_kind(first_x, &profile.datetime),
+        };
+
+        Ok(Self { x, y, axis_kind })
+    }
+
+    fn domain_key(&self) -> KeyKind {
+        match self.axis_kind {
+            AxisKind::Categorical => KeyKind::Category,
+            AxisKind::ContinuousDateTime => KeyKind::Timestamp,
+            AxisKind::ContinuousNumeric | AxisKind::DiscreteIndexed | AxisKind::Xy => {
+                KeyKind::Number
+            }
+        }
+    }
+
+    fn parse_row(
+        &self,
+        record: &Record,
+        profile: &ParsingProfile,
+        position: usize,
+        category_position: usize,
+    ) -> Result<(f64, f64, Option<String>), RowError> {
+        let mut category = None;
+        let x = match self.x {
+            None => position as f64,
+            Some(index) => {
+                let raw = field(record, index)?;
+                match self.axis_kind {
+                    AxisKind::Categorical => {
+                        if raw.is_empty() {
+                            return Err(row_error(record.line, index, raw, "empty category key"));
+                        }
+                        category = Some(raw.to_string());
+                        category_position as f64
+                    }
+                    AxisKind::ContinuousDateTime => {
+                        parse_datetime(raw, profile, record.line, index)?
+                    }
+                    AxisKind::ContinuousNumeric | AxisKind::DiscreteIndexed | AxisKind::Xy => {
+                        parse_number_at(raw, profile.number_locale.as_deref(), record.line, index)?
+                    }
+                }
+            }
+        };
+
+        let raw_y = field(record, self.y)?;
+        let y = parse_number_at(raw_y, profile.number_locale.as_deref(), record.line, self.y)?;
+        Ok((x, y, category))
+    }
+}
+
+fn infer_kind(raw: Option<&str>, datetime: &DateTimeOptions) -> AxisKind {
+    let Some(raw) = raw else {
+        return AxisKind::ContinuousNumeric;
+    };
+    if raw.parse::<f64>().is_ok() {
+        return AxisKind::ContinuousNumeric;
+    }
+    if datetime::parse(
+        raw,
+        datetime.format.as_deref(),
+        datetime.zone,
+        datetime.epoch,
+    )
+    .is_some()
+    {
+        return AxisKind::ContinuousDateTime;
+    }
+    AxisKind::Categorical
+}
+
+fn resolve_column(
+    reference: &str,
+    headers: Option<&[String]>,
+    ncols: usize,
+) -> Result<usize, CsvError> {
+    if let Some(headers) = headers
+        && let Some(index) = headers.iter().position(|name| name == reference)
+    {
+        return Ok(index);
+    }
+    if let Ok(index) = reference.parse::<usize>()
+        && index < ncols
+    {
+        return Ok(index);
+    }
+    Err(CsvError::Profile(format!("unknown column `{reference}`")))
+}
+
+fn auto_y(
+    profile: &ParsingProfile,
+    headers: Option<&[String]>,
+    ncols: usize,
+    x: Option<usize>,
+) -> Result<usize, CsvError> {
+    let excluded: Vec<usize> = profile
+        .exclude
+        .iter()
+        .filter_map(|reference| resolve_column(reference, headers, ncols).ok())
+        .collect();
+    (0..ncols)
+        .find(|index| Some(*index) != x && !excluded.contains(index))
+        .ok_or_else(|| CsvError::Profile("no column available for y".to_string()))
+}
+
+fn field(record: &Record, index: usize) -> Result<&str, RowError> {
+    record
+        .fields
+        .get(index)
+        .map(String::as_str)
+        .ok_or_else(|| row_error(record.line, index, "", "missing column"))
+}
+
+fn row_error(line: usize, index: usize, raw: &str, message: impl Into<String>) -> RowError {
+    RowError {
+        line,
+        column: index + 1,
+        value: truncate_value(raw),
+        message: message.into(),
+    }
+}
+
+fn parse_datetime(
+    raw: &str,
+    profile: &ParsingProfile,
+    line: usize,
+    index: usize,
+) -> Result<f64, RowError> {
+    datetime::parse(
+        raw,
+        profile.datetime.format.as_deref(),
+        profile.datetime.zone,
+        profile.datetime.epoch,
+    )
+    .ok_or_else(|| row_error(line, index, raw, "invalid timestamp"))
+}
+
+fn parse_number_at(
+    raw: &str,
+    locale: Option<&str>,
+    line: usize,
+    index: usize,
+) -> Result<f64, RowError> {
+    if raw.is_empty() {
+        return Err(row_error(line, index, raw, "empty value"));
+    }
+    let normalized = normalize_number(raw, locale);
+    let value: f64 = normalized
+        .parse()
+        .map_err(|_| row_error(line, index, raw, "invalid number"))?;
+    if !value.is_finite() {
+        return Err(row_error(line, index, raw, "non-finite number"));
+    }
+    Ok(value)
+}
+
+/// Normalizes a numeric cell for an explicit locale.
+///
+/// Without a locale, the standard `.` decimal separator is required. With a
+/// locale, whitespace is dropped, `,` is the decimal separator, and `.` is
+/// treated as a thousands separator when both appear.
+fn normalize_number(raw: &str, locale: Option<&str>) -> String {
+    if locale.is_none() {
+        return raw.to_string();
+    }
+    let compact: String = raw
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '\u{a0}')
+        .collect();
+    if compact.contains(',') && compact.contains('.') {
+        compact.replace('.', "").replace(',', ".")
+    } else {
+        compact.replace(',', ".")
+    }
+}
+
+fn resolve_delimiter(text: &str, format: &FormatOptions) -> Option<String> {
+    if let Some(configured) = &format.delimiter {
+        let decoded = configured.replace("\\t", "\t");
+        if decoded.is_empty() || decoded == "space" {
+            return None;
+        }
+        return Some(decoded);
+    }
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(comment) = format.comment
+            && line.starts_with(comment)
+        {
+            continue;
+        }
+        if line.contains(',') {
+            return Some(",".to_string());
+        }
+        if line.contains(';') {
+            return Some(";".to_string());
+        }
+        if line.contains('\t') {
+            return Some("\t".to_string());
+        }
+        return None;
+    }
+    None
+}
+
+fn collect_records(text: &str, format: &FormatOptions, delimiter: Option<&str>) -> Vec<Record> {
+    let mut records = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = index + 1;
+        let content = if format.trim { raw.trim() } else { raw };
+        if content.trim().is_empty() {
+            continue;
+        }
+        if let Some(comment) = format.comment
+            && content.trim_start().starts_with(comment)
+        {
+            continue;
+        }
+        let mut fields = split_line(content, delimiter, format.quote);
+        if format.trim {
+            for field in &mut fields {
+                let trimmed = field.trim().to_string();
+                *field = trimmed;
+            }
+        }
+        records.push(Record { line, fields });
+    }
+    records
+}
+
+fn split_line(line: &str, delimiter: Option<&str>, quote: Option<char>) -> Vec<String> {
+    let Some(delimiter) = delimiter else {
+        return line.split_whitespace().map(str::to_string).collect();
+    };
+    let delim: Vec<char> = delimiter.chars().collect();
+    let chars: Vec<char> = line.chars().collect();
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut index = 0;
+
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_quotes {
+            if Some(ch) == quote {
+                // Doubled quote inside a quoted field is a literal quote.
+                if chars.get(index + 1) == Some(&ch) {
+                    current.push(ch);
+                    index += 2;
+                    continue;
+                }
+                in_quotes = false;
+                index += 1;
+            } else {
+                current.push(ch);
+                index += 1;
+            }
+        } else if Some(ch) == quote {
+            in_quotes = true;
+            index += 1;
+        } else if chars[index..].starts_with(&delim) {
+            fields.push(std::mem::take(&mut current));
+            index += delim.len();
+        } else {
+            current.push(ch);
+            index += 1;
+        }
+    }
+
+    fields.push(current);
+    fields
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::ColumnRef;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn numeric_profile(x: &str, y: &str) -> ParsingProfile {
+        ParsingProfile {
+            x: ColumnRef {
+                column: Some(x.to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: vec![y.to_string()],
+            ..ParsingProfile::default()
+        }
+    }
 
     #[test]
     fn parses_header_and_two_columns() -> TestResult {
@@ -428,5 +919,262 @@ mod tests {
     fn load_reports_missing_files() {
         let error = load(Path::new("this-file-does-not-exist.csv"));
         assert!(matches!(error, Err(CsvError::Io { .. })));
+    }
+
+    #[test]
+    fn profile_default_auto_detects_delimiter_and_header() -> TestResult {
+        let result = parse_with_profile("x,y\n0,1\n1,3\n", &ParsingProfile::default())?;
+        assert_eq!(result.series.axis_kind(), AxisKind::ContinuousNumeric);
+        assert_eq!(
+            result.series.points(),
+            [Point { x: 0.0, y: 1.0 }, Point { x: 1.0, y: 3.0 }]
+        );
+        assert_eq!(result.summary.parsed, 2);
+        assert_eq!(result.summary.skipped, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_parses_quoted_fields_with_embedded_delimiter() -> TestResult {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(",".to_string()),
+                ..FormatOptions::default()
+            },
+            x: ColumnRef {
+                column: Some("name".to_string()),
+                kind: Some(AxisKind::Categorical),
+            },
+            y: vec!["value".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("name,value\n\"a,b\",10\n", &profile)?;
+        assert_eq!(result.series.axis_kind(), AxisKind::Categorical);
+        assert_eq!(result.series.categories(), ["a,b".to_string()]);
+        assert_eq!(result.series.points(), [Point { x: 0.0, y: 10.0 }]);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_applies_delimiter_comment_trim_and_header() -> TestResult {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(";".to_string()),
+                comment: Some('!'),
+                trim: true,
+                header: true,
+                ..FormatOptions::default()
+            },
+            ..numeric_profile("x", "y")
+        };
+        let text = "! note\nx;y\n 1 ; 2 \n 3 ; 4 \n";
+        let result = parse_with_profile(text, &profile)?;
+        assert_eq!(
+            result.series.points(),
+            [Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_without_header_uses_column_indexes() -> TestResult {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(";".to_string()),
+                header: false,
+                ..FormatOptions::default()
+            },
+            ..numeric_profile("0", "1")
+        };
+        let result = parse_with_profile("1;2\n3;4\n", &profile)?;
+        assert_eq!(
+            result.series.points(),
+            [Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_reports_bad_timestamp_with_line_column_and_value() {
+        let profile = ParsingProfile {
+            datetime: DateTimeOptions {
+                column: Some("t".to_string()),
+                format: Some("%Y-%m-%d".to_string()),
+                ..DateTimeOptions::default()
+            },
+            x: ColumnRef {
+                column: Some("t".to_string()),
+                kind: Some(AxisKind::ContinuousDateTime),
+            },
+            y: vec!["v".to_string()],
+            ..ParsingProfile::default()
+        };
+        let error = parse_with_profile("t,v\nbad,1\n", &profile).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 2,
+                column: 1,
+                ref value,
+                ..
+            }) if value == "bad"
+        ));
+    }
+
+    #[test]
+    fn profile_reports_bad_number_with_line_column_and_value() {
+        let profile = numeric_profile("x", "y");
+        let error = parse_with_profile("x,y\n1,oops\n", &profile).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 2,
+                column: 2,
+                ref value,
+                ..
+            }) if value == "oops"
+        ));
+    }
+
+    #[test]
+    fn profile_ignore_skips_bad_rows_and_summarizes() -> TestResult {
+        let profile = ParsingProfile {
+            on_error: OnError::Ignore,
+            ..numeric_profile("x", "y")
+        };
+        let result = parse_with_profile("x,y\n1,2\n3,oops\n5,6\n", &profile)?;
+        assert_eq!(result.series.points().len(), 2);
+        assert_eq!(result.summary.parsed, 2);
+        assert_eq!(result.summary.skipped, 1);
+        assert_eq!(result.summary.error_count, 1);
+        assert_eq!(result.summary.errors.len(), 1);
+        assert!(
+            result
+                .summary
+                .to_string()
+                .contains("parsed 2, skipped 1 (1 errors)")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_abort_stops_at_the_first_bad_row() {
+        let profile = numeric_profile("x", "y");
+        let error = parse_with_profile("x,y\n1,2\n3,oops\n5,6\n", &profile).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 3,
+                column: 2,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn profile_caps_the_detailed_error_count() -> TestResult {
+        let profile = ParsingProfile {
+            on_error: OnError::Ignore,
+            ..numeric_profile("x", "y")
+        };
+        let mut text = String::from("x,y\n");
+        for row in 0..25 {
+            text.push_str(&format!("{row},oops\n"));
+        }
+        text.push_str("99,1\n");
+
+        let result = parse_with_profile(&text, &profile)?;
+        assert_eq!(result.summary.parsed, 1);
+        assert_eq!(result.summary.skipped, 25);
+        assert_eq!(result.summary.error_count, 25);
+        assert_eq!(result.summary.errors.len(), MAX_DETAILED_ERRORS);
+        assert!(result.summary.to_string().contains("5 more errors"));
+        Ok(())
+    }
+
+    #[test]
+    fn profile_applies_datetime_template() -> TestResult {
+        let profile = ParsingProfile {
+            datetime: DateTimeOptions {
+                column: Some("date".to_string()),
+                format: Some("%d/%m/%Y".to_string()),
+                ..DateTimeOptions::default()
+            },
+            x: ColumnRef {
+                column: Some("date".to_string()),
+                kind: None,
+            },
+            y: vec!["v".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("date,v\n02/01/2024,5\n", &profile)?;
+        assert_eq!(result.series.axis_kind(), AxisKind::ContinuousDateTime);
+        assert_eq!(result.series.domain_key(), KeyKind::Timestamp);
+        assert_eq!(
+            result.series.points(),
+            [Point {
+                x: 1_704_153_600.0,
+                y: 5.0,
+            }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_applies_epoch_millis() -> TestResult {
+        let profile = ParsingProfile {
+            datetime: DateTimeOptions {
+                column: Some("t".to_string()),
+                epoch: Some(crate::datetime::EpochUnit::Millis),
+                ..DateTimeOptions::default()
+            },
+            x: ColumnRef {
+                column: Some("t".to_string()),
+                kind: None,
+            },
+            y: vec!["v".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("t,v\n1704164645000,1\n", &profile)?;
+        assert_eq!(result.series.points()[0].x, 1_704_164_645.0);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_number_locale_accepts_decimal_comma() -> TestResult {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(";".to_string()),
+                ..FormatOptions::default()
+            },
+            number_locale: Some("ru-RU".to_string()),
+            ..numeric_profile("x", "y")
+        };
+        let result = parse_with_profile("x;y\n1,5;2,5\n", &profile)?;
+        assert_eq!(result.series.points(), [Point { x: 1.5, y: 2.5 }]);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_rejects_an_unknown_column() {
+        let profile = numeric_profile("missing", "y");
+        let error = parse_with_profile("x,y\n1,2\n", &profile).err();
+        assert!(matches!(error, Some(CsvError::Profile(message)) if message.contains("missing")));
+    }
+
+    #[test]
+    fn profile_uses_only_resolvable_exclude_columns() -> TestResult {
+        let profile = ParsingProfile {
+            exclude: vec!["skip".to_string(), "unknown".to_string()],
+            x: ColumnRef {
+                column: Some("x".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: Vec::new(),
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("x,skip,y\n1,0,2\n", &profile)?;
+        assert_eq!(result.series.points(), [Point { x: 1.0, y: 2.0 }]);
+        Ok(())
     }
 }
