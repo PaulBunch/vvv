@@ -37,6 +37,8 @@ MCP Adapter (Stage 4) ──────────────────┘
 5. **Logical coordinates:** all axis ranges, pan deltas, and annotation positions use **domain coordinates** (numeric X/Y values or ISO-8601 / Unix timestamps), never screen pixels.
 6. **Errors:** parse and validation errors never panic; they return a descriptive `CommandError` with the expected syntax.
 
+**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space (Stage 2, task 2.13), not by alternative grammar.
+
 ## 3. Stage 1 Command Catalog
 
 The Stage 1 catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, and saving/restoring markup).

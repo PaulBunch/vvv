@@ -150,9 +150,12 @@ Acceptance: help and docs leave no doubt that CLI commands are headless; only ba
 
 Depends on: 1.10.
 
-- Review annotation option syntax with the user: `label=...`, a positional label, space-separated `label text`, and short aliases (`-l`). Try the variants in the command bar before choosing.
-- Keep `label=` canonical for scripts, sessions and MCP; add interactive sugar only if it stays unambiguous. Record the decision in `docs/commands.md`.
-- Update parser tests and command help after the choice.
+- Keep `label=<text>` as the only annotation-label form (`vline 42 label=Breakout`, `vline 42 label="Entry zone"`). It is canonical for the CLI, command bar, scripts, sessions and MCP.
+- Do not add a positional label, space-separated `label text`, or a short `-l`/`--label` alias on Stage 1: they would make `key=value` lines ambiguous and add debt for scripts, session files and MCP.
+- Speed up option entry in the GUI through argument/option hints after a space (Stage 2, task 2.13), not through alternative grammar.
+- Record the decision in `docs/commands.md`. The existing parser, `CATALOG`, tests and `prompt.rs` already match it and stay unchanged.
+
+Check (2026-12-06): `label=` remains canonical; no sugar was added; option hints are scheduled in Stage 2, task 2.13; the decision is documented in `docs/commands.md`.
 
 Acceptance: the user has tried the variants and the chosen syntax is documented and tested.
 
