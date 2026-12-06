@@ -8,6 +8,8 @@ Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy
 
 Goal: extract reusable design decisions from binjr before implementing parsing profiles.
 
+Status: complete (2026-12-06) — see [binjr-research.ru.md](../binjr-research.ru.md).
+
 - Study the binjr sources (`binjr` is Java) for: CSV/datetime parsing, regex/date templates, saved parsing profiles, column mapping, workspace/session model, and the load/refresh UX.
 - Separate reusable ideas from Java- or JavaFX-specific implementation details.
 - Write `docs/binjr-research.ru.md` (RU): parser/profile model, validation/error UX, workspace layout, ideas rejected and why, and concrete decisions for `vvv-core`.
