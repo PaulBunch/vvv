@@ -38,10 +38,12 @@ Goal: define the profile type without touching the parser.
 
 Goal: turn `DateTimeOptions.format` into a timestamp, reusing the existing hand-rolled ISO code.
 
-- Add `crates/vvv-core/src/datetime.rs`: parse a value against a template (year/month/day/hour/min/sec/fraction tokens plus literal separators), `epoch = seconds|millis`, and `zone` (UTC/local/offset).
+- Add `crates/vvv-core/src/datetime.rs`: parse a value against a template (year/month/day/hour/min/sec/fraction tokens plus literal separators), `epoch = seconds|millis`, and `zone` (UTC or a fixed offset; IANA names and `local` are deferred).
 - `format` unset ⇒ keep the current `parse_timestamp` ISO auto-detect (existing tests stay green).
-- Decision to confirm before starting: hand-roll a minimal, tested subset (recommended — matches the existing `days_from_civil`/`parse_timestamp` and the no-dependency policy) vs add `time`/`chrono`.
+- Decision (locked): hand-roll — implemented in `crates/vvv-core/src/datetime.rs`.
 - Tests: `%Y-%m-%d`, `%d/%m/%Y %H:%M:%S`, epoch seconds/millis, offset, fractional seconds, non-match → `None`.
+
+Check (2026-12-06): `datetime::parse` (template / epoch / ISO-8601), `Zone` (UTC + fixed offset), `EpochUnit` (seconds/millis); 9 unit tests, clippy clean. Not yet wired to `DateTimeOptions` (2.2.1) or the `csv.rs` call site (2.2.3); IANA/`local` zone deferred.
 
 ### 2.2.3 Profile-driven CSV parsing + malformed-row reporting
 
@@ -58,7 +60,7 @@ Goal: drive the profile from the `open` command and persist named profiles.
 
 - Extend `open`: `open <path> [delimiter=... header=... comment=... trim=... datetime-column=... datetime-format=... zone=... epoch=... x=... x-kind=... y=... exclude=... number-locale=... on-error=...]` → build an inline profile (keys match `docs/binjr-research.ru.md` §8); unknown option → error.
 - `open <path> profile=<name>` loads a named profile from the store.
-- Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file (decide path: XDG config vs next-to-data); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand).
+- Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file in a config directory resolved by a tiny hand-rolled helper (`$VVV_CONFIG_DIR` override, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv` on Unix, `%APPDATA%\vvv` on Windows; no `dirs` dependency); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand). Profiles are embedded in the session later (Stage 3) for reproducibility; the store is the reusable app-level registry.
 - Tests: inline options parse; save/load round-trip; `profile=<name>` reproduces identical series; missing profile / unknown option errors.
 
 Acceptance (whole 2.2): a non-standard CSV can be opened reproducibly by reusing a profile; the same file with the same profile yields identical series.

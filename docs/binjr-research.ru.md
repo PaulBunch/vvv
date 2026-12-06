@@ -5,9 +5,8 @@
 ## Источник исследования
 
 - Проект: [binjr](https://github.com/binjr/binjr) (Java, JavaFX, Apache-2.0).
-- Версия: **v3.31.0** — по верхней записи `CHANGELOG.md` (release от 2026-10-26).
+- Версия: **v3.32.0** (release от 2026-11-20).
 - Снимок: локальный клон `binjr-master/` (каталог от 2026-11-20); commit SHA из [репо на github](https://github.com/binjr/binjr): `67d5da280c2d37b3edbdfce6e7d7e9178b3fb675`.
-- Примечание: версия зафиксирована по `CHANGELOG.md`,
 
 Ключевые файлы относительня корневого каталога `binjr-master/`, по которым шло исследование:
 
