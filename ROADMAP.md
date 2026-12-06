@@ -77,7 +77,7 @@ Atomic breakdown and 0.1.0 release checklist: [docs/tasks/stage-2.md](docs/tasks
 
 ### After 0.1.0 (tasks 2.8–2.14)
 
-- [ ] Data composition (2.8): concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision
+- [ ] Data composition (2.8): concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision. When scoping, study binjr multi-file source binding (`TextFilesBinding`/`LogFilesBinding`, RRD/JRDS adapters) as the closest analog — see `docs/binjr-research.ru.md`
 - [ ] Working cache for large series (2.9): columnar binary (Parquet / Arrow / custom)
 - [ ] Screenshot-overlay (2.10): image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
 - [ ] Image export (2.11): `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
@@ -116,3 +116,4 @@ Session/panel/tab/view hierarchy draft: [docs/session-model.ru.md](docs/session-
 - Cloud, multi-user mode
 - Full strategy DSL
 - Exotic chart types (polar, stem/needle, etc.) without real demand
+- Log visualization research: a separate `binjr-log-research` spike on `indexes/parser`, `capture/`, `FacetEntry`/`FacetPillsContainer` and n-gram indexing (`logIndexNGramSize` etc. in `UserPreferences`); do not port the n-gram/Lucene index (same reasoning as the CSV index)

@@ -21,23 +21,71 @@ Acceptance: the document answers how `vvv` will detect and persist a parsing pro
 
 Depends on: 2.1.
 
-- Delimiter/header detection; explicit column mapping; date/time format templates (including regex or template-based extraction where needed); numeric locale; skip/comment rows.
-- Save, load, and reapply named profiles; keep the raw file unchanged.
-- Deterministic errors with row/column context; no panics.
-- Tests: real-world-style fixtures, malformed rows, quoted fields, multiple datetime formats, profile round trip.
+Profile schema reference: [docs/binjr-research.ru.md](../binjr-research.ru.md) §8. Sessions are written to be implemented one-per-context-window by a small model: each is self-contained (goal + files + acceptance + tests + context), owns a disjoint file set, and leaves `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.2.1 and 2.2.2 are independent and can run in parallel; 2.2.3 depends on 1+2, 2.2.4 depends on 1+2+3.
 
-Acceptance: a non-standard CSV can be opened reproducibly by reusing a profile; the same file with the same profile yields identical series.
+### 2.2.1 Profile data model + serde
+
+Goal: define the profile type without touching the parser.
+
+- Add `crates/vvv-core/src/profile.rs`: `ParsingProfile { schema_version, name, id, format: FormatOptions, datetime: DateTimeOptions, x: ColumnRef, y: Vec<String>, exclude: Vec<String>, number_locale: Option<String>, on_error: OnError }`.
+  - `FormatOptions { delimiter: Option<String>, quote: Option<char>, comment: Option<char>, trim: bool, header: bool }`.
+  - `DateTimeOptions { column: Option<String>, format: Option<String>, zone: Zone, epoch: Option<EpochUnit> }` (store `format` as a string here; parsing is 2.2.2).
+  - `ColumnRef { column: Option<String>, kind: Option<AxisKind> }`; `OnError { Abort, Ignore }`; `Zone` and `EpochUnit` enums.
+- Derive `Serialize`/`Deserialize`; add `serde` (workspace, `derive`) and `serde_json` to `vvv-core` deps; `pub mod profile` in `lib.rs`.
+- Tests: JSON round-trip of a full profile and defaults; `on_error`/`kind`/`zone`/`epoch` serialize as stable strings; unknown enum value handling (reject or default — pick one, document).
+
+### 2.2.2 Datetime template parsing
+
+Goal: turn `DateTimeOptions.format` into a timestamp, reusing the existing hand-rolled ISO code.
+
+- Add `crates/vvv-core/src/datetime.rs`: parse a value against a template (year/month/day/hour/min/sec/fraction tokens plus literal separators), `epoch = seconds|millis`, and `zone` (UTC/local/offset).
+- `format` unset ⇒ keep the current `parse_timestamp` ISO auto-detect (existing tests stay green).
+- Decision to confirm before starting: hand-roll a minimal, tested subset (recommended — matches the existing `days_from_civil`/`parse_timestamp` and the no-dependency policy) vs add `time`/`chrono`.
+- Tests: `%Y-%m-%d`, `%d/%m/%Y %H:%M:%S`, epoch seconds/millis, offset, fractional seconds, non-match → `None`.
+
+### 2.2.3 Profile-driven CSV parsing + malformed-row reporting
+
+Goal: make `csv.rs` honor a profile and report bad rows with context.
+
+- Add `csv::parse_with_profile(text, &ParsingProfile)`; keep `parse`/`load` as the no-profile path. Wire `FormatOptions` (delimiter/quote/comment/trim/header), datetime via `datetime.rs`, and `on_error` (`Abort` = fail-fast, `Ignore` = skip row).
+- Extend `CsvError::Parse` with `column` and the offending value; report `line`, `column`, truncated value, message.
+- Bounded error summary: `parsed N, skipped M (K errors)` plus the first few full errors (cap detailed count, e.g. 20), the rest as a counter. No silent `NaN`: numeric failures honor `on_error` too.
+- Tests: quoted fields, delimiter/comment/trim/header combos, bad timestamp and bad number (line/column/value), abort vs ignore, error cap, `parse` (no profile) unchanged.
+
+### 2.2.4 `open` options + named profile store
+
+Goal: drive the profile from the `open` command and persist named profiles.
+
+- Extend `open`: `open <path> [delimiter=... header=... comment=... trim=... datetime-column=... datetime-format=... zone=... epoch=... x=... x-kind=... y=... exclude=... number-locale=... on-error=...]` → build an inline profile (keys match `docs/binjr-research.ru.md` §8); unknown option → error.
+- `open <path> profile=<name>` loads a named profile from the store.
+- Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file (decide path: XDG config vs next-to-data); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand).
+- Tests: inline options parse; save/load round-trip; `profile=<name>` reproduces identical series; missing profile / unknown option errors.
+
+Acceptance (whole 2.2): a non-standard CSV can be opened reproducibly by reusing a profile; the same file with the same profile yields identical series.
 
 ## 2.3 Series mapping and selection
 
 Depends on: 2.2.
 
-- Choose which column is X and which columns are Y; support indexed X, timestamp X and categorical X without changing the loaded file.
-- Support multiple Y series from one table, each with its own presentation, and persist the mapping in the profile/session.
-- Keep the core mapping explicit: no hidden “first column is always X” rule after the user overrides it.
-- Tests: mapping round trip, reordered columns, missing/duplicate names, switching X type.
+### 2.3.1 Core: multi-series dataset + X/Y column mapping
 
-Acceptance: a loaded table can be plotted as one or more chosen series without reparsing the file.
+Goal: one table → N named series in `vvv-core`, driven by the profile's `x`/`y`/`exclude`.
+
+- Add `Dataset { name, series: Vec<NamedSeries> }` (or `NamedSeries { name, series: Series }`); change `CoreState.series: Option<Series>` → `Option<Dataset>`; adapt `series()`, `series_count`, `point_count`, `data_range`, `axis_kind`, `domain_key`, and `status` (list series names).
+- Keep the existing single-`Series` accessors compiling in this session (e.g. `series()` returns the first series) so `vvv-chart` builds unchanged; switch it to the new API in 2.3.2.
+- In `csv.rs`/`profile.rs`: map `x.column` (+`x.kind`) and `y[]` to columns by header name or index; `exclude[]` drops columns; emit one `Series` per Y. Support numeric/timestamp/categorical/indexed X via explicit `x.kind` (fall back to auto-classify when unset).
+- Keep `open` (no profile) producing a single-series dataset so Stage 1 behavior is preserved.
+- Tests: X/Y mapping, reordered columns, missing/duplicate names, switching X type, multiple Y, exclude, header-vs-index column refs.
+
+### 2.3.2 Chart + UI: render multiple series
+
+Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.7).
+
+- `vvv-chart`: change `PlotView::set_data` to accept the dataset and create one mark per series with one palette color per series (reuse `theme::GRUVBOX_DARK.series`); keep the single-mark path for one series.
+- `vvv-ui`: pass the dataset through unchanged; confirm `status` output is readable.
+- Tests: render smoke with 2+ series, color assignment by index, single-series path unchanged.
+
+Acceptance (whole 2.3): a loaded table is plotted as one or more chosen series without reparsing the file; mapping is explicit once overridden.
 
 ## 2.4 Data table
 
@@ -121,6 +169,7 @@ Cut the first public release after 2.7, before the remaining Stage 2 tasks. This
 Depends on: 2.2, 2.3.
 
 - Concatenate series from several files (for example adjacent market-data days) with explicit source provenance and ordering.
+- Research note: binjr's closest analog is multi-file source binding (`TextFilesBinding`/`LogFilesBinding`, plus RRD/JRDS adapters reading directories) — not `ParsingFailureMode.CONCAT`, which is line-level log folding. Study that when scoping this task.
 - Keep the duplicate-X policy (keep first/last/reject) as a recorded follow-up decision; it must not block basic concatenation.
 - Keep the original files unchanged; the composed series is a view/session artifact.
 - Tests: adjacent files, unsorted input, missing rows; overlap handling can be a follow-up test once the duplicate policy is chosen.

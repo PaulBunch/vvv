@@ -2,6 +2,8 @@
 
 Статус: черновик для Stage 3. Фиксирует текущее представление, чтобы не потерять основу для дальнейшей проработки. Не является окончательной спецификацией.
 
+См. также: [binjr-research.ru.md](binjr-research.ru.md) (RU) — что перенимаем из модели сессий binjr.
+
 ## Иерархия
 
 ```text
@@ -81,6 +83,20 @@ Stage 3 (target):
   `vvv <session-file>` opens the GUI with the saved panels/tabs/views/datasets/annotations;
 - no `--session` flag and no `vvv <csv>` GUI shortcut; the session file is the entry point.
 - the extension is still open (`.vvvs`, `.vvv-session`, `.v3s`, `.3vs`, `.v3` etc.); it must not collide with the `.vvv` command-script extension.
+
+## Заимствованное из binjr
+
+См. [binjr-research.ru.md](binjr-research.ru.md) (§4–§5, §7.4). Решения и кандидаты, переносимые в vvv:
+
+- **Источник отдельно от представления** — source (данные + parsing profile) и view (график/таблица + выбор серий + представление) хранятся раздельно; профиль вложен в описание источника для воспроизводимости. Уже отражено в иерархии выше.
+- **`schema_version` + миграция как данные** — версионированный JSON; tolerant-чтение с явными дефолтами; major-несовместимость = ошибка, minor = предупреждение (вместо XSLT binjr).
+- **Явное разделение persist vs transient** — в файл сессии идёт документ + view-state; эфемерные удобства (presentation mode, видимость сайдбара, очередь недавно закрытых вкладок) не персистятся или персистятся отдельно.
+- **Грязное отслеживание (dirty tracking)** — кандидат на `ChangeWatcher`/`IsDirty`: знать, что изменилось с момента save, для prompt-on-exit и «сохранить при закрытии».
+- **Undo закрытия вкладки** — `closedWorksheetQueue` binjr: закрытая вкладка не теряется безвозвратно. Кандидат для Stage 3.
+- **Гранулярность reload** — `ReloadPolicy` (UNLOADED/INCOMPLETE/ALL) + `ReloadStatus`: инкрементальная перезагрузка больших файлов.
+- **Идентичность по содержимому** — `path + fingerprint + rebind` (см. ниже) — осознанное улучшение относительно binjr (`path + adapterId`): переживает перемещение файла.
+
+Неочевидные фишки binjr к рассмотрению (см. `binjr-research.ru.md` §5): `adapterId` как связующее звено между серией и источником, флаги `editable`/`filterable` на источнике, MRU последних workspace/папок.
 
 ## Открытые вопросы
 
