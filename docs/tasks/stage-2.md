@@ -103,25 +103,73 @@ Acceptance (whole 2.3): a loaded table is plotted as one or more chosen series w
 
 Depends on: 2.2.
 
-- Show loaded rows in a table with search and column filtering; keep it read-only for now.
-- Virtualize/limit rendering for large datasets (do not build a widget per row); show the current row count and filter result count.
-- Selecting a row should be able to reveal its X position on the chart later; leave the seam but do not require it in this task.
-- Tests: filtering, search, column visibility, large-table smoke.
+Read-only inspection of the parsed rows alongside the chart: search, column visibility and virtualization. Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.4.1 (core tabular snapshot) comes first; 2.4.2 (UI) depends on it.
 
-Acceptance: a user can inspect and filter the parsed data without leaving the chart window.
+### 2.4.1 Core: retain a tabular snapshot
+
+Goal: keep enough of the parsed CSV to back a read-only table, without changing the series the chart consumes.
+
+- Add `crates/vvv-core/src/table.rs`: `TableData { columns: Vec<String>, rows: Vec<Vec<String>> }` plus the source-column→series mapping the table needs to mark plotted columns. Extend the parse result and `CoreState` to carry it next to `Dataset`; expose `CoreState::table()`.
+- In `csv.rs`, retain the header while parsing (synthesize `column_1..N` for headerless files) and the raw string rows. `exclude[]` still drops columns from the series, but the table keeps every column for inspection.
+- The chart and all existing series accessors stay unchanged; `TableData` is only read by the UI.
+- Tests: header retained; headerless synthetic names; `exclude` keeps the column in the table but not in the series; empty file → empty table.
+
+### 2.4.2 UI: read-only table panel with search, filter and virtualization
+
+Goal: render `TableData` in a toggleable panel without leaving the chart window.
+
+- Add `crates/vvv-ui/src/table.rs`: pure `TableFilter` logic (row `matches` query across columns, column-visibility state) with unit tests, and a `TablePanel` that draws only the visible window of rows via `egui::ScrollArea::show_rows` and shows "N rows · M matched".
+- Add the panel to `app.rs` as a right `SidePanel` toggled by a `table` command, kept out of the chart input path. Store the selected row index in a `TableState` as the seam for later chart linking (no chart wiring in this session).
+- Tests: filtering, search, column visibility, large-table smoke (only visible rows are instantiated), row/filter count.
+
+Acceptance (whole 2.4): a user can inspect and filter the parsed data without leaving the chart window.
 
 ## 2.5 Chart type and presentation
 
 Depends on: 2.3.
 
-- Expose mark kind as a series property: line, scatter, bars, histogram and heatmap; do not create separate “chart modes” with duplicated state.
-- Keep stem/needle and other exotic marks out of scope until a real use case appears.
-- Expose visual properties: color, line width/dash, log axes, stacking/overlay, and the active Y axis.
-- Add chart appearance settings, including axis visibility and axis-line visibility. `AxisOptions::visible` currently hides the line **and** ticks/labels, so add a narrow attributed `line_visible` flag (or `axis_line: Option<Rgba>`) to the vendored `ferrochart-plot`; update `VENDOR.md`, `NOTICE` and `REUSE.toml`, and test the label/grid/line combinations.
-- Keep defaults in the shared UI style tokens; user overrides are per series.
-- Tests: switching mark kind preserves data and anchors; log axes reject non-positive values; stack/overlay extents.
+Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, 2.5.4 depends on 2.5.3 (and 2.5.2), and 2.5.5 (histogram) depends on 2.5.2.
 
-Acceptance: the same series can be presented in the supported forms without reloading or losing annotations.
+### 2.5.1 Core: per-series presentation model
+
+Goal: turn "how a series is drawn" into a first-party property with defaults in the shared style tokens; no duplicated "chart mode" state.
+
+- Add `crates/vvv-core/src/presentation.rs`: `Presentation { mark: MarkKind, color: Option<Color>, line_width: f32, line_style: LineStyle, y_axis: YAxis, log: bool, stack: Option<String>, visible: bool }`; first-party `MarkKind { Line, Scatter, Bars, Histogram }`, `LineStyle { Solid, Dashed, Dotted }`, `YAxis { Left, Right }`, and a small first-party `Color` (RGB, not the vendor `Rgba`).
+- Attach `presentation: Presentation` to `NamedSeries` with a `Default` that draws from the `theme` series colors (a const default builder, not per-series boilerplate). `Dataset`/chart stay untouched this session.
+- Tests: defaults; stable tokens for the enums; `log` flag round-trips (non-positive rejection is 2.5.2).
+
+### 2.5.2 Chart: map presentation to marks and axes
+
+Goal: render each series with its declared mark and visual properties.
+
+- `crates/vvv-chart/src/plot_view.rs`: replace the hard-coded `MarkKind::Line` in `set_data` with a mapping from `Presentation` → vendor `MarkKind`/`MarkOptions` (`color`, `line_width`, `line_style`, `y_axis`, `stack`, `base_value`). Map `log` to `AxisOptions::log()` and reject a non-positive axis as a domain error before rendering.
+- Switching mark kind must preserve data and anchors: marks stay reused by index and data is set once per revision (keep that invariant). Stacking/overlay extents come from the engine's `stack`/`base_value`.
+- Tests: kind switch preserves data/anchors; color/width/dash/y-axis applied; log rejects non-positive values; stack vs overlay extents.
+
+### 2.5.3 Vendored patch: axis-line visibility
+
+Goal: show/hide the axis line independently of ticks and labels.
+
+- `vendor/ferrochart/crates/ferrochart-plot/src/axis.rs` + `plot.rs`: add `AxisOptions::line_visible: bool` (or `axis_line: Option<Rgba>`). Today `visible: false` hides the line **and** ticks/labels; make `line_visible` control only the line (grid and labels keep their own flags). Update `emit_axes`/`emit_grid` accordingly.
+- Update `vendor/ferrochart/VENDOR.md`, `NOTICE` and `REUSE.toml` for the modified files (two copyright lines + modification notice).
+- Tests: the label/grid/line combinations (`visible=false` + `line_visible`, `visible=true` + `!line_visible`, grid on/off).
+
+### 2.5.4 UI: chart appearance settings
+
+Goal: expose axis visibility and axis-line visibility (plus grid and per-series overrides) as settings with defaults from the shared tokens.
+
+- Add a small settings panel in `vvv-ui` to toggle axis `visible`, `line_visible` (from 2.5.3), grid, and per-series `visible`/`color`/`line_width`. Writes flow through the core presentation model (2.5.1) into `PlotView` (2.5.2).
+- Defaults stay in the shared `theme` tokens; user overrides are per series.
+- Tests: toggling axis-line visibility renders the expected line/label/grid combination; settings round-trip through the presentation model.
+
+### 2.5.5 Histogram mark
+
+Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot::compute`.
+
+- Add `crates/vvv-chart/src/derived.rs`: `histogram(series, bins)` → a `Bars` mark from `compute::histogram` + `Bins::Count`. Route `MarkKind::Histogram` in the `set_data` mapping added in 2.5.2 to this helper.
+- Tests: histogram bin edges/counts for a known sample; bin-count option respected; empty series → empty mark.
+
+Acceptance (whole 2.5): the same series can be presented in the supported forms without reloading or losing annotations.
 
 ## 2.6 Candlestick and volume rendering
 
