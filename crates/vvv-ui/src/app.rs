@@ -424,12 +424,12 @@ impl VvvApp {
         }
 
         let now_ms = ctx.input(|input| input.time * 1000.0);
-        let has_data = self.core.series().is_some_and(|series| !series.is_empty());
+        let has_data = self.core.data().is_some_and(|data| data.point_count() > 0);
         if has_data {
-            if let Some(series) = self.core.series()
+            if let Some(data) = self.core.data()
                 && self
                     .renderer
-                    .prepare_plot(series, self.core.data_generation(), width, height)
+                    .prepare_plot(data, self.core.data_generation(), width, height)
                     .is_err()
             {
                 return false;

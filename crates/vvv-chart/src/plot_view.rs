@@ -15,13 +15,13 @@ use ferrochart_plot::{
     AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions, RuleId,
     RuleLabelPlace, RuleOptions,
 };
-use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Series, Viewport};
+use vvv_core::{Anchor, Annotation, AxisKind, Dataset, KeyKind, Series, Viewport};
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
 #[derive(Debug)]
 pub struct PlotView {
     plot: Plot,
-    mark: Option<MarkId>,
+    marks: Vec<MarkId>,
     rules: Vec<RuleId>,
     categories: Vec<String>,
     data_revision: Option<u64>,
@@ -51,7 +51,7 @@ impl PlotView {
                 crosshair: true,
                 ..PlotOptions::default()
             }),
-            mark: None,
+            marks: Vec::new(),
             rules: Vec::new(),
             categories: Vec::new(),
             data_revision: None,
@@ -74,50 +74,69 @@ impl PlotView {
         self.data_revision
     }
 
-    /// Installs `series` when `revision` differs from the installed one.
+    /// Installs `dataset` when `revision` differs from the installed one.
     ///
-    /// Returns whether the mark data was rebuilt.
+    /// Each series gets its own line mark and the next palette color. Returns
+    /// whether the mark data was rebuilt.
     ///
     /// # Errors
     ///
     /// A [`ferrochart_core::Error`] if the plot rejects the axis or the data.
-    pub fn set_data(&mut self, series: &Series, revision: u64) -> Result<bool, Error> {
+    pub fn set_data(&mut self, dataset: &Dataset, revision: u64) -> Result<bool, Error> {
         if self.data_revision == Some(revision) {
             return Ok(false);
         }
 
-        self.plot.set_axis(AxisId::X, axis_options(series))?;
-        self.x_scale = if series.domain_key() == KeyKind::Timestamp {
+        let Some(first) = dataset.first() else {
+            self.clear();
+            self.data_revision = Some(revision);
+            return Ok(true);
+        };
+
+        self.plot.set_axis(AxisId::X, axis_options(&first.series))?;
+        self.x_scale = if first.series.domain_key() == KeyKind::Timestamp {
             1000.0
         } else {
             1.0
         };
-        self.categories = series.categories().to_vec();
+        self.categories = first.series.categories().to_vec();
         if !self.categories.is_empty() {
             let labels: Vec<&str> = self.categories.iter().map(String::as_str).collect();
             self.plot.set_categories(AxisId::X, &labels)?;
         }
-        let x = series
-            .points()
-            .iter()
-            .map(|point| point.x * self.x_scale)
-            .collect();
-        let y = series.points().iter().map(|point| point.y).collect();
-        let id = match self.mark {
-            Some(id) => id,
-            None => {
-                let id = self.plot.add_mark(
-                    MarkKind::Line,
-                    MarkOptions {
-                        color: Some(crate::theme::GRUVBOX_DARK.series[0]),
-                        ..MarkOptions::default()
-                    },
-                )?;
-                self.mark = Some(id);
-                id
+
+        for (index, named) in dataset.series.iter().enumerate() {
+            let x = named
+                .series
+                .points()
+                .iter()
+                .map(|point| point.x * self.x_scale)
+                .collect();
+            let y = named.series.points().iter().map(|point| point.y).collect();
+            let id = match self.marks.get(index) {
+                Some(id) => *id,
+                None => {
+                    let color = crate::theme::GRUVBOX_DARK.series
+                        [index % crate::theme::GRUVBOX_DARK.series.len()];
+                    let id = self.plot.add_mark(
+                        MarkKind::Line,
+                        MarkOptions {
+                            color: Some(color),
+                            ..MarkOptions::default()
+                        },
+                    )?;
+                    self.marks.push(id);
+                    id
+                }
+            };
+            self.plot.set_data(id, MarkData::xy(x, y))?;
+        }
+        while self.marks.len() > dataset.series.len() {
+            if let Some(id) = self.marks.pop() {
+                let _ = self.plot.remove_mark(id);
             }
-        };
-        self.plot.set_data(id, MarkData::xy(x, y))?;
+        }
+
         self.data_revision = Some(revision);
         // The axis reset above dropped the explicit view.
         self.applied_revision = None;
@@ -246,7 +265,9 @@ impl PlotView {
     /// The UI writes the returned value into the core without bumping the
     /// desired-viewport revision, so it is not applied back to the plot.
     pub fn take_engine_view(&mut self) -> Option<Viewport> {
-        self.mark?;
+        if self.marks.is_empty() {
+            return None;
+        }
         let live = self.live_view();
         if self.synced_view == Some(live) {
             return None;
@@ -266,9 +287,9 @@ impl PlotView {
         self.plot.needs_redraw() != Invalidation::None
     }
 
-    /// Removes the mark and restores default axes, keeping the `Plot` itself.
+    /// Removes the marks and restores default axes, keeping the `Plot` itself.
     pub fn clear(&mut self) {
-        if let Some(id) = self.mark.take() {
+        for id in self.marks.drain(..) {
             let _ = self.plot.remove_mark(id);
         }
         if self.data_revision.take().is_some() {
@@ -325,9 +346,13 @@ fn resolve_anchor(anchor: &Anchor, categories: &[String], x_scale: f64) -> Optio
 mod tests {
     use super::*;
     use ferrochart_plot::AxisFormat;
-    use vvv_core::Point;
+    use vvv_core::{NamedSeries, Point};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn dataset(series: &Series) -> Dataset {
+        Dataset::new("test", vec![NamedSeries::new("y", series.clone())])
+    }
 
     fn numeric_series() -> Series {
         let points = (0..64)
@@ -353,8 +378,8 @@ mod tests {
         let series = numeric_series();
         let mut view = PlotView::new();
 
-        assert!(view.set_data(&series, 1)?);
-        assert!(!view.set_data(&series, 1)?);
+        assert!(view.set_data(&dataset(&series), 1)?);
+        assert!(!view.set_data(&dataset(&series), 1)?);
 
         assert!(view.apply_core_view(full(), 1)?);
         assert!(!view.apply_core_view(
@@ -378,9 +403,56 @@ mod tests {
             ),
         ] {
             view.apply_core_view(viewport, revision)?;
-            assert!(!view.set_data(&series, 1)?);
+            assert!(!view.set_data(&dataset(&series), 1)?);
         }
-        assert!(view.set_data(&series, 2)?);
+        assert!(view.set_data(&dataset(&series), 2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn multiple_series_get_one_mark_and_palette_color_each() -> TestResult {
+        let first = numeric_series();
+        let second = Series::new(
+            first
+                .points()
+                .iter()
+                .map(|point| Point {
+                    x: point.x,
+                    y: point.y + 1.0,
+                })
+                .collect(),
+            AxisKind::ContinuousNumeric,
+            KeyKind::Number,
+        );
+        let dataset = Dataset::new(
+            "test",
+            vec![NamedSeries::new("a", first), NamedSeries::new("b", second)],
+        );
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&dataset, 1)?);
+        let marks: Vec<MarkId> = view.plot().marks().collect();
+        assert_eq!(marks.len(), 2);
+        let colors: Vec<_> = marks
+            .iter()
+            .filter_map(|id| view.plot().mark_options(*id).and_then(|opts| opts.color))
+            .collect();
+        assert_eq!(
+            colors,
+            [
+                crate::theme::GRUVBOX_DARK.series[0],
+                crate::theme::GRUVBOX_DARK.series[1],
+            ]
+        );
+        assert_eq!(
+            view.plot().mark_data(marks[1]).map(|data| data.x.len()),
+            Some(64)
+        );
+
+        // A later dataset with fewer series drops the extra mark.
+        let single = Dataset::new("one", vec![NamedSeries::new("a", numeric_series())]);
+        assert!(view.set_data(&single, 2)?);
+        assert_eq!(view.plot().marks().count(), 1);
         Ok(())
     }
 
@@ -388,7 +460,7 @@ mod tests {
     fn viewport_change_moves_the_visible_range() -> TestResult {
         let series = numeric_series();
         let mut view = PlotView::new();
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
 
         view.apply_core_view(full(), 1)?;
         assert_eq!(view.plot().view(AxisId::X), (0.0, 63.0));
@@ -412,7 +484,7 @@ mod tests {
 
         let series = numeric_series();
         let mut view = PlotView::new();
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         view.apply_core_view(full(), 1)?;
         // Key navigation uses the plot rectangle, so lay it out first.
         view.resize(320, 200);
@@ -439,7 +511,7 @@ mod tests {
     fn engine_view_is_read_back_once() -> TestResult {
         let series = numeric_series();
         let mut view = PlotView::new();
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         view.apply_core_view(full(), 1)?;
         assert_eq!(view.take_engine_view(), None);
 
@@ -465,7 +537,7 @@ mod tests {
         let series = numeric_series();
         let mut view = PlotView::new();
         view.resize(400, 240);
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         view.apply_core_view(full(), 1)?;
         view.plot_mut().build_frame(0.0, &MonoMeasurer);
 
@@ -505,7 +577,7 @@ mod tests {
             KeyKind::Timestamp,
         );
         let mut view = PlotView::new();
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
 
         assert_eq!(
             view.plot().axis(AxisId::X).format,
@@ -532,7 +604,7 @@ mod tests {
     fn annotations_rebuild_only_on_annotation_or_data_change() -> TestResult {
         let series = numeric_series();
         let mut view = PlotView::new();
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         let annotations = [
             Annotation::VerticalLine {
                 x: Anchor::Continuous(5.0),
@@ -556,7 +628,7 @@ mod tests {
         view.resize(320, 200);
         assert!(!view.apply_annotations(&annotations, 1, 1)?);
 
-        view.set_data(&series, 2)?;
+        view.set_data(&dataset(&series), 2)?;
         assert!(view.apply_annotations(&annotations, 1, 2)?);
         assert!(!view.apply_annotations(&annotations, 1, 2)?);
         Ok(())
@@ -620,7 +692,7 @@ mod tests {
         let series = numeric_series();
         let mut view = PlotView::new();
         view.resize(400, 240);
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         view.apply_core_view(full(), 1)?;
         let annotations = [
             Annotation::VerticalLine {
@@ -677,7 +749,7 @@ mod tests {
         let series = numeric_series();
         let mut view = PlotView::new();
         view.resize(400, 240);
-        view.set_data(&series, 1)?;
+        view.set_data(&dataset(&series), 1)?;
         view.apply_core_view(full(), 1)?;
         let annotations = [
             Annotation::Zone {

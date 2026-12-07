@@ -95,6 +95,8 @@ Goal: render every series in the dataset (minimal multi-mark; presentation polis
 - `vvv-ui`: pass the dataset through unchanged; confirm `status` output is readable.
 - Tests: render smoke with 2+ series, color assignment by index, single-series path unchanged.
 
+Check (2026-12-07): `PlotView::set_data` and `ChartRenderer::prepare_plot` take `&Dataset`; each series gets one line mark with `theme::GRUVBOX_DARK.series[i % 8]`, marks are reused by index across revisions and extras are removed when a later dataset has fewer series. `vvv-ui` passes `CoreState::data()` unchanged. Unit tests cover palette assignment and mark pruning; CPU render smoke runs with two series; single-series path unchanged.
+
 Acceptance (whole 2.3): a loaded table is plotted as one or more chosen series without reparsing the file; mapping is explicit once overridden.
 
 ## 2.4 Data table

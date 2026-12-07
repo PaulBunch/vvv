@@ -31,7 +31,7 @@ use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
 use ferrochart_text::TextEngine;
-use vvv_core::{Annotation, Series, Viewport};
+use vvv_core::{Annotation, Dataset, Viewport};
 
 use crate::PlotView;
 
@@ -181,7 +181,7 @@ impl ChartRenderer {
         }
     }
 
-    /// Resizes the target and installs the series when `data_revision`
+    /// Resizes the target and installs the dataset when `data_revision`
     /// changes.
     ///
     /// Mark data is rebuilt only on a new dataset; the viewport is applied
@@ -192,14 +192,14 @@ impl ChartRenderer {
     /// A [`RenderError`] if the plot rejects the data.
     pub fn prepare_plot(
         &mut self,
-        series: &Series,
+        dataset: &Dataset,
         data_revision: u64,
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
         self.plot.resize(width, height);
         self.plot
-            .set_data(series, data_revision)
+            .set_data(dataset, data_revision)
             .map_err(|_| RenderError::Backend("plot rejected the data"))?;
         Ok(())
     }
@@ -369,9 +369,13 @@ mod tests {
     use ferrochart_core::geom::PointCss;
     use ferrochart_core::interaction::{Modifiers, WheelDelta};
     use ferrochart_plot::AxisId;
-    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, Point};
+    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, NamedSeries, Point, Series};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn dataset(series: &Series) -> Dataset {
+        Dataset::new("test", vec![NamedSeries::new("y", series.clone())])
+    }
 
     /// GPU device creation is serialized: several headless `wgpu` contexts
     /// created in parallel crash some drivers.
@@ -465,7 +469,33 @@ mod tests {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
         assert_eq!(renderer.backend(), Backend::Cpu);
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
+        assert_frame(&renderer)
+    }
+
+    #[test]
+    fn cpu_render_smoke_with_multiple_series() -> TestResult {
+        let first = sample_series();
+        let second = Series::new(
+            first
+                .points()
+                .iter()
+                .map(|point| Point {
+                    x: point.x,
+                    y: point.y * 0.5,
+                })
+                .collect(),
+            AxisKind::ContinuousNumeric,
+            KeyKind::Number,
+        );
+        let data = Dataset::new(
+            "test",
+            vec![NamedSeries::new("a", first), NamedSeries::new("b", second)],
+        );
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_plot(&data, 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
@@ -486,7 +516,7 @@ mod tests {
         let _guard = gpu_lock();
         let series = sample_series();
         let mut renderer = ChartRenderer::new();
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
         eprintln!("automatic renderer backend: {:?}", renderer.backend());
@@ -501,7 +531,7 @@ mod tests {
         if renderer.backend() != Backend::Wgpu {
             return Ok(());
         }
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
@@ -515,7 +545,7 @@ mod tests {
         renderer.render_empty(320, 200)?;
         let empty = renderer.rgba()?;
 
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
         let full = renderer.rgba()?;
@@ -537,7 +567,7 @@ mod tests {
     fn annotations_render_rules() -> TestResult {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.apply_annotations(&[], 0, 1)?;
         renderer.render_frame(0.0)?;
@@ -557,7 +587,7 @@ mod tests {
     fn large_series_decimates_to_pixel_columns() -> TestResult {
         let series = large_series(LARGE_COUNT);
         let mut renderer = ChartRenderer::cpu();
-        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.prepare_plot(&dataset(&series), 1, LARGE_WIDTH, LARGE_HEIGHT)?;
         renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
         renderer.render_frame(0.0)?;
 
@@ -608,7 +638,7 @@ mod tests {
     fn large_series_pan_zoom_smoke() -> TestResult {
         let series = large_series(LARGE_COUNT);
         let mut renderer = ChartRenderer::cpu();
-        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.prepare_plot(&dataset(&series), 1, LARGE_WIDTH, LARGE_HEIGHT)?;
         renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
         renderer.render_frame(0.0)?;
 
@@ -628,7 +658,7 @@ mod tests {
                 revision,
             )?;
             // Data were installed once; this must not rebuild MarkData.
-            renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+            renderer.prepare_plot(&dataset(&series), 1, LARGE_WIDTH, LARGE_HEIGHT)?;
             renderer.render_frame(revision as f64 * 16.0)?;
         }
         assert_eq!(renderer.plot.data_revision(), Some(1));
@@ -647,7 +677,7 @@ mod tests {
         if renderer.backend() != Backend::Wgpu {
             return Ok(());
         }
-        renderer.prepare_plot(&series, 1, LARGE_WIDTH, LARGE_HEIGHT)?;
+        renderer.prepare_plot(&dataset(&series), 1, LARGE_WIDTH, LARGE_HEIGHT)?;
         renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
         renderer.render_frame(0.0)?;
         assert!(renderer.dimensions().is_some());
@@ -671,7 +701,7 @@ mod tests {
             y_max: 1.1,
         };
         let mut renderer = ChartRenderer::cpu();
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(viewport, 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
@@ -681,7 +711,7 @@ mod tests {
     fn wheel_input_zooms_the_live_view() -> TestResult {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
-        renderer.prepare_plot(&series, 1, 320, 200)?;
+        renderer.prepare_plot(&dataset(&series), 1, 320, 200)?;
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
 
