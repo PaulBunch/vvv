@@ -85,6 +85,8 @@ Goal: one table → N named series in `vvv-core`, driven by the profile's `x`/`y
 - Keep `open` (no profile) producing a single-series dataset so Stage 1 behavior is preserved.
 - Tests: X/Y mapping, reordered columns, missing/duplicate names, switching X type, multiple Y, exclude, header-vs-index column refs.
 
+Check (2026-12-07): `vvv-core` now has `Dataset { name, series: Vec<NamedSeries> }` and `CoreState.data: Option<Dataset>`; `series()` returns the first series so `vvv-chart`/`vvv-ui` build unchanged, while `series_count`, `point_count` (sum), `data_range` (union), `axis_kind`/`domain_key` (first) and `status` (series names) adapt. `csv::parse_with_profile` returns `ProfileParse { dataset, summary }` with one named series per `y` column, explicit `x`/`y` mapping by header or index, duplicate/same-column rejection, `x.kind = discrete-indexed` at the row position, and auto-Y naming from the header. No-profile `open` still builds a one-series `values` dataset. 7 new tests (6 in `csv`, 1 command); workspace tests and clippy green.
+
 ### 2.3.2 Chart + UI: render multiple series
 
 Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.7).

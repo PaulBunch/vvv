@@ -245,6 +245,95 @@ impl Series {
     }
 }
 
+/// One named series from a parsed table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedSeries {
+    /// Column name the series was parsed from.
+    pub name: String,
+    /// The parsed points.
+    pub series: Series,
+}
+
+impl NamedSeries {
+    /// Wraps a series under a display name.
+    #[must_use]
+    pub fn new(name: impl Into<String>, series: Series) -> Self {
+        Self {
+            name: name.into(),
+            series,
+        }
+    }
+}
+
+/// A table parsed into one or more named series that share one X axis.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Dataset {
+    /// Dataset display name, usually the file stem.
+    pub name: String,
+    /// Series in mapping order.
+    pub series: Vec<NamedSeries>,
+}
+
+impl Dataset {
+    /// Wraps named series under a dataset name.
+    #[must_use]
+    pub fn new(name: impl Into<String>, series: Vec<NamedSeries>) -> Self {
+        Self {
+            name: name.into(),
+            series,
+        }
+    }
+
+    /// Number of series.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.series.len()
+    }
+
+    /// Whether the dataset has no series.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.series.is_empty()
+    }
+
+    /// The first series, if any.
+    #[must_use]
+    pub fn first(&self) -> Option<&NamedSeries> {
+        self.series.first()
+    }
+
+    /// The first series' points, if any.
+    #[must_use]
+    pub fn first_series(&self) -> Option<&Series> {
+        self.first().map(|named| &named.series)
+    }
+
+    /// Series names in mapping order.
+    pub fn series_names(&self) -> impl Iterator<Item = &str> {
+        self.series.iter().map(|named| named.name.as_str())
+    }
+
+    /// Total points across all series.
+    #[must_use]
+    pub fn point_count(&self) -> usize {
+        self.series.iter().map(|named| named.series.len()).sum()
+    }
+
+    /// Union of the series bounds, or `None` when every series is empty.
+    #[must_use]
+    pub fn bounds(&self) -> Option<Viewport> {
+        self.series
+            .iter()
+            .filter_map(|named| named.series.bounds())
+            .reduce(|a, b| Viewport {
+                x_min: a.x_min.min(b.x_min),
+                x_max: a.x_max.max(b.x_max),
+                y_min: a.y_min.min(b.y_min),
+                y_max: a.y_max.max(b.y_max),
+            })
+    }
+}
+
 /// A user annotation anchored to logical domain coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Annotation {
@@ -280,8 +369,7 @@ pub struct CoreState {
     pub(crate) session_path: Option<PathBuf>,
     pub(crate) profile: Option<crate::profile::ParsingProfile>,
     pub(crate) profile_store: Option<PathBuf>,
-    pub(crate) series: Option<Series>,
-    pub(crate) series_count: usize,
+    pub(crate) data: Option<Dataset>,
     pub(crate) viewport: Viewport,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
@@ -300,7 +388,13 @@ impl CoreState {
     /// Returns the number of loaded series.
     #[must_use]
     pub fn series_count(&self) -> usize {
-        self.series_count
+        self.data.as_ref().map_or(0, Dataset::len)
+    }
+
+    /// The parsed dataset, if any.
+    #[must_use]
+    pub fn data(&self) -> Option<&Dataset> {
+        self.data.as_ref()
     }
 
     /// Path recorded by `open`, if any.
@@ -315,34 +409,34 @@ impl CoreState {
         self.session_path.as_deref()
     }
 
-    /// Number of points in the active dataset.
+    /// Number of points across all loaded series.
     #[must_use]
     pub fn point_count(&self) -> usize {
-        self.series.as_ref().map_or(0, Series::len)
+        self.data.as_ref().map_or(0, Dataset::point_count)
     }
 
-    /// The loaded series, if any.
+    /// The first loaded series, if any.
     #[must_use]
     pub fn series(&self) -> Option<&Series> {
-        self.series.as_ref()
+        self.data.as_ref().and_then(Dataset::first_series)
     }
 
-    /// Exact domain bounds of the loaded series, if any.
+    /// Union of the loaded series bounds, if any.
     #[must_use]
     pub fn data_range(&self) -> Option<Viewport> {
-        self.series.as_ref().and_then(Series::bounds)
+        self.data.as_ref().and_then(Dataset::bounds)
     }
 
     /// Axis kind of the loaded dataset, if any.
     #[must_use]
     pub fn axis_kind(&self) -> Option<AxisKind> {
-        self.series.as_ref().map(Series::axis_kind)
+        self.series().map(Series::axis_kind)
     }
 
     /// Horizontal domain-key type of the loaded dataset, if any.
     #[must_use]
     pub fn domain_key(&self) -> Option<KeyKind> {
-        self.series.as_ref().map(Series::domain_key)
+        self.series().map(Series::domain_key)
     }
 
     /// The current logical viewport.
@@ -490,10 +584,16 @@ mod tests {
     #[test]
     fn annotation_anchors_survive_viewport_change_and_prepend() {
         let mut state = CoreState::new();
-        state.series = Some(Series::new(
-            vec![Point { x: 5.0, y: 1.0 }, Point { x: 6.0, y: 2.0 }],
-            AxisKind::ContinuousDateTime,
-            KeyKind::Timestamp,
+        state.data = Some(Dataset::new(
+            "test",
+            vec![NamedSeries::new(
+                "close",
+                Series::new(
+                    vec![Point { x: 5.0, y: 1.0 }, Point { x: 6.0, y: 2.0 }],
+                    AxisKind::ContinuousDateTime,
+                    KeyKind::Timestamp,
+                ),
+            )],
         ));
         state.annotations.push(Annotation::VerticalLine {
             x: Anchor::Timestamp(5),
@@ -512,8 +612,9 @@ mod tests {
             y_min: 0.0,
             y_max: 3.0,
         };
-        if let Some(series) = state.series.as_mut() {
-            series
+        if let Some(named) = state.data.as_mut().and_then(|data| data.series.first_mut()) {
+            named
+                .series
                 .points
                 .splice(0..0, [Point { x: 3.0, y: 0.0 }, Point { x: 4.0, y: 0.5 }]);
         }

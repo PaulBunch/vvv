@@ -8,11 +8,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
-use crate::{Anchor, Annotation, AxisKind, CoreState, KeyKind, Viewport};
+use crate::{Anchor, Annotation, AxisKind, CoreState, Dataset, KeyKind, NamedSeries, Viewport};
 
 /// Catalog grouping shown by `help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +437,8 @@ pub struct StatusReport {
     pub dataset: Option<PathBuf>,
     /// Number of points loaded.
     pub points: usize,
+    /// Loaded series names in mapping order.
+    pub series: Vec<String>,
     /// Axis kind of the loaded dataset, if any.
     pub axis: Option<AxisKind>,
     /// Current logical viewport.
@@ -593,26 +595,29 @@ impl CoreState {
         let path = PathBuf::from(raw);
         let profile = self.resolve_open_profile(&command.options)?;
 
-        let (series, summary) = match &profile {
+        let (mut dataset, summary) = match &profile {
             Some(profile) => {
                 let parsed = crate::csv::load_with_profile(&path, profile)
                     .map_err(|error| CommandError::execution(format!("open: {error}")))?;
-                (parsed.series, Some(parsed.summary))
+                (parsed.dataset, Some(parsed.summary))
             }
-            None => (
-                crate::csv::load(&path)
-                    .map_err(|error| CommandError::execution(format!("open: {error}")))?,
-                None,
-            ),
+            None => {
+                let series = crate::csv::load(&path)
+                    .map_err(|error| CommandError::execution(format!("open: {error}")))?;
+                (
+                    Dataset::new(String::new(), vec![NamedSeries::new("values", series)]),
+                    None,
+                )
+            }
         };
-        let range = series.bounds().ok_or_else(|| {
+        dataset.name = dataset_name(&path);
+        let range = dataset.bounds().ok_or_else(|| {
             CommandError::execution(format!("open: {}: no data rows", path.display()))
         })?;
 
         self.dataset = Some(path.clone());
         self.session_path = None;
-        self.series = Some(series);
-        self.series_count = 1;
+        self.data = Some(dataset);
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
@@ -898,6 +903,11 @@ impl CoreState {
             y_max,
         } = self.viewport;
         let points = self.point_count();
+        let series: Vec<String> = self
+            .data
+            .as_ref()
+            .map(|data| data.series_names().map(str::to_string).collect())
+            .unwrap_or_default();
         let axis = self.axis_kind();
         let data_range = self.data_range();
         let annotations = self.annotations.len();
@@ -908,6 +918,7 @@ impl CoreState {
         let report = StatusReport {
             dataset: self.dataset.clone(),
             points,
+            series: series.clone(),
             axis,
             viewport: self.viewport,
             data_range,
@@ -915,6 +926,9 @@ impl CoreState {
         };
         let axis_label = axis.map_or("<none>", AxisKind::as_str);
         let mut message = format!("dataset: {dataset}\naxis: {axis_label}");
+        if !series.is_empty() {
+            message.push_str(&format!("\nseries: {}", series.join(", ")));
+        }
         if let Some(range) = data_range {
             message.push_str(&format!(
                 "\ndata: x [{}, {}] y [{}, {}]",
@@ -936,8 +950,7 @@ impl CoreState {
             Some(KeyKind::Timestamp) => Anchor::Timestamp(x as i64),
             Some(KeyKind::Category) => {
                 let key = if x >= 0.0 {
-                    self.series
-                        .as_ref()
+                    self.series()
                         .and_then(|series| series.categories().get(x as usize))
                         .cloned()
                 } else {
@@ -1090,6 +1103,13 @@ fn label_option(command: &Command) -> Option<String> {
 
 /// Breathing room from the data bounds to the plot edges, per side.
 const FIT_PADDING: f64 = 0.03;
+
+/// Dataset display name from the opened path.
+fn dataset_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
 
 /// Expands a degenerate data range and adds breathing room on all four sides.
 fn fitted(range: Viewport) -> Viewport {
@@ -1542,6 +1562,7 @@ mod tests {
             return Err("missing status payload".into());
         };
         assert_eq!(report.points, 3);
+        assert_eq!(report.series, ["values"]);
         assert_eq!(report.axis, Some(AxisKind::ContinuousNumeric));
         assert_eq!(report.annotations, 1);
         assert_eq!(report.dataset.as_deref(), Some(path.as_path()));
@@ -1673,6 +1694,42 @@ mod tests {
 
     fn temp_file(name: &str, extension: &str) -> PathBuf {
         std::env::temp_dir().join(format!("vvv-{name}-{}.{extension}", std::process::id()))
+    }
+
+    #[test]
+    fn open_maps_multiple_y_series_and_lists_them_in_status() -> TestResult {
+        let dataset = temp_file("multi", "csv");
+        std::fs::write(&dataset, "date,a,b\n1,10,100\n2,20,200\n")?;
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {} x=date y=a,b",
+            quote(&dataset.to_string_lossy())
+        ))?;
+
+        assert_eq!(state.series_count(), 2);
+        assert_eq!(state.point_count(), 4);
+        assert_eq!(
+            state.data_range(),
+            Some(Viewport {
+                x_min: 1.0,
+                x_max: 2.0,
+                y_min: 10.0,
+                y_max: 200.0,
+            })
+        );
+        let data = state.data().ok_or("missing dataset")?;
+        assert!(!data.name.is_empty());
+        assert_eq!(data.series_names().collect::<Vec<_>>(), ["a", "b"]);
+
+        let output = state.execute("status")?;
+        assert!(output.message.contains("series: a, b"));
+        let Some(Payload::Status(report)) = output.payload else {
+            return Err("missing status payload".into());
+        };
+        assert_eq!(report.series, ["a", "b"]);
+
+        let _ = std::fs::remove_file(&dataset);
+        Ok(())
     }
 
     #[test]

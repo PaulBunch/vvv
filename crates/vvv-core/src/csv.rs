@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::datetime::{self, Zone};
 use crate::profile::{DateTimeOptions, FormatOptions, OnError, ParsingProfile};
-use crate::{AxisKind, KeyKind, Point, Series};
+use crate::{AxisKind, Dataset, KeyKind, NamedSeries, Point, Series};
 
 /// Maximum number of full malformed-row errors kept in a [`ParseSummary`].
 pub const MAX_DETAILED_ERRORS: usize = 20;
@@ -160,8 +160,8 @@ impl fmt::Display for ParseSummary {
 /// Successful result of profile-driven parsing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileParse {
-    /// The parsed series.
-    pub series: Series,
+    /// One named series per mapped Y column.
+    pub dataset: Dataset,
     /// Parsed/skipped counts and the first malformed rows.
     pub summary: ParseSummary,
 }
@@ -273,17 +273,19 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
         .unwrap_or(0);
     let layout = Layout::resolve(profile, headers, ncols, data.first())?;
 
-    let mut points = Vec::with_capacity(data.len());
+    let mut points: Vec<Vec<Point>> = vec![Vec::with_capacity(data.len()); layout.y.len()];
     let mut categories = Vec::new();
     let mut summary = ParseSummary::default();
 
     for record in data {
-        match layout.parse_row(record, profile, points.len(), categories.len()) {
-            Ok((x, y, category)) => {
+        match layout.parse_row(record, profile, summary.parsed, categories.len()) {
+            Ok((x, values, category)) => {
                 if let Some(category) = category {
                     categories.push(category);
                 }
-                points.push(Point { x, y });
+                for (series_points, y) in points.iter_mut().zip(values) {
+                    series_points.push(Point { x, y });
+                }
                 summary.parsed += 1;
             }
             Err(error) => {
@@ -299,12 +301,29 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
         }
     }
 
-    if points.is_empty() {
+    if points.iter().all(Vec::is_empty) {
         return Err(CsvError::Empty);
     }
 
+    let series = layout
+        .y
+        .iter()
+        .zip(points)
+        .map(|(column, points)| {
+            NamedSeries::new(
+                column.name.clone(),
+                Series::with_categories(
+                    points,
+                    layout.axis_kind,
+                    layout.domain_key(),
+                    categories.clone(),
+                ),
+            )
+        })
+        .collect();
+
     Ok(ProfileParse {
-        series: Series::with_categories(points, layout.axis_kind, layout.domain_key(), categories),
+        dataset: Dataset::new(String::new(), series),
         summary,
     })
 }
@@ -447,10 +466,16 @@ struct Record {
 struct Layout {
     /// X column, or `None` when X is the row position.
     x: Option<usize>,
-    /// Y column.
-    y: usize,
+    /// Y columns in mapping order.
+    y: Vec<Column>,
     /// Role of the horizontal axis.
     axis_kind: AxisKind,
+}
+
+/// One mapped Y column and its display name.
+struct Column {
+    index: usize,
+    name: String,
 }
 
 impl Layout {
@@ -484,15 +509,7 @@ impl Layout {
             x = None;
         }
 
-        let y = match profile.y.first() {
-            Some(reference) => resolve_column(reference, headers, ncols)?,
-            None => auto_y(profile, headers, ncols, x)?,
-        };
-        if Some(y) == x {
-            return Err(CsvError::Profile(
-                "x and y map to the same column".to_string(),
-            ));
-        }
+        let y = resolve_y(profile, headers, ncols, x)?;
 
         let first_x = x
             .and_then(|index| first.and_then(|record| record.fields.get(index)))
@@ -523,7 +540,7 @@ impl Layout {
         profile: &ParsingProfile,
         position: usize,
         category_position: usize,
-    ) -> Result<(f64, f64, Option<String>), RowError> {
+    ) -> Result<(f64, Vec<f64>, Option<String>), RowError> {
         let mut category = None;
         let x = match self.x {
             None => position as f64,
@@ -547,9 +564,17 @@ impl Layout {
             }
         };
 
-        let raw_y = field(record, self.y)?;
-        let y = parse_number_at(raw_y, profile.number_locale.as_deref(), record.line, self.y)?;
-        Ok((x, y, category))
+        let mut values = Vec::with_capacity(self.y.len());
+        for column in &self.y {
+            let raw = field(record, column.index)?;
+            values.push(parse_number_at(
+                raw,
+                profile.number_locale.as_deref(),
+                record.line,
+                column.index,
+            )?);
+        }
+        Ok((x, values, category))
     }
 }
 
@@ -589,6 +614,51 @@ fn resolve_column(
         return Ok(index);
     }
     Err(CsvError::Profile(format!("unknown column `{reference}`")))
+}
+
+fn resolve_y(
+    profile: &ParsingProfile,
+    headers: Option<&[String]>,
+    ncols: usize,
+    x: Option<usize>,
+) -> Result<Vec<Column>, CsvError> {
+    if profile.y.is_empty() {
+        let index = auto_y(profile, headers, ncols, x)?;
+        return Ok(vec![Column {
+            index,
+            name: column_name(index, headers, None),
+        }]);
+    }
+
+    let mut columns: Vec<Column> = Vec::with_capacity(profile.y.len());
+    for reference in &profile.y {
+        let index = resolve_column(reference, headers, ncols)?;
+        if Some(index) == x {
+            return Err(CsvError::Profile(format!(
+                "x and y map to the same column `{reference}`"
+            )));
+        }
+        if columns.iter().any(|column| column.index == index) {
+            return Err(CsvError::Profile(format!(
+                "duplicate y column `{reference}`"
+            )));
+        }
+        columns.push(Column {
+            index,
+            name: column_name(index, headers, Some(reference)),
+        });
+    }
+    Ok(columns)
+}
+
+fn column_name(index: usize, headers: Option<&[String]>, fallback: Option<&str>) -> String {
+    headers
+        .and_then(|headers| headers.get(index))
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| fallback.map(str::to_string))
+        .unwrap_or_else(|| format!("column {index}"))
 }
 
 fn auto_y(
@@ -796,6 +866,10 @@ mod tests {
         }
     }
 
+    fn first_series(result: &ProfileParse) -> &Series {
+        result.dataset.first_series().expect("first series")
+    }
+
     #[test]
     fn parses_header_and_two_columns() -> TestResult {
         let series = parse("x,y\n0,1\n1,3\n2,5\n")?;
@@ -939,9 +1013,12 @@ mod tests {
     #[test]
     fn profile_default_auto_detects_delimiter_and_header() -> TestResult {
         let result = parse_with_profile("x,y\n0,1\n1,3\n", &ParsingProfile::default())?;
-        assert_eq!(result.series.axis_kind(), AxisKind::ContinuousNumeric);
         assert_eq!(
-            result.series.points(),
+            first_series(&result).axis_kind(),
+            AxisKind::ContinuousNumeric
+        );
+        assert_eq!(
+            first_series(&result).points(),
             [Point { x: 0.0, y: 1.0 }, Point { x: 1.0, y: 3.0 }]
         );
         assert_eq!(result.summary.parsed, 2);
@@ -964,9 +1041,9 @@ mod tests {
             ..ParsingProfile::default()
         };
         let result = parse_with_profile("name,value\n\"a,b\",10\n", &profile)?;
-        assert_eq!(result.series.axis_kind(), AxisKind::Categorical);
-        assert_eq!(result.series.categories(), ["a,b".to_string()]);
-        assert_eq!(result.series.points(), [Point { x: 0.0, y: 10.0 }]);
+        assert_eq!(first_series(&result).axis_kind(), AxisKind::Categorical);
+        assert_eq!(first_series(&result).categories(), ["a,b".to_string()]);
+        assert_eq!(first_series(&result).points(), [Point { x: 0.0, y: 10.0 }]);
         Ok(())
     }
 
@@ -985,7 +1062,7 @@ mod tests {
         let text = "! note\nx;y\n 1 ; 2 \n 3 ; 4 \n";
         let result = parse_with_profile(text, &profile)?;
         assert_eq!(
-            result.series.points(),
+            first_series(&result).points(),
             [Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }]
         );
         Ok(())
@@ -1003,7 +1080,7 @@ mod tests {
         };
         let result = parse_with_profile("1;2\n3;4\n", &profile)?;
         assert_eq!(
-            result.series.points(),
+            first_series(&result).points(),
             [Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }]
         );
         Ok(())
@@ -1058,7 +1135,7 @@ mod tests {
             ..numeric_profile("x", "y")
         };
         let result = parse_with_profile("x,y\n1,2\n3,oops\n5,6\n", &profile)?;
-        assert_eq!(result.series.points().len(), 2);
+        assert_eq!(first_series(&result).points().len(), 2);
         assert_eq!(result.summary.parsed, 2);
         assert_eq!(result.summary.skipped, 1);
         assert_eq!(result.summary.error_count, 1);
@@ -1123,10 +1200,13 @@ mod tests {
             ..ParsingProfile::default()
         };
         let result = parse_with_profile("date,v\n02/01/2024,5\n", &profile)?;
-        assert_eq!(result.series.axis_kind(), AxisKind::ContinuousDateTime);
-        assert_eq!(result.series.domain_key(), KeyKind::Timestamp);
         assert_eq!(
-            result.series.points(),
+            first_series(&result).axis_kind(),
+            AxisKind::ContinuousDateTime
+        );
+        assert_eq!(first_series(&result).domain_key(), KeyKind::Timestamp);
+        assert_eq!(
+            first_series(&result).points(),
             [Point {
                 x: 1_704_153_600.0,
                 y: 5.0,
@@ -1151,7 +1231,7 @@ mod tests {
             ..ParsingProfile::default()
         };
         let result = parse_with_profile("t,v\n1704164645000,1\n", &profile)?;
-        assert_eq!(result.series.points()[0].x, 1_704_164_645.0);
+        assert_eq!(first_series(&result).points()[0].x, 1_704_164_645.0);
         Ok(())
     }
 
@@ -1166,7 +1246,7 @@ mod tests {
             ..numeric_profile("x", "y")
         };
         let result = parse_with_profile("x;y\n1,5;2,5\n", &profile)?;
-        assert_eq!(result.series.points(), [Point { x: 1.5, y: 2.5 }]);
+        assert_eq!(first_series(&result).points(), [Point { x: 1.5, y: 2.5 }]);
         Ok(())
     }
 
@@ -1189,7 +1269,126 @@ mod tests {
             ..ParsingProfile::default()
         };
         let result = parse_with_profile("x,skip,y\n1,0,2\n", &profile)?;
-        assert_eq!(result.series.points(), [Point { x: 1.0, y: 2.0 }]);
+        assert_eq!(first_series(&result).points(), [Point { x: 1.0, y: 2.0 }]);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_maps_multiple_y_columns() -> TestResult {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("date".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: vec!["open".to_string(), "close".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("date,open,close\n1,10,11\n2,20,21\n", &profile)?;
+        assert_eq!(result.dataset.len(), 2);
+        assert_eq!(
+            result.dataset.series_names().collect::<Vec<_>>(),
+            ["open", "close"]
+        );
+        assert_eq!(
+            result.dataset.series[0].series.points(),
+            [Point { x: 1.0, y: 10.0 }, Point { x: 2.0, y: 20.0 }]
+        );
+        assert_eq!(
+            result.dataset.series[1].series.points(),
+            [Point { x: 1.0, y: 11.0 }, Point { x: 2.0, y: 21.0 }]
+        );
+        assert_eq!(result.summary.parsed, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_reads_y_in_mapping_order_from_any_position() -> TestResult {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("date".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: vec!["open".to_string(), "close".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("close,date,open\n11,1,10\n21,2,20\n", &profile)?;
+        assert_eq!(
+            result.dataset.series_names().collect::<Vec<_>>(),
+            ["open", "close"]
+        );
+        assert_eq!(
+            result.dataset.series[0].series.points(),
+            [Point { x: 1.0, y: 10.0 }, Point { x: 2.0, y: 20.0 }]
+        );
+        assert_eq!(
+            result.dataset.series[1].series.points(),
+            [Point { x: 1.0, y: 11.0 }, Point { x: 2.0, y: 21.0 }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_rejects_duplicate_y_columns() {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("x".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: vec!["open".to_string(), "open".to_string()],
+            ..ParsingProfile::default()
+        };
+        let error = parse_with_profile("x,open\n1,2\n", &profile).err();
+        assert!(
+            matches!(error, Some(CsvError::Profile(message)) if message.contains("duplicate y column"))
+        );
+    }
+
+    #[test]
+    fn profile_rejects_y_on_the_x_column() {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("date".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: vec!["date".to_string()],
+            ..ParsingProfile::default()
+        };
+        let error = parse_with_profile("date,close\n1,2\n", &profile).err();
+        assert!(
+            matches!(error, Some(CsvError::Profile(message)) if message.contains("same column"))
+        );
+    }
+
+    #[test]
+    fn profile_indexed_x_kind_uses_the_row_position() -> TestResult {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("date".to_string()),
+                kind: Some(AxisKind::DiscreteIndexed),
+            },
+            y: vec!["open".to_string()],
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("date,open\n9,10\n8,20\n", &profile)?;
+        assert_eq!(first_series(&result).axis_kind(), AxisKind::DiscreteIndexed);
+        assert_eq!(
+            first_series(&result).points(),
+            [Point { x: 0.0, y: 10.0 }, Point { x: 1.0, y: 20.0 }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_names_an_auto_selected_y_from_the_header() -> TestResult {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("x".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("x,value\n1,2\n", &profile)?;
+        assert_eq!(result.dataset.series_names().collect::<Vec<_>>(), ["value"]);
         Ok(())
     }
 }
