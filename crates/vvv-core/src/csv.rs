@@ -730,22 +730,85 @@ fn parse_number_at(
 
 /// Normalizes a numeric cell for an explicit locale.
 ///
-/// Without a locale, the standard `.` decimal separator is required. With a
-/// locale, whitespace is dropped, `,` is the decimal separator, and `.` is
-/// treated as a thousands separator when both appear.
+/// Without a locale the cell must already use `.` as the decimal separator.
+/// With a locale, whitespace is dropped; a comma-decimal locale also treats
+/// `.` as a thousands separator and converts `,` to `.`, while a dot-decimal
+/// locale drops `,` thousands separators. Grouping is only stripped when it
+/// forms valid 3-digit groups; otherwise the cell is left alone and fails to
+/// parse instead of being silently concatenated.
 fn normalize_number(raw: &str, locale: Option<&str>) -> String {
-    if locale.is_none() {
+    let Some(locale) = locale else {
         return raw.to_string();
-    }
+    };
     let compact: String = raw
         .chars()
         .filter(|ch| !ch.is_whitespace() && *ch != '\u{a0}')
         .collect();
-    if compact.contains(',') && compact.contains('.') {
-        compact.replace('.', "").replace(',', ".")
+    if decimal_separator(locale) == Some(',') {
+        if compact.contains(',') && compact.contains('.') {
+            strip_grouping(&compact, '.', ',').unwrap_or(compact)
+        } else {
+            compact.replace(',', ".")
+        }
+    } else if compact.contains(',') {
+        strip_grouping(&compact, ',', '.').unwrap_or(compact)
     } else {
-        compact.replace(',', ".")
+        compact
     }
+}
+
+/// Strips `grouping` from the integer part when it forms valid 3-digit groups,
+/// keeping `decimal` as the only fraction separator.
+fn strip_grouping(value: &str, grouping: char, decimal: char) -> Option<String> {
+    let (integer, fraction) = match value.split_once(decimal) {
+        Some((integer, fraction)) => (integer, Some(fraction)),
+        None => (value, None),
+    };
+    if fraction.is_some_and(|fraction| fraction.contains([grouping, decimal])) {
+        return None;
+    }
+    if !has_valid_grouping(integer, grouping) {
+        return None;
+    }
+    let integer = integer.replace(grouping, "");
+    Some(match fraction {
+        Some(fraction) => format!("{integer}.{fraction}"),
+        None => integer,
+    })
+}
+
+/// Whether `integer` has a sign, a 1-3 digit first group and 3-digit groups.
+fn has_valid_grouping(integer: &str, separator: char) -> bool {
+    let digits = integer.strip_prefix(['-', '+']).unwrap_or(integer);
+    let mut groups = digits.split(separator);
+    let Some(first) = groups.next() else {
+        return false;
+    };
+    if first.is_empty() || first.len() > 3 || !first.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let mut grouped = false;
+    for group in groups {
+        grouped = true;
+        if group.len() != 3 || !group.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+    }
+    grouped
+}
+
+/// Decimal separator for a BCP-47 locale: `Some(',')` for the curated
+/// comma-decimal languages below, `None` for the `.` default.
+///
+/// Curated subset of CLDR, not a full locale database.
+fn decimal_separator(locale: &str) -> Option<char> {
+    const COMMA_DECIMAL: [&str; 25] = [
+        "ru", "de", "fr", "es", "pt", "it", "nl", "pl", "cs", "sk", "hu", "ro", "bg", "uk", "be",
+        "sr", "hr", "sl", "tr", "id", "vi", "da", "no", "sv", "fi",
+    ];
+    let language = locale.split(['-', '_']).next().map(str::to_ascii_lowercase);
+    let comma = language.is_some_and(|language| COMMA_DECIMAL.contains(&language.as_str()));
+    comma.then_some(',')
 }
 
 fn resolve_delimiter(text: &str, format: &FormatOptions) -> Option<String> {
@@ -868,6 +931,17 @@ mod tests {
 
     fn first_series(result: &ProfileParse) -> &Series {
         result.dataset.first_series().expect("first series")
+    }
+
+    fn locale_profile(locale: &str) -> ParsingProfile {
+        ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(";".to_string()),
+                ..FormatOptions::default()
+            },
+            number_locale: Some(locale.to_string()),
+            ..numeric_profile("x", "y")
+        }
     }
 
     #[test]
@@ -1248,6 +1322,73 @@ mod tests {
         let result = parse_with_profile("x;y\n1,5;2,5\n", &profile)?;
         assert_eq!(first_series(&result).points(), [Point { x: 1.5, y: 2.5 }]);
         Ok(())
+    }
+
+    #[test]
+    fn profile_number_locale_dot_decimal_drops_thousands_comma() -> TestResult {
+        let result = parse_with_profile("x;y\n1,234.56;2\n", &locale_profile("en-US"))?;
+        assert_eq!(
+            first_series(&result).points(),
+            [Point { x: 1234.56, y: 2.0 }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_number_locale_comma_decimal_handles_thousands_dot() -> TestResult {
+        let profile = locale_profile("ru-RU");
+        let result = parse_with_profile("x;y\n1.234,56;2\n", &profile)?;
+        assert_eq!(
+            first_series(&result).points(),
+            [Point { x: 1234.56, y: 2.0 }]
+        );
+
+        let result = parse_with_profile("x;y\n1,5;2\n", &profile)?;
+        assert_eq!(first_series(&result).points(), [Point { x: 1.5, y: 2.0 }]);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_without_number_locale_keeps_strict_dot_decimal() {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                delimiter: Some(";".to_string()),
+                ..FormatOptions::default()
+            },
+            ..numeric_profile("x", "y")
+        };
+        let error = parse_with_profile("x;y\n1,234.56;2\n", &profile).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 2,
+                column: 1,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn profile_number_locale_rejects_bad_thousands_grouping() {
+        let error = parse_with_profile("x;y\n1,5;2\n", &locale_profile("en-US")).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 2,
+                column: 1,
+                ..
+            })
+        ));
+
+        let error = parse_with_profile("x;y\n1.23,45;2\n", &locale_profile("ru-RU")).err();
+        assert!(matches!(
+            error,
+            Some(CsvError::Parse {
+                line: 2,
+                column: 1,
+                ..
+            })
+        ));
     }
 
     #[test]

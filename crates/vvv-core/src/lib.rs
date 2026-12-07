@@ -28,6 +28,9 @@ pub enum AxisKind {
     /// Equal-width slots indexed by a domain key (market bars, row indexes).
     DiscreteIndexed,
     /// Two continuous axes without a mandatory time order.
+    ///
+    /// Deliberately parsed as continuous numeric for now (X is a number,
+    /// `KeyKind::Number`); the scatter/XY distinction lands in task 2.5.
     Xy,
     /// Named categories without a numeric metric on the X axis.
     Categorical,
