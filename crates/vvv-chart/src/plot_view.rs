@@ -457,6 +457,50 @@ mod tests {
     }
 
     #[test]
+    fn categorical_view_shows_the_last_slot() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let series = Series::with_categories(
+            vec![
+                Point { x: 0.0, y: 1.0 },
+                Point { x: 1.0, y: 2.0 },
+                Point { x: 2.0, y: 3.0 },
+            ],
+            AxisKind::Categorical,
+            KeyKind::Category,
+            vec!["a".to_string(), "b".to_string(), "c".to_string()],
+        );
+        let dataset = Dataset::new("test", vec![NamedSeries::new("y", series)]);
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data(&dataset, 1)?;
+        view.apply_core_view(
+            Viewport {
+                x_min: -0.09,
+                x_max: 3.09,
+                y_min: 0.0,
+                y_max: 4.0,
+            },
+            1,
+        )?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        // The last point sits at slot center 2.5 and must stay inside the plot.
+        let area = view.plot().layout().plot;
+        let x = view
+            .plot()
+            .value_to_px(AxisId::X, 2.5)
+            .ok_or("x has no position")?
+            .to_css(1.0)
+            .0;
+        assert!(
+            x >= area.x && x <= area.right(),
+            "last category at {x} is outside {area:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn viewport_change_moves_the_visible_range() -> TestResult {
         let series = numeric_series();
         let mut view = PlotView::new();

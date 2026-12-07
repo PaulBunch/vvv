@@ -1477,6 +1477,25 @@ mod tests {
     }
 
     #[test]
+    fn categorical_viewport_covers_the_last_slot() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("categories.csv")))?;
+        assert_eq!(
+            state.data_range(),
+            Some(Viewport {
+                x_min: 0.0,
+                x_max: 2.0,
+                y_min: 10.0,
+                y_max: 20.0,
+            })
+        );
+        // The last category center is 1.5; the view must reach past it.
+        assert!(state.viewport().x_min < 0.0);
+        assert!(state.viewport().x_max > 1.5);
+        Ok(())
+    }
+
+    #[test]
     fn annotations_generation_tracks_annotation_changes() -> TestResult {
         let mut state = CoreState::new();
         state.execute(&open_command(&fixture("simple.csv")))?;

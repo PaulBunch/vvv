@@ -224,7 +224,10 @@ impl Series {
         self.points.is_empty()
     }
 
-    /// Exact domain bounds of the points, or `None` when empty.
+    /// Domain bounds of the series, or `None` when empty.
+    ///
+    /// For a categorical axis the X bounds cover the full slots `[0, n]`
+    /// (each category is one slot wide), not only the point centers.
     #[must_use]
     pub fn bounds(&self) -> Option<Viewport> {
         let mut points = self.points.iter();
@@ -240,6 +243,10 @@ impl Series {
             bounds.x_max = bounds.x_max.max(point.x);
             bounds.y_min = bounds.y_min.min(point.y);
             bounds.y_max = bounds.y_max.max(point.y);
+        }
+        if self.axis_kind == AxisKind::Categorical {
+            bounds.x_min = bounds.x_min.min(0.0);
+            bounds.x_max = (bounds.x_max + 1.0).max(self.categories.len() as f64);
         }
         Some(bounds)
     }
@@ -578,6 +585,25 @@ mod tests {
             Series::new(Vec::new(), AxisKind::Xy, KeyKind::Number)
                 .bounds()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn categorical_bounds_cover_full_slots() {
+        let series = Series::with_categories(
+            vec![Point { x: 0.0, y: 1.0 }, Point { x: 1.0, y: 2.0 }],
+            AxisKind::Categorical,
+            KeyKind::Category,
+            vec!["B".to_string(), "A".to_string()],
+        );
+        assert_eq!(
+            series.bounds(),
+            Some(Viewport {
+                x_min: 0.0,
+                x_max: 2.0,
+                y_min: 1.0,
+                y_max: 2.0,
+            })
         );
     }
 
