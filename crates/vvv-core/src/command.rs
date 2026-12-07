@@ -595,18 +595,19 @@ impl CoreState {
         let path = PathBuf::from(raw);
         let profile = self.resolve_open_profile(&command.options)?;
 
-        let (mut dataset, summary) = match &profile {
+        let (mut dataset, summary, table) = match &profile {
             Some(profile) => {
                 let parsed = crate::csv::load_with_profile(&path, profile)
                     .map_err(|error| CommandError::execution(format!("open: {error}")))?;
-                (parsed.dataset, Some(parsed.summary))
+                (parsed.dataset, Some(parsed.summary), parsed.table)
             }
             None => {
-                let series = crate::csv::load(&path)
+                let (series, table) = crate::csv::load_with_table(&path)
                     .map_err(|error| CommandError::execution(format!("open: {error}")))?;
                 (
                     Dataset::new(String::new(), vec![NamedSeries::new("values", series)]),
                     None,
+                    table,
                 )
             }
         };
@@ -618,6 +619,7 @@ impl CoreState {
         self.dataset = Some(path.clone());
         self.session_path = None;
         self.data = Some(dataset);
+        self.table = table;
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);

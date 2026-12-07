@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::datetime::{self, Zone};
 use crate::profile::{DateTimeOptions, FormatOptions, OnError, ParsingProfile};
-use crate::{AxisKind, Dataset, KeyKind, NamedSeries, Point, Series};
+use crate::{AxisKind, Dataset, KeyKind, NamedSeries, Point, Series, TableData};
 
 /// Maximum number of full malformed-row errors kept in a [`ParseSummary`].
 pub const MAX_DETAILED_ERRORS: usize = 20;
@@ -162,6 +162,8 @@ impl fmt::Display for ParseSummary {
 pub struct ProfileParse {
     /// One named series per mapped Y column.
     pub dataset: Dataset,
+    /// Raw rows retained for read-only inspection.
+    pub table: TableData,
     /// Parsed/skipped counts and the first malformed rows.
     pub summary: ParseSummary,
 }
@@ -188,6 +190,17 @@ pub fn load_with_profile(path: &Path, profile: &ParsingProfile) -> Result<Profil
     parse_with_profile(&text, profile)
 }
 
+/// Reads a local CSV file, keeping the raw rows next to the series.
+///
+/// # Errors
+///
+/// [`CsvError::Io`] when the file cannot be read, or any error from
+/// [`parse_with_table`].
+pub fn load_with_table(path: &Path) -> Result<(Series, TableData), CsvError> {
+    let text = read(path)?;
+    parse_with_table(&text)
+}
+
 fn read(path: &Path) -> Result<String, CsvError> {
     fs::read_to_string(path).map_err(|error| CsvError::Io {
         path: path.to_path_buf(),
@@ -202,7 +215,18 @@ fn read(path: &Path) -> Result<String, CsvError> {
 /// [`CsvError::Parse`] for invalid, empty, or non-finite numeric fields, and
 /// [`CsvError::Empty`] when no data rows remain after headers and comments.
 pub fn parse(text: &str) -> Result<Series, CsvError> {
+    parse_with_table(text).map(|(series, _)| series)
+}
+
+/// Parses CSV text with Stage 1 auto-detection and keeps the raw rows.
+///
+/// # Errors
+///
+/// [`CsvError::Parse`] for invalid, empty, or non-finite numeric fields, and
+/// [`CsvError::Empty`] when no data rows remain after headers and comments.
+pub fn parse_with_table(text: &str) -> Result<(Series, TableData), CsvError> {
     let mut rows: Vec<(usize, Vec<&str>)> = Vec::new();
+    let mut header: Option<Vec<String>> = None;
     let mut first_row = true;
 
     for (index, raw) in text.lines().enumerate() {
@@ -217,6 +241,7 @@ pub fn parse(text: &str) -> Result<Series, CsvError> {
             first_row = false;
             // A first row with no numeric field is a header.
             if fields.iter().all(|field| field.parse::<f64>().is_err()) {
+                header = Some(fields.iter().map(|field| (*field).to_string()).collect());
                 continue;
             }
         }
@@ -232,9 +257,26 @@ pub fn parse(text: &str) -> Result<Series, CsvError> {
     for (index, (line, fields)) in rows.iter().enumerate() {
         points.push(parse_row(fields, *line, index, axis_kind)?);
     }
-    Ok(Series::with_categories(
-        points, axis_kind, domain_key, categories,
-    ))
+    let series = Series::with_categories(points, axis_kind, domain_key, categories);
+
+    let ncols = rows
+        .iter()
+        .map(|(_, fields)| fields.len())
+        .max()
+        .unwrap_or(0)
+        .max(header.as_ref().map_or(0, Vec::len));
+    // The no-profile parser reads X from the first column and Y from the second.
+    let x = (ncols > 1).then_some(0);
+    let series_column = usize::from(ncols > 1);
+    let table = TableData::new(
+        table_columns(header.as_deref(), ncols),
+        rows.iter()
+            .map(|(_, fields)| padded_row(fields, ncols))
+            .collect(),
+        x,
+        vec![series_column],
+    );
+    Ok((series, table))
 }
 
 /// Parses CSV text into one series by applying a [`ParsingProfile`].
@@ -324,6 +366,14 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
 
     Ok(ProfileParse {
         dataset: Dataset::new(String::new(), series),
+        table: TableData::new(
+            table_columns(headers, ncols),
+            data.iter()
+                .map(|record| padded_row(&record.fields, ncols))
+                .collect(),
+            layout.x,
+            layout.y.iter().map(|column| column.index).collect(),
+        ),
         summary,
     })
 }
@@ -659,6 +709,29 @@ fn column_name(index: usize, headers: Option<&[String]>, fallback: Option<&str>)
         .map(str::to_string)
         .or_else(|| fallback.map(str::to_string))
         .unwrap_or_else(|| format!("column {index}"))
+}
+
+/// Table column names: header text where present, else `column_1..N`.
+fn table_columns(header: Option<&[String]>, ncols: usize) -> Vec<String> {
+    (0..ncols)
+        .map(|index| {
+            header
+                .and_then(|header| header.get(index))
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| format!("column_{}", index + 1), str::to_string)
+        })
+        .collect()
+}
+
+/// One table row padded to `ncols` with empty cells for missing fields.
+fn padded_row<S: AsRef<str>>(fields: &[S], ncols: usize) -> Vec<String> {
+    let mut row: Vec<String> = fields
+        .iter()
+        .map(|field| field.as_ref().to_string())
+        .collect();
+    row.resize(ncols, String::new());
+    row
 }
 
 fn auto_y(
@@ -1530,6 +1603,75 @@ mod tests {
         };
         let result = parse_with_profile("x,value\n1,2\n", &profile)?;
         assert_eq!(result.dataset.series_names().collect::<Vec<_>>(), ["value"]);
+        Ok(())
+    }
+
+    #[test]
+    fn table_retains_the_header_and_raw_rows() -> TestResult {
+        let (series, table) = parse_with_table("x,y\n0,1\n1,3\n")?;
+        assert_eq!(series.len(), 2);
+        assert_eq!(table.columns, vec!["x", "y"]);
+        assert_eq!(table.rows, vec![vec!["0", "1"], vec!["1", "3"]]);
+        assert_eq!(table.x, Some(0));
+        assert_eq!(table.series, vec![1]);
+        assert!(table.is_plotted(0));
+        assert!(table.is_plotted(1));
+        Ok(())
+    }
+
+    #[test]
+    fn table_synthesizes_names_without_a_header() -> TestResult {
+        let (_, table) = parse_with_table("0,1\n1,3\n")?;
+        assert_eq!(table.columns, vec!["column_1", "column_2"]);
+        assert_eq!(table.rows, vec![vec!["0", "1"], vec!["1", "3"]]);
+        assert_eq!(table.x, Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn table_has_no_x_column_for_a_single_column_file() -> TestResult {
+        let (_, table) = parse_with_table("1\n3\n")?;
+        assert_eq!(table.x, None);
+        assert_eq!(table.series, vec![0]);
+        assert!(table.is_plotted(0));
+        Ok(())
+    }
+
+    #[test]
+    fn profile_table_synthesizes_names_without_a_header() -> TestResult {
+        let profile = ParsingProfile {
+            format: FormatOptions {
+                header: false,
+                ..FormatOptions::default()
+            },
+            ..numeric_profile("0", "1")
+        };
+        let result = parse_with_profile("0,1\n1,3\n", &profile)?;
+        assert_eq!(result.table.columns, vec!["column_1", "column_2"]);
+        assert_eq!(result.table.x, Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn table_keeps_excluded_columns_out_of_the_series() -> TestResult {
+        let profile = ParsingProfile {
+            exclude: vec!["skip".to_string()],
+            x: ColumnRef {
+                column: Some("x".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: Vec::new(),
+            ..ParsingProfile::default()
+        };
+        let result = parse_with_profile("x,skip,y\n1,0,2\n", &profile)?;
+        assert_eq!(result.dataset.series_names().collect::<Vec<_>>(), ["y"]);
+        assert_eq!(result.table.columns, vec!["x", "skip", "y"]);
+        assert_eq!(result.table.rows, vec![vec!["1", "0", "2"]]);
+        assert_eq!(result.table.x, Some(0));
+        assert_eq!(result.table.series, vec![2]);
+        assert!(result.table.is_plotted(0));
+        assert!(!result.table.is_plotted(1));
+        assert!(result.table.is_plotted(2));
         Ok(())
     }
 }

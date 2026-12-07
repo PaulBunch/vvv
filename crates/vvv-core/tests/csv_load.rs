@@ -112,3 +112,30 @@ fn empty_file_is_reported_as_no_data() {
     let error = csv::load(&fixture("empty.csv"));
     assert!(matches!(error, Err(csv::CsvError::Empty)));
 }
+
+#[test]
+fn open_retains_a_tabular_snapshot() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("simple.csv");
+    let mut state = CoreState::new();
+    state.execute(&open_command(&path))?;
+
+    assert_eq!(state.table().columns, vec!["x", "y"]);
+    assert_eq!(
+        state.table().rows,
+        vec![vec!["0", "1"], vec!["1", "3"], vec!["2", "5"]]
+    );
+    assert_eq!(state.table().x, Some(0));
+    assert_eq!(state.table().series, vec![1]);
+    Ok(())
+}
+
+#[test]
+fn empty_file_leaves_an_empty_table() {
+    let mut state = CoreState::new();
+    assert!(state.table().is_empty());
+    assert_eq!(state.table().x, None);
+
+    let error = state.execute(&open_command(&fixture("empty.csv")));
+    assert!(error.is_err());
+    assert!(state.table().is_empty());
+}

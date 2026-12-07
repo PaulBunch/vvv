@@ -114,6 +114,8 @@ Goal: keep enough of the parsed CSV to back a read-only table, without changing 
 - The chart and all existing series accessors stay unchanged; `TableData` is only read by the UI.
 - Tests: header retained; headerless synthetic names; `exclude` keeps the column in the table but not in the series; empty file → empty table.
 
+Check (2026-12-08): `table::TableData { columns, rows, x, series }` keeps the raw strings, records the X source column (`None` for row-position axes) and maps each dataset series to its source column; `csv::parse_with_table` / `load_with_table` and `ProfileParse.table` build it (header names or `column_1..N`, `exclude` still affects only the series), and `CoreState::table()` carries it beside `Dataset` for both profiled and plain `open`. `TableData::is_plotted` marks X and Y source columns. Chart and series accessors unchanged; 5 new unit + 2 integration tests; workspace tests and clippy green.
+
 ### 2.4.2 UI: read-only table panel with search, filter and virtualization
 
 Goal: render `TableData` in a toggleable panel without leaving the chart window.

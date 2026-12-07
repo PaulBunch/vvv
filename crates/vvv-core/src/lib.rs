@@ -9,11 +9,13 @@ pub mod datetime;
 pub mod profile;
 pub mod profile_store;
 pub mod session;
+pub mod table;
 
 pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
 };
+pub use table::TableData;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -380,6 +382,7 @@ pub struct CoreState {
     pub(crate) profile: Option<crate::profile::ParsingProfile>,
     pub(crate) profile_store: Option<PathBuf>,
     pub(crate) data: Option<Dataset>,
+    pub(crate) table: TableData,
     pub(crate) viewport: Viewport,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
@@ -405,6 +408,12 @@ impl CoreState {
     #[must_use]
     pub fn data(&self) -> Option<&Dataset> {
         self.data.as_ref()
+    }
+
+    /// The raw tabular snapshot behind the dataset (empty before `open`).
+    #[must_use]
+    pub fn table(&self) -> &TableData {
+        &self.table
     }
 
     /// Path recorded by `open`, if any.
