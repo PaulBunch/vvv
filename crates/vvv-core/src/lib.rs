@@ -374,6 +374,9 @@ pub enum Annotation {
     },
 }
 
+/// Default spaces between data-table columns.
+pub const DEFAULT_TABLE_PAD: usize = 2;
+
 /// Headless domain core state.
 #[derive(Debug, Default)]
 pub struct CoreState {
@@ -389,6 +392,9 @@ pub struct CoreState {
     pub(crate) data_generation: u64,
     pub(crate) viewport_revision: u64,
     pub(crate) annotations_generation: u64,
+    pub(crate) show_table: bool,
+    pub(crate) show_row_numbers: bool,
+    pub(crate) table_pad: Option<usize>,
 }
 
 impl CoreState {
@@ -414,6 +420,24 @@ impl CoreState {
     #[must_use]
     pub fn table(&self) -> &TableData {
         &self.table
+    }
+
+    /// Whether the data-table side panel is shown.
+    #[must_use]
+    pub fn show_table(&self) -> bool {
+        self.show_table
+    }
+
+    /// Whether the data table draws its original row-number gutter.
+    #[must_use]
+    pub fn row_numbers(&self) -> bool {
+        self.show_row_numbers
+    }
+
+    /// Spaces between table columns; `2` until `table pad` overrides it.
+    #[must_use]
+    pub fn table_pad(&self) -> usize {
+        self.table_pad.unwrap_or(DEFAULT_TABLE_PAD)
     }
 
     /// Path recorded by `open`, if any.

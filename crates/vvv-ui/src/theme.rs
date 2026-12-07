@@ -126,12 +126,14 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_fill = color(GRUVBOX_DARK.raised);
     visuals.widgets.hovered.weak_bg_fill = color(GRUVBOX_DARK.raised);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.separator));
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, text_primary);
+    // Zero width keeps the hover text color but hides the panel resize
+    // handle's highlight; the resize cursor still appears on hover.
+    visuals.widgets.hovered.fg_stroke = Stroke::new(0.0, text_primary);
 
     visuals.widgets.active.bg_fill = color(GRUVBOX_DARK.selection);
     visuals.widgets.active.weak_bg_fill = color(GRUVBOX_DARK.selection);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, color(GRUVBOX_DARK.focus));
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, text_primary);
+    visuals.widgets.active.fg_stroke = Stroke::new(0.0, text_primary);
 
     visuals.widgets.open.bg_fill = color(GRUVBOX_DARK.raised);
     visuals.widgets.open.weak_bg_fill = color(GRUVBOX_DARK.raised);
@@ -143,6 +145,8 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.interact_size = vec2(0.0, 20.0);
     style.spacing.menu_margin = egui::Margin::same(8);
     style.spacing.window_margin = egui::Margin::same(8);
+    // No fade at scroll edges: shadows are reserved for floating surfaces.
+    style.spacing.scroll.fade.strength = 0.0;
 
     style.text_styles.insert(
         TextStyle::Small,

@@ -56,6 +56,10 @@ These are already decided and are not part of the visual-pass negotiation:
 - No shadows or 3D bevels.
 - No decorative gradients or glossy surfaces.
 - Flat, low-chroma base surfaces; vivid color stays semantic.
+- Tables use one column grid shared by header and body: header names and body cells are left-aligned, row numbers are right-aligned, and columns scroll together under a frozen number gutter.
+- Table selection is a fill in `selection`; keyboard focus adds a `1px` `focus` ring around the selected row (no glow, no shadow).
+- `border_subtle` is also the weak-hover surface: header cells, rows under the pointer and icon-button hovers use it.
+- The table search row and the column-header row share the `row.chrome` height; the search row is filled with the `window` surface (no inner field border) and their separators span the full panel width.
 
 The ortholinear grid is the default; a small radius marks a local affordance, not the layout style.
 
@@ -114,6 +118,14 @@ One monospace family for the whole application: **Lilex Regular 2.630** (SIL OFL
 
 The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15 = 1.33`) and Zed's command palette (`33 / 14 = 2.36`). The command input uses the same `24 px` line so its baseline matches the status line; Level-2 wrapped text uses `20 px` lines. All numbers are tabular and right-aligned. Decimal places are fixed per readout and change only when precision changes; hover and live updates must not change field width. Hierarchy inside the command bar comes from color and weight, not additional sizes.
 
+### Icons
+
+Small functional icons are drawn with `egui::Painter` from the Lucide 16x16 stroke geometry (`crates/vvv-ui/src/icons.rs`), so the binary carries no SVG rasteriser. Reference SVGs live in `trash/ui/icons/`; upstream attribution is in `NOTICE` (Lucide, ISC).
+
+- Draw at `14px` (Zed's `IconSize::Small`) with the reference `1.2 / 16` stroke width scaled to the icon box.
+- Colour comes from the role map (`text_muted` for idle icons), never a literal.
+- Optional translucent fills use the same colour at `10%` alpha (the magnifier lens), matching the Lucide reference.
+
 ### Spacing and density
 
 Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 text inset (Zed reaches 12 px as its 4 px outer plus 8 px list inset).
@@ -140,6 +152,15 @@ Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 
 | `border.width`       | `1`    | every border and separator                                              |
 
 Stage 1 is compact-only. A comfortable density mode is not planned.
+
+### Status bar
+
+The status line reads left to right as dataset name → outcome, while the right cluster holds numbers. Order that cluster from the most to the least stable value, so live updates never shift the labels at the right edge:
+
+`191/1000 rows · 1 ann · 1000 pts` — `pts` sits at the right edge.
+
+- Counts are compact: no spaces around `/`; abbreviate only with tokens already used by the chart readouts (`pts`, `ann`).
+- A value that does not apply (no annotations, table closed) drops its label and its gap; the remaining labels keep their order.
 
 ### Command bar geometry
 

@@ -56,7 +56,7 @@ pub struct CommandSpec {
 }
 
 /// The Stage 1 command catalog.
-pub const CATALOG: [CommandSpec; 17] = [
+pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -160,6 +160,13 @@ pub const CATALOG: [CommandSpec; 17] = [
         aliases: &["info"],
         syntax: "status",
         summary: "Report dataset, point count, viewport bounds, and annotations.",
+        category: Category::Control,
+    },
+    CommandSpec {
+        name: "table",
+        aliases: &["t"],
+        syntax: "table [numbers | pad <n>]",
+        summary: "Toggle the data-table side panel; `numbers` toggles row numbers, `pad` sets column spacing.",
         category: Category::Control,
     },
     CommandSpec {
@@ -576,6 +583,7 @@ impl CoreState {
             "zone" => self.command_zone(command),
             "clear-annotations" => self.command_clear_annotations(),
             "status" => Ok(self.command_status()),
+            "table" => self.command_table(command),
             "help" => self.command_help(command),
             "quit" => Ok(CommandOutput::with_effects(
                 "quit".to_string(),
@@ -944,6 +952,52 @@ impl CoreState {
             message,
             payload: Some(Payload::Status(report)),
             effects: Effects::default(),
+        }
+    }
+
+    /// Toggles the data-table side panel, or its row-number gutter with an
+    /// argument.
+    fn command_table(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        match command.positional.as_slice() {
+            [] => {
+                self.show_table = !self.show_table;
+                Ok(CommandOutput::new(if self.show_table {
+                    "table shown".to_string()
+                } else {
+                    "table hidden".to_string()
+                }))
+            }
+            [arg] if arg == "numbers" => {
+                self.show_row_numbers = !self.show_row_numbers;
+                self.show_table = true;
+                Ok(CommandOutput::new(if self.show_row_numbers {
+                    "row numbers on".to_string()
+                } else {
+                    "row numbers off".to_string()
+                }))
+            }
+            [arg] if arg == "pad" => Err(CommandError::execution(
+                "table: pad expects a column gap".to_string(),
+            )),
+            [arg, _] if arg == "pad" => {
+                let gap = number_arg(command, 1, "<n>")?;
+                if gap < 1.0 || gap.fract() != 0.0 {
+                    return Err(CommandError::execution(
+                        "table: pad must be a whole number >= 1".to_string(),
+                    ));
+                }
+                let gap = gap as usize;
+                self.table_pad = Some(gap);
+                self.show_table = true;
+                Ok(CommandOutput::new(format!("column gap {gap}")))
+            }
+            [arg] => Err(CommandError::execution(format!(
+                "table: unknown argument `{arg}`"
+            ))),
+            args => Err(CommandError::execution(format!(
+                "table: too many arguments: {}",
+                args.join(" ")
+            ))),
         }
     }
 
@@ -1694,6 +1748,51 @@ mod tests {
             state.execute("bogus"),
             Err(CommandError::Execution(_))
         ));
+    }
+
+    #[test]
+    fn table_command_toggles_the_table_panel() -> TestResult {
+        let mut state = CoreState::new();
+        assert!(!state.show_table());
+        let shown = state.execute("table")?;
+        assert!(state.show_table());
+        assert_eq!(shown.message, "table shown");
+        let hidden = state.execute("table")?;
+        assert!(!state.show_table());
+        assert_eq!(hidden.message, "table hidden");
+
+        let numbers = state.execute("table numbers")?;
+        assert!(state.show_table());
+        assert!(state.row_numbers());
+        assert_eq!(numbers.message, "row numbers on");
+        assert_eq!(state.table_pad(), 2, "default column gap");
+        let plain = state.execute("table numbers")?;
+        assert!(!state.row_numbers(), "numbers toggles off while shown");
+        assert!(state.show_table());
+        assert_eq!(plain.message, "row numbers off");
+
+        let gap = state.execute("table pad 3")?;
+        assert_eq!(state.table_pad(), 3);
+        assert!(state.show_table());
+        assert_eq!(gap.message, "column gap 3");
+
+        assert!(matches!(
+            state.execute("table bogus"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("table pad"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("table pad 0"),
+            Err(CommandError::Execution(_))
+        ));
+        assert!(matches!(
+            state.execute("table pad 1.5"),
+            Err(CommandError::Execution(_))
+        ));
+        Ok(())
     }
 
     #[test]

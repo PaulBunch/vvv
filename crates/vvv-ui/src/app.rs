@@ -25,12 +25,17 @@ use vvv_core::command::CommandSpec;
 use crate::UiError;
 use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
+use crate::table::{TableFilter, TableState};
 use crate::theme;
 
 /// Height of the bottom panel, in points: the `30 px` content row plus the
 /// `1 px` top separator. Kept constant between idle and command modes so the
 /// chart never jumps.
 const BOTTOM_HEIGHT: f32 = theme::CHROME_HEIGHT + 1.0;
+/// Table panel width: fixed while empty, the default while populated.
+const TABLE_WIDTH: f32 = 400.0;
+/// Minimum width of the populated table panel.
+const TABLE_MIN_WIDTH: f32 = 240.0;
 
 /// Inputs the cached chart texture was rendered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +62,12 @@ pub struct VvvApp {
     chart_pointer_inside: bool,
     /// Last pointer cursor from the engine, re-applied while the pointer rests.
     chart_cursor: CursorIcon,
+    /// Search and column-visibility state for the data-table panel.
+    table_filter: TableFilter,
+    /// Selected data-table row (the seam for chart linking).
+    table_state: TableState,
+    /// The table panel was shown last frame (drives keyboard focus on open).
+    table_was_open: bool,
 }
 
 impl VvvApp {
@@ -89,6 +100,9 @@ impl VvvApp {
             chart_capture: false,
             chart_pointer_inside: false,
             chart_cursor: CursorIcon::Default,
+            table_filter: TableFilter::default(),
+            table_state: TableState::default(),
+            table_was_open: false,
         }
     }
 
@@ -115,6 +129,10 @@ impl VvvApp {
     /// to the engine in [`VvvApp::update_chart`].
     fn handle_chart_input(&mut self, ctx: &egui::Context) {
         if self.prompt.is_active() {
+            return;
+        }
+        // A focused text field (the table search box) owns the keys.
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
 
@@ -213,12 +231,16 @@ impl VvvApp {
         copy && !has_label_selection(ctx) && !command_input_has_selection(ctx)
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
         // Dataset name, a short outcome, and compact stats. The full path and
         // ranges stay in the `Ctrl+C` clipboard text.
         let dataset = dataset_name(&self.core);
         let message = display_status(&self.status);
-        let stats = status_stats(&self.core);
+        let points = status_points(&self.core);
+        let annotations = self.core.annotations().len();
+        // The table row counter lives here, so it must be computed before the
+        // table panel draws; `table_rows` refreshes the matched cache itself.
+        let rows = table_rows(&self.core, &mut self.table_filter);
         let message_color = if message.starts_with("error") {
             GRUVBOX_DARK.status_danger
         } else {
@@ -230,12 +252,30 @@ impl VvvApp {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
+                // Right to left, most stable value first: live updates must not
+                // shift the labels at the right edge.
                 ui.add(egui::Label::new(
-                    egui::RichText::new(stats)
+                    egui::RichText::new(points)
                         .font(theme::meta_font())
                         .color(theme::color(GRUVBOX_DARK.text_muted)),
                 ));
                 ui.add_space(theme::STATUS_GAP);
+                if annotations > 0 {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(format!("{annotations} ann"))
+                            .font(theme::meta_font())
+                            .color(theme::color(GRUVBOX_DARK.text_muted)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
+                }
+                if let Some(rows) = rows {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(rows)
+                            .font(theme::meta_font())
+                            .color(theme::color(GRUVBOX_DARK.text_muted)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(
                         egui::RichText::new(dataset)
@@ -343,11 +383,115 @@ impl VvvApp {
         );
     }
 
+    fn table_panel(&mut self, ui: &mut egui::Ui) {
+        let table = self.core.table();
+        let has_data = !table.rows.is_empty();
+        let generation = self.core.data_generation();
+
+        let panel = egui::Panel::right("vvv-table")
+            // Full-bleed content: the rows clip at the window edge, and the
+            // search/header separators span the whole panel width.
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::color(GRUVBOX_DARK.raised))
+                    .inner_margin(egui::Margin::ZERO),
+            )
+            // Draw the structural separator ourselves (below) so it uses the
+            // `separator` token without any hover highlight.
+            .show_separator_line(false);
+        // Empty: a snug fixed width around the placeholder; populated:
+        // resizable within an explicit minimum (the boundary stops hard at the
+        // minimum).
+        let panel = if has_data {
+            panel
+                .resizable(true)
+                .default_size(TABLE_WIDTH)
+                .min_size(TABLE_MIN_WIDTH)
+        } else {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let text_width = ui
+                .painter()
+                .layout_no_wrap(
+                    crate::table::EMPTY_LABEL.to_owned(),
+                    font,
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x;
+            panel.resizable(false).exact_size(text_width + 2.0 * 20.0)
+        };
+        let response = panel.show(ui, |ui| {
+            let content = ui.max_rect();
+            let view = crate::table::TableView {
+                keys: !self.prompt.is_active() && self.table_state.focused,
+                numbers: self.core.row_numbers(),
+                pad: self.core.table_pad(),
+            };
+            crate::table::show(
+                ui,
+                table,
+                generation,
+                &mut self.table_filter,
+                &mut self.table_state,
+                view,
+            );
+            content
+        });
+        // The content rect is the table's real extent; the panel's own response
+        // rect can spill a few pixels past the status bar.
+        let rect = response.inner;
+
+        // A press anywhere in the panel moves keyboard focus to its rows.
+        let pressed_inside = ui.ctx().input(|input| {
+            input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| rect.contains(pos))
+        });
+        if pressed_inside {
+            self.table_state.focused = true;
+        }
+
+        // Structural separator between the chart and the table (ui-style
+        // `separator`), drawn without any hover highlight.
+        ui.painter().vline(
+            rect.left() + 0.5,
+            rect.y_range(),
+            egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)),
+        );
+
+        if has_data {
+            // Use the column-resize cursor (vertical bar with left/right
+            // arrows) across the whole hoverable band, matching the hit area
+            // egui gives the resize handle (grab radius plus interact radius).
+            let grab = ui.style().interaction.resize_grab_radius_side
+                + ui.style().interaction.interact_radius;
+            if let Some(pos) = ui.ctx().input(|input| input.pointer.hover_pos())
+                && (pos.x - rect.left()).abs() <= grab
+                && rect.y_range().contains(pos.y)
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+            }
+        }
+    }
+
     fn chart_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::color(GRUVBOX_DARK.canvas)))
             .show(ui, |ui| {
                 let rect = ui.max_rect().shrink(theme::CHART_INSET);
+                // Clicking the chart hands the keyboard back to chart navigation.
+                let pressed_inside = ui.ctx().input(|input| {
+                    input.pointer.any_pressed()
+                        && input
+                            .pointer
+                            .interact_pos()
+                            .is_some_and(|pos| rect.contains(pos))
+                });
+                if pressed_inside {
+                    self.table_state.focused = false;
+                }
                 let pixels_per_point = ui.ctx().pixels_per_point();
                 let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
                 let height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
@@ -535,10 +679,16 @@ impl VvvApp {
         }
 
         let time_ms = ctx.input(|input| input.time * 1000.0);
+        // A focused text field (e.g. the table search) owns the keyboard; do not
+        // also forward its arrow keys to the chart.
+        let wants_keyboard = ctx.egui_wants_keyboard_input();
         ctx.input(|input| {
             let mods = map_modifiers(input.modifiers);
             let pointer = input.pointer.hover_pos();
             for event in &input.events {
+                if wants_keyboard && matches!(event, egui::Event::Key { .. }) {
+                    continue;
+                }
                 map_chart_event(
                     event,
                     rect,
@@ -917,7 +1067,18 @@ impl eframe::App for VvvApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_chart_input(&ctx);
+        // Opening the panel focuses its rows; closing it drops that focus.
+        let open = self.core.show_table();
+        if !open {
+            self.table_state.focused = false;
+        } else if !self.table_was_open {
+            self.table_state.focused = true;
+        }
+        self.table_was_open = open;
         self.bottom_panel(ui, &ctx);
+        if open {
+            self.table_panel(ui);
+        }
         self.chart_panel(ui);
         if self.prompt.is_active() {
             let _ = self.command_overlay(&ctx);
@@ -1176,14 +1337,28 @@ fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// Compact right-side statistics for the status bar.
-fn status_stats(core: &CoreState) -> String {
-    let annotations = core.annotations().len();
-    if annotations > 0 {
-        format!("{} pts  {annotations} ann", core.point_count())
-    } else {
-        format!("{} pts", core.point_count())
+/// Compact point count: the most stable status number, so it sits at the right
+/// edge of the status bar.
+fn status_points(core: &CoreState) -> String {
+    format!("{} pts", core.point_count())
+}
+
+/// `matched/total rows` for the status bar, only while the table panel is
+/// shown with data; `None` otherwise.
+fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<String> {
+    if !core.show_table() {
+        return None;
     }
+    let table = core.table();
+    if table.rows.is_empty() {
+        return None;
+    }
+    filter.refresh(table, core.data_generation());
+    Some(format!(
+        "{}/{} rows",
+        filter.matched().len(),
+        table.rows.len()
+    ))
 }
 
 /// Full context for the `Ctrl+C` clipboard text.
@@ -1391,7 +1566,7 @@ mod tests {
     fn status_bar_shows_a_short_dataset_and_outcome() {
         let core = CoreState::new();
         assert_eq!(dataset_name(&core), "no dataset");
-        assert_eq!(status_stats(&core), "0 pts");
+        assert_eq!(status_points(&core), "0 pts");
         assert_eq!(display_status("opened data/btc.csv"), "opened btc.csv");
         assert_eq!(
             display_status("loaded session runs/a.vvvs"),
@@ -1402,7 +1577,33 @@ mod tests {
 
         let mut annotated = CoreState::new();
         let _ = annotated.execute("vline 42");
-        assert_eq!(status_stats(&annotated), "0 pts  1 ann");
+        assert_eq!(annotated.annotations().len(), 1);
+    }
+
+    #[test]
+    fn table_rows_counts_matches_only_while_the_table_is_shown() {
+        let mut core = CoreState::new();
+        let mut filter = TableFilter::default();
+        assert_eq!(table_rows(&core, &mut filter), None);
+
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+        assert!(core.execute(&format!("open {}", quote(&path))).is_ok());
+        let total = core.table().rows.len();
+        assert!(total > 0, "fixture filled no table rows");
+        assert_eq!(table_rows(&core, &mut filter), None, "hidden table");
+
+        assert!(core.execute("table").is_ok());
+        assert_eq!(
+            table_rows(&core, &mut filter),
+            Some(format!("{total}/{total} rows"))
+        );
+
+        *filter.query_mut() = "no-such-cell".to_string();
+        assert_eq!(
+            table_rows(&core, &mut filter),
+            Some(format!("0/{total} rows"))
+        );
+        assert!(filter.matched().is_empty());
     }
 
     #[test]
@@ -1435,6 +1636,9 @@ mod tests {
             chart_capture: false,
             chart_pointer_inside: false,
             chart_cursor: CursorIcon::Default,
+            table_filter: TableFilter::default(),
+            table_state: TableState::default(),
+            table_was_open: false,
         };
 
         let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
@@ -1521,6 +1725,9 @@ mod tests {
             chart_capture: false,
             chart_pointer_inside: false,
             chart_cursor: CursorIcon::Default,
+            table_filter: TableFilter::default(),
+            table_state: TableState::default(),
+            table_was_open: false,
         };
         let ctx = egui::Context::default();
         let raw_input = || egui::RawInput {
@@ -1633,6 +1840,9 @@ mod tests {
             chart_capture: false,
             chart_pointer_inside: false,
             chart_cursor: CursorIcon::Default,
+            table_filter: TableFilter::default(),
+            table_state: TableState::default(),
+            table_was_open: false,
         }
     }
 

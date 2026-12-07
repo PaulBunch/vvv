@@ -5,8 +5,10 @@
 
 pub mod app;
 mod fonts;
+pub mod icons;
 mod paint;
 pub mod prompt;
+pub mod table;
 pub mod theme;
 
 pub use app::{VvvApp, launch_gui};

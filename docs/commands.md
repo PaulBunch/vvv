@@ -79,6 +79,7 @@ The catalog covers the minimal prototype scenario (loading a series, navigating 
 | Command  | Alias  | Syntax           | Description                                                                                |
 | :------- | :----- | :--------------- | :----------------------------------------------------------------------------------------- |
 | `status` | `info` | `status`         | Report active dataset path, axis kind, point count, viewport bounds, and annotation count. |
+| `table`  | `t`    | `table [numbers \| pad <n>]` | Toggle the read-only data-table side panel; `numbers` toggles row numbers, `pad <n>` sets the spaces between columns (min `1`, default `2`). |
 | `help`   | `?`    | `help [command]` | List available commands or show detailed syntax for a single command.                      |
 | `quit`   | `q`    | `quit`           | Exit the application (or terminate `stdin` batch execution).                               |
 
