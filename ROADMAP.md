@@ -63,7 +63,7 @@ Status (2026-12-06): Stage 1 is complete. `cargo test --workspace` is green, the
 
 Atomic breakdown and 0.1.0 release checklist: [docs/tasks/stage-2.md](docs/tasks/stage-2.md).
 
-### 0.1.0 scope (tasks 2.1–2.7)
+### 0.1.0 scope (tasks 2.1–2.7 + crosshair mode)
 
 - [x] Research spike (2.1): study binjr (Java) CSV/datetime parsing, reusable parsing profiles, workspace/session UX, and record reusable patterns plus rejected ideas in `docs/binjr-research.ru.md` (RU)
 - [x] Parsing profiles for "raw" CSVs (2.2): date/time, delimiters, header detection, column mapping, numeric locale and skip/comment rows; save, load and reapply named profiles without changing the source file
@@ -72,18 +72,23 @@ Atomic breakdown and 0.1.0 release checklist: [docs/tasks/stage-2.md](docs/tasks
 - [ ] Chart type and presentation selection (2.5): line, scatter, bars, histogram, heatmap; colors, log axes, stacking and overlay as series properties, not separate chart modes; chart appearance settings including axis visibility, with a vendor `AxisOptions::line_visible` (or `axis_line: Option<Rgba>`) so labels/grid can remain when the axis line is hidden
 - [ ] Candlestick (OHLC) (2.6): series rendering on the shared axis model using `ferrochart-core::Chart` (`SeriesKind::Candlestick`/`Volume`, time-indexed discrete X, optional panes) rather than a first-party candlestick glyph
 - [ ] Multiple series / panels / multiple Y axes (2.7): multiple marks with left/right axes on one `Plot`; multiple panes via `Chart` panes + `SyncGroup`, or several `Plot` instances with `vvv-chart` view synchronization (`PlotEvent::ViewChanged`)
+- [ ] Cursor/crosshair mode (pre-release): the snapping crosshair becomes opt-in (off by default); add a per-chart cursor mode — off / follow-pointer / snap-to-nearest — reusing the vendor crosshair toggle/style where it suffices, else a narrow `ferrochart-plot` patch
 
-- [ ] **Milestone 0.1.0 — first public release (after 2.7):** cut the release once tasks 2.1–2.7 are accepted and the release checklist in [docs/tasks/stage-2.md](docs/tasks/stage-2.md) is green. CI, version/tag, changelog, docs and binary packaging are part of this gate; target platforms, signing and crates.io publishing remain open questions.
+- [ ] **Milestone 0.1.0 — first public release (after 2.7 + crosshair mode):** cut the release once tasks 2.1–2.7 and the crosshair mode are accepted and the release checklist in [docs/tasks/stage-2.md](docs/tasks/stage-2.md) is green. CI, version/tag, changelog, docs and binary packaging are part of this gate; target platforms, signing and crates.io publishing remain open questions.
 
-### After 0.1.0 (tasks 2.8–2.14)
+### After 0.1.0 (tasks 2.8–2.18)
 
 - [ ] Data composition (2.8): concatenate series from several files (e.g. adjacent market-data days) with explicit ordering and source provenance; record the duplicate-X policy as a separate follow-up decision. When scoping, study binjr multi-file source binding (`TextFilesBinding`/`LogFilesBinding`, RRD/JRDS adapters) as the closest analog — see `docs/binjr-research.ru.md`
 - [ ] Working cache for large series (2.9): columnar binary (Parquet / Arrow / custom)
 - [ ] Screenshot-overlay (2.10): image underlay anchored to axis values; the engine has no image draw command, so implement it as a first-party `vvv-chart` layer or `egui` composition using `Plot::value_to_px`/`px_to_value` for scaling and anchoring
 - [ ] Image export (2.11): `screenshot <path> [target=chart|window]` through the unified command surface; chart-only PNG first, whole-window capture later; CLI and GUI share one capture request
-- [ ] Stage 2 test and documentation pass (2.12): integration fixtures for parsing profiles and OHLC files, render smoke tests for candles/volume/overlay/table/multi-view, and updates to `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`
+- [ ] Stage 2 test and documentation pass (2.12): integration fixtures for parsing profiles and OHLC files, render smoke tests for candles/volume/overlay/table/multi-view, and updates to `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`; add a multi-series `open` example to `README.md`
 - [ ] Command bar and status polish (2.13): fuzzy-matched character highlight in Level-1, command-specific argument/option/path hints after a space, a single `Ctrl+C`/status contract (what the status line owns, how it is displayed, and what copy does), and a dedicated GUI widget for the `help` result (the grouped catalog does not fit the status line)
 - [ ] Theme system (2.14): a light theme from the same role map, font selection (Lilex default, JetBrains Mono option) and user-editable themes; keep one palette/typography source shared by the shell and the chart
+- [ ] Per-series X columns (2.15): assign different X columns to different Y series within one table (continuous-numeric / continuous-datetime / `xy`); keep the shared-X fast path for the common case
+- [ ] Viewport/axis range clamp (2.16): optional per-axis limits (default: data min/max ± padding) that keep pan/zoom inside the range; the vendor has `AxisRange::{Auto,Fixed}` and `locked` but no interactive clamp, so implement first-party (clamp the view after input)
+- [ ] `columns [path]` introspection (2.17): print a CSV's column count and names, honoring the profile/delimiter; companions the `open` profile options
+- [ ] Semantic X validation (2.18): detect duplicate categorical keys and report them; keep datetime/epoch finite-only (already enforced) — no silent coercion
 
 ## Stage 3. Research and Systems
 
@@ -93,6 +98,7 @@ Session/panel/tab/view hierarchy draft: [docs/session-model.ru.md](docs/session-
 - [ ] Adaptive annotation label collision resolution: keep rule/zone/text labels from overlapping inside the plot, especially labels along the horizontal axis (stack them along Y). Stage 1 places labels inside the plot but does not resolve collisions; this task starts when annotation density makes it visible
 - [ ] Manual annotation of zones/setups and search for similar fragments in history; reuse typed anchors and, where applicable, `Plot` rules/labels or `Chart` drawing tools instead of new markup primitives
 - [ ] Run simple rules over a series with trigger visualization; evaluate vendoring `ferrochart-indicators` when technical indicators are actually needed
+- [ ] Layer ordering (z-order) for datasets and annotations: control which series/annotation draws on top; `Plot` draws marks in add order, so add a z-index (or reorder marks/rules) — first-party, possibly a small `ferrochart-plot` patch; the rich layer model (`LayerId`/`LayerPlugin`/`LayerPosition`) lives only in `ferrochart-core::Chart`, not the generic `Plot`
 - [ ] Basic statistics over selections and annotations; use `ferrochart_plot::compute` (histogram, KDE, quantiles) where it fits and first-party math for domain-specific metrics
 - [ ] Research-session lifecycle and format: define the session → panel → tab → view → dataset/annotation hierarchy in the docs; add a top-level `vvv <session-file>` GUI entry point (no dataset/session flags; extension TBD); bind a session to its dataset (path + fingerprint), allow rebinding a moved file, warn on mismatch, prompt to save unsaved annotations/viewport on exit, and make cross-dataset application an explicit compatibility-checked action; use `ChartState` (`serde` feature) where it fits, otherwise a first-party format with typed anchors; prefer a versioned JSON session (`*.vvv.json`) for MCP/automation, with TOML only if hand-editing becomes the primary scenario; embed each dataset's parsing profile in the session so reopening re-parses identically (see `docs/binjr-research.ru.md` §7.1)
 

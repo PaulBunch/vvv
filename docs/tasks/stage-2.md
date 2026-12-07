@@ -145,9 +145,18 @@ Depends on: 2.3, 2.5.
 
 Acceptance: at least two synchronized views of the same dataset pan/zoom together without drift.
 
+## Cursor/crosshair mode (pre-release)
+
+- Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
+- Reuse the vendor crosshair toggle/style where it suffices; otherwise add a narrow `ferrochart-plot` patch.
+- Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch.
+- Tests: default off, each mode renders, the choice persists.
+
+Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice.
+
 ## Milestone 0.1.0 — first public release
 
-Cut the first public release after 2.7, before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7.
+Cut the first public release after 2.7 (plus the crosshair mode), before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7 and the crosshair mode.
 
 **In 0.1.0**
 
@@ -250,3 +259,39 @@ Acceptance: fuzzy matches are visible without losing readability, the status/cop
 - Keep one palette/typography source shared by the shell and the chart.
 
 Acceptance: switching theme updates the shell and chart from one source; no hard-coded colours live outside the theme definitions.
+
+## 2.15 Per-series X columns
+
+Depends on: 2.3.
+
+- Assign different X columns to different Y series within one table (continuous-numeric / continuous-datetime / `xy`); keep the shared-X fast path for the common case.
+- Tests: two Y series reading X from different columns; mixed numeric/datetime X.
+
+Acceptance: within one CSV, series can use distinct X columns on continuous/`xy` axes.
+
+## 2.16 Viewport/axis range clamp
+
+Depends on: 2.5.
+
+- Optional per-axis limits (default: data min/max ± padding) that keep pan/zoom inside the range; independent X and Y.
+- The vendor has `AxisRange::{Auto,Fixed}` and `locked`, but no interactive clamp — implement first-party (clamp the view after input).
+- Tests: pan/zoom cannot leave the range; padding respected; per-axis independence.
+
+Acceptance: the viewport stays within configured bounds while pan/zoom stays free inside them.
+
+## 2.17 `columns` introspection command
+
+- `columns [path]` prints a CSV's column count and names, honoring the profile/delimiter; unknown/missing path errors cleanly.
+- Note: reuse the existing header/`collect_records` (and delimiter sniffing) logic from `csv.rs` rather than re-implementing.
+- Tests: header and headerless files, custom delimiter, count + names output.
+
+Acceptance: a user can list columns to author a profile's `x`/`y` without loading the full dataset.
+
+## 2.18 Semantic X validation
+
+Depends on: 2.3.
+
+- Detect duplicate categorical keys and report them (decide: warn-and-dedupe vs reject); datetime/epoch already rejects non-finite — keep it, no silent coercion.
+- Tests: duplicate category keys detected; non-finite epoch/datetime rejected.
+
+Acceptance: semantically invalid X is surfaced to the user, not silently coerced.
