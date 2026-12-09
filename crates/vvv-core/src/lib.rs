@@ -434,7 +434,7 @@ impl CoreState {
         self.show_row_numbers
     }
 
-    /// Spaces between table columns; `2` until `table pad` overrides it.
+    /// Spaces between table columns; `2` until `table pad=<n>` overrides it.
     #[must_use]
     pub fn table_pad(&self) -> usize {
         self.table_pad.unwrap_or(DEFAULT_TABLE_PAD)

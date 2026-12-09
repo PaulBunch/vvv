@@ -165,8 +165,8 @@ pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [numbers | pad <n>]",
-        summary: "Toggle the data-table side panel; `numbers` toggles row numbers, `pad` sets column spacing.",
+        syntax: "table [numbers=<bool>] [pad=<n>]",
+        summary: "Toggle the data-table side panel; `numbers=` sets the row-number gutter, `pad=` the column gap.",
         category: Category::Control,
     },
     CommandSpec {
@@ -955,50 +955,67 @@ impl CoreState {
         }
     }
 
-    /// Toggles the data-table side panel, or its row-number gutter with an
-    /// argument.
+    /// Toggles the data-table side panel; `numbers=` and `pad=` set its
+    /// options (bare options imply the panel is shown).
     fn command_table(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        match command.positional.as_slice() {
-            [] => {
-                self.show_table = !self.show_table;
-                Ok(CommandOutput::new(if self.show_table {
-                    "table shown".to_string()
-                } else {
-                    "table hidden".to_string()
-                }))
-            }
-            [arg] if arg == "numbers" => {
-                self.show_row_numbers = !self.show_row_numbers;
-                self.show_table = true;
-                Ok(CommandOutput::new(if self.show_row_numbers {
-                    "row numbers on".to_string()
-                } else {
-                    "row numbers off".to_string()
-                }))
-            }
-            [arg] if arg == "pad" => Err(CommandError::execution(
-                "table: pad expects a column gap".to_string(),
-            )),
-            [arg, _] if arg == "pad" => {
-                let gap = number_arg(command, 1, "<n>")?;
-                if gap < 1.0 || gap.fract() != 0.0 {
-                    return Err(CommandError::execution(
-                        "table: pad must be a whole number >= 1".to_string(),
-                    ));
-                }
-                let gap = gap as usize;
-                self.table_pad = Some(gap);
-                self.show_table = true;
-                Ok(CommandOutput::new(format!("column gap {gap}")))
-            }
-            [arg] => Err(CommandError::execution(format!(
-                "table: unknown argument `{arg}`"
-            ))),
-            args => Err(CommandError::execution(format!(
-                "table: too many arguments: {}",
-                args.join(" ")
-            ))),
+        const HINT: &str = "options are key=value, e.g. `table numbers=true pad=3`";
+        if !command.positional.is_empty() {
+            return Err(CommandError::execution(format!(
+                "table: unexpected argument(s) `{}`; {HINT}",
+                command.positional.join(" ")
+            )));
         }
+        if command.options.is_empty() {
+            self.show_table = !self.show_table;
+            return Ok(CommandOutput::new(if self.show_table {
+                "table shown".to_string()
+            } else {
+                "table hidden".to_string()
+            }));
+        }
+
+        // Validate every option before changing state so a bad value leaves
+        // the panel untouched.
+        let mut numbers = None;
+        let mut pad = None;
+        for (key, value) in &command.options {
+            match key.as_str() {
+                "numbers" => numbers = Some(parse_option_bool("table", "numbers", value)?),
+                "pad" => {
+                    let gap = value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&gap| gap >= 1)
+                        .ok_or_else(|| {
+                            CommandError::execution(format!(
+                                "table: pad must be a whole number >= 1, got `{value}`"
+                            ))
+                        })?;
+                    pad = Some(gap);
+                }
+                other => {
+                    return Err(CommandError::execution(format!(
+                        "table: unknown option `{other}`; {HINT}"
+                    )));
+                }
+            }
+        }
+
+        self.show_table = true;
+        let mut message = Vec::new();
+        if let Some(numbers) = numbers {
+            self.show_row_numbers = numbers;
+            message.push(if numbers {
+                "row numbers on".to_string()
+            } else {
+                "row numbers off".to_string()
+            });
+        }
+        if let Some(pad) = pad {
+            self.table_pad = Some(pad);
+            message.push(format!("column gap {pad}"));
+        }
+        Ok(CommandOutput::new(message.join(", ")))
     }
 
     fn anchor_x(&self, x: f64) -> Anchor {
@@ -1056,9 +1073,9 @@ fn profile_from_options(
     for (key, value) in options {
         match key.as_str() {
             "delimiter" => profile.format.delimiter = Some(value.clone()),
-            "header" => profile.format.header = parse_option_bool("header", value)?,
+            "header" => profile.format.header = parse_option_bool("open", "header", value)?,
             "comment" => profile.format.comment = parse_option_char("comment", value)?,
-            "trim" => profile.format.trim = parse_option_bool("trim", value)?,
+            "trim" => profile.format.trim = parse_option_bool("open", "trim", value)?,
             "datetime-column" => profile.datetime.column = Some(value.clone()),
             "datetime-format" => profile.datetime.format = Some(value.clone()),
             "zone" => {
@@ -1106,12 +1123,12 @@ fn split_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_option_bool(key: &str, value: &str) -> Result<bool, CommandError> {
+fn parse_option_bool(command: &str, key: &str, value: &str) -> Result<bool, CommandError> {
     match value.to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(true),
         "false" | "0" | "no" => Ok(false),
         _ => Err(CommandError::execution(format!(
-            "open: {key} must be true or false, got `{value}`"
+            "{command}: {key} must be true or false, got `{value}`"
         ))),
     }
 }
@@ -1761,38 +1778,82 @@ mod tests {
         assert!(!state.show_table());
         assert_eq!(hidden.message, "table hidden");
 
-        let numbers = state.execute("table numbers")?;
+        let numbers = state.execute("table numbers=true")?;
         assert!(state.show_table());
         assert!(state.row_numbers());
         assert_eq!(numbers.message, "row numbers on");
         assert_eq!(state.table_pad(), 2, "default column gap");
-        let plain = state.execute("table numbers")?;
-        assert!(!state.row_numbers(), "numbers toggles off while shown");
+        let plain = state.execute("table numbers=no")?;
+        assert!(!state.row_numbers());
         assert!(state.show_table());
         assert_eq!(plain.message, "row numbers off");
 
-        let gap = state.execute("table pad 3")?;
+        let gap = state.execute("table pad=3")?;
         assert_eq!(state.table_pad(), 3);
         assert!(state.show_table());
         assert_eq!(gap.message, "column gap 3");
 
-        assert!(matches!(
-            state.execute("table bogus"),
-            Err(CommandError::Execution(_))
-        ));
-        assert!(matches!(
-            state.execute("table pad"),
-            Err(CommandError::Execution(_))
-        ));
-        assert!(matches!(
-            state.execute("table pad 0"),
-            Err(CommandError::Execution(_))
-        ));
-        assert!(matches!(
-            state.execute("table pad 1.5"),
-            Err(CommandError::Execution(_))
-        ));
+        let both = state.execute("table numbers=1 pad=4")?;
+        assert!(state.row_numbers());
+        assert_eq!(state.table_pad(), 4);
+        assert!(state.show_table());
+        assert_eq!(both.message, "row numbers on, column gap 4");
         Ok(())
+    }
+
+    #[test]
+    fn table_command_rejects_legacy_forms_and_bad_values() {
+        let mut state = CoreState::new();
+        for line in ["table numbers", "table pad 2", "table numbers pad 2"] {
+            let error = state
+                .execute(line)
+                .expect_err("positional options must be rejected");
+            assert!(
+                matches!(&error, CommandError::Execution(message)
+                    if message.contains("unexpected argument(s)")
+                        && message.contains("numbers=true")),
+                "{line}: {error}"
+            );
+        }
+        assert!(!state.show_table(), "rejected lines change nothing");
+        assert!(!state.row_numbers());
+
+        for line in ["table pad=0", "table pad=1.5", "table pad=x"] {
+            let error = state
+                .execute(line)
+                .expect_err("invalid pad values must be rejected");
+            assert!(
+                matches!(&error, CommandError::Execution(message)
+                    if message.contains("pad must be a whole number >= 1")),
+                "{line}: {error}"
+            );
+        }
+        assert!(!state.show_table(), "invalid values show no table");
+
+        let unknown = state
+            .execute("table bogus=1")
+            .expect_err("unknown options must be rejected");
+        assert!(
+            matches!(&unknown, CommandError::Execution(message)
+                if message.contains("unknown option `bogus`")
+                    && message.contains("numbers=true")),
+            "{unknown}"
+        );
+
+        let bad_bool = state
+            .execute("table numbers=maybe")
+            .expect_err("invalid booleans must be rejected");
+        assert!(
+            matches!(&bad_bool, CommandError::Execution(message)
+                if message.contains("numbers must be true or false")),
+            "{bad_bool}"
+        );
+
+        assert!(state.execute("table numbers=true pad=0").is_err());
+        assert!(
+            !state.row_numbers(),
+            "options are validated before any state changes"
+        );
     }
 
     #[test]
