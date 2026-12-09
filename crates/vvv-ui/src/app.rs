@@ -25,7 +25,7 @@ use vvv_core::command::CommandSpec;
 use crate::UiError;
 use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
-use crate::table::{TableFilter, TableState};
+use crate::table::{TableAction, TableFilter, TableState};
 use crate::theme;
 
 /// Height of the bottom panel, in points: the `30 px` content row plus the
@@ -385,6 +385,7 @@ impl VvvApp {
 
     fn table_panel(&mut self, ui: &mut egui::Ui) {
         let table = self.core.table();
+        let columns = self.core.table_columns();
         let has_data = !table.rows.is_empty();
         let generation = self.core.data_generation();
 
@@ -420,6 +421,7 @@ impl VvvApp {
                 .x;
             panel.resizable(false).exact_size(text_width + 2.0 * 20.0)
         };
+        let mut action = None;
         let response = panel.show(ui, |ui| {
             let content = ui.max_rect();
             let view = crate::table::TableView {
@@ -427,16 +429,27 @@ impl VvvApp {
                 numbers: self.core.row_numbers(),
                 pad: self.core.table_pad(),
             };
-            crate::table::show(
+            action = crate::table::show(
                 ui,
                 table,
                 generation,
                 &mut self.table_filter,
+                columns,
                 &mut self.table_state,
                 view,
             );
             content
         });
+        // Column visibility is core state; apply the panel's request after the
+        // frame so the header and body collapse together.
+        if let Some(action) = action {
+            let columns = self.core.table_columns_mut();
+            match action {
+                TableAction::Hide(column) => columns.hide(column),
+                TableAction::Toggle(column) => columns.toggle(column),
+                TableAction::ShowAll => columns.show_all(),
+            }
+        }
         // The content rect is the table's real extent; the panel's own response
         // rect can spill a few pixels past the status bar.
         let rect = response.inner;
@@ -1353,7 +1366,7 @@ fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<String> {
     if table.rows.is_empty() {
         return None;
     }
-    filter.refresh(table, core.data_generation());
+    filter.refresh(table, core.table_columns(), core.data_generation());
     Some(format!(
         "{}/{} rows",
         filter.matched().len(),

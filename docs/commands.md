@@ -99,11 +99,11 @@ The catalog covers the minimal prototype scenario (loading a series, navigating 
 | Command  | Alias  | Syntax           | Description                                                                                |
 | :------- | :----- | :--------------- | :----------------------------------------------------------------------------------------- |
 | `status` | `info` | `status`         | Report active dataset path, axis kind, point count, viewport bounds, and annotation count. |
-| `table`  | `t`    | `table [numbers=<bool>] [pad=<n>]` | Toggle the read-only data-table side panel; `numbers=` sets the original row-number gutter, `pad=` sets the spaces between columns (min `1`, default `2`). |
+| `table`  | `t`    | `table [numbers=<bool>] [pad=<n>] [hide=<columns>]` | Toggle the read-only data-table side panel; `numbers=` sets the row-number gutter, `pad=` the column gap, `hide=` the hidden columns. |
 | `help`   | `?`    | `help [command]` | List available commands or show detailed syntax for a single command.                      |
 | `quit`   | `q`    | `quit`           | Exit the application (or terminate `stdin` batch execution).                               |
 
-**Table options.** Bare `table` toggles the panel. `numbers=<bool>` shows or hides the 1-based original row numbers; `pad=<n>` sets the number of blank character cells between columns (integer ≥ `1`, default `2`). Options can be combined (`table numbers=true pad=3`) and imply the panel is shown. Legacy positional forms (`table numbers`, `table pad 2`) are rejected in favour of `key=value`.
+**Table options.** Bare `table` toggles the panel. `numbers=<bool>` shows or hides the 1-based original row numbers; `pad=<n>` sets the number of blank character cells between columns (integer ≥ `1`, default `2`). `hide=<columns>` replaces the hidden-column set with a comma-separated list of exact column names or 1-based `#n` numbers (`table hide=time,volume`, `table hide=#2`); `hide=` (empty) shows every column again. The list names the exceptions, is declarative (it replaces the previous set, including columns hidden by a header click or the column menu) and requires an opened dataset. Options can be combined (`table numbers=true pad=3 hide=open`) and imply the panel is shown. Legacy positional forms (`table numbers`, `table pad 2`) are rejected in favour of `key=value`.
 
 ### Output Conventions
 

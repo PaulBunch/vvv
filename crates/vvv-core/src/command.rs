@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
-use crate::{Anchor, Annotation, AxisKind, CoreState, Dataset, KeyKind, NamedSeries, Viewport};
+use crate::{
+    Anchor, Annotation, AxisKind, CoreState, Dataset, KeyKind, NamedSeries, TableColumns, Viewport,
+};
 
 /// Catalog grouping shown by `help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,8 +167,8 @@ pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [numbers=<bool>] [pad=<n>]",
-        summary: "Toggle the data-table side panel; `numbers=` sets the row-number gutter, `pad=` the column gap.",
+        syntax: "table [numbers=<bool>] [pad=<n>] [hide=<columns>]",
+        summary: "Toggle the data-table side panel; `numbers=`, `pad=`, `hide=` (names or `#n`; empty shows all).",
         category: Category::Control,
     },
     CommandSpec {
@@ -628,6 +630,7 @@ impl CoreState {
         self.session_path = None;
         self.data = Some(dataset);
         self.table = table;
+        self.columns = TableColumns::all_visible(self.table.columns.len());
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
@@ -956,9 +959,10 @@ impl CoreState {
     }
 
     /// Toggles the data-table side panel; `numbers=` and `pad=` set its
-    /// options (bare options imply the panel is shown).
+    /// options and `hide=` replaces the hidden-column set (bare options imply
+    /// the panel is shown).
     fn command_table(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        const HINT: &str = "options are key=value, e.g. `table numbers=true pad=3`";
+        const HINT: &str = "options are key=value, e.g. `table numbers=true pad=3 hide=time`";
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "table: unexpected argument(s) `{}`; {HINT}",
@@ -978,6 +982,7 @@ impl CoreState {
         // the panel untouched.
         let mut numbers = None;
         let mut pad = None;
+        let mut hide = None;
         for (key, value) in &command.options {
             match key.as_str() {
                 "numbers" => numbers = Some(parse_option_bool("table", "numbers", value)?),
@@ -992,6 +997,14 @@ impl CoreState {
                             ))
                         })?;
                     pad = Some(gap);
+                }
+                "hide" => {
+                    if self.table.columns.is_empty() {
+                        return Err(CommandError::execution(
+                            "table: no dataset; open a file first".to_string(),
+                        ));
+                    }
+                    hide = Some(resolve_hidden_columns(&self.table.columns, value)?);
                 }
                 other => {
                     return Err(CommandError::execution(format!(
@@ -1014,6 +1027,18 @@ impl CoreState {
         if let Some(pad) = pad {
             self.table_pad = Some(pad);
             message.push(format!("column gap {pad}"));
+        }
+        if let Some(hidden) = hide {
+            self.columns.set_hidden(&hidden);
+            if hidden.is_empty() {
+                message.push("all columns visible".to_string());
+            } else {
+                let names: Vec<&str> = hidden
+                    .iter()
+                    .map(|&index| self.table.columns[index].as_str())
+                    .collect();
+                message.push(format!("hidden {}", names.join(",")));
+            }
         }
         Ok(CommandOutput::new(message.join(", ")))
     }
@@ -1121,6 +1146,40 @@ fn split_list(value: &str) -> Vec<String> {
         .filter(|item| !item.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Data-table `hide=` value: exact column names or 1-based `#n` indices.
+fn resolve_hidden_columns(columns: &[String], value: &str) -> Result<Vec<usize>, CommandError> {
+    let mut hidden = Vec::new();
+    for token in value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let index = if let Some(number) = token.strip_prefix('#') {
+            let number = number.parse::<usize>().map_err(|_| {
+                CommandError::execution(format!("table: `{token}` is not a column number"))
+            })?;
+            if !(1..=columns.len()).contains(&number) {
+                return Err(CommandError::execution(format!(
+                    "table: column number {token} is out of range 1..={}",
+                    columns.len()
+                )));
+            }
+            number - 1
+        } else {
+            columns
+                .iter()
+                .position(|column| column == token)
+                .ok_or_else(|| {
+                    CommandError::execution(format!("table: unknown column `{token}`"))
+                })?
+        };
+        hidden.push(index);
+    }
+    hidden.sort_unstable();
+    hidden.dedup();
+    Ok(hidden)
 }
 
 fn parse_option_bool(command: &str, key: &str, value: &str) -> Result<bool, CommandError> {
@@ -1798,6 +1857,62 @@ mod tests {
         assert_eq!(state.table_pad(), 4);
         assert!(state.show_table());
         assert_eq!(both.message, "row numbers on, column gap 4");
+        Ok(())
+    }
+
+    #[test]
+    fn table_command_hides_columns_by_name_and_index() -> TestResult {
+        let mut state = CoreState::new();
+        assert!(
+            state.execute("table hide=x").is_err(),
+            "the hidden set needs a dataset"
+        );
+        state.execute(&open_command(&fixture("simple.csv")))?;
+
+        let by_name = state.execute("table hide=y")?;
+        assert!(state.show_table());
+        assert_eq!(by_name.message, "hidden y");
+        assert_eq!(state.table_columns().visible(), [true, false]);
+
+        let by_index = state.execute("table hide=#1")?;
+        assert_eq!(by_index.message, "hidden x");
+        assert_eq!(
+            state.table_columns().visible(),
+            [false, true],
+            "a new hide= value replaces the hidden set"
+        );
+
+        let both = state.execute("table hide=#1,y")?;
+        assert_eq!(both.message, "hidden x,y");
+        assert_eq!(state.table_columns().visible(), [false, false]);
+
+        let cleared = state.execute("table hide=")?;
+        assert_eq!(cleared.message, "all columns visible");
+        assert_eq!(state.table_columns().visible(), [true, true]);
+        Ok(())
+    }
+
+    #[test]
+    fn table_hide_rejects_unknown_columns_and_indices() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("simple.csv")))?;
+        for (line, needle) in [
+            ("table hide=z", "unknown column `z`"),
+            ("table hide=#0", "out of range 1..=2"),
+            ("table hide=#3", "out of range 1..=2"),
+            ("table hide=#x", "not a column number"),
+        ] {
+            let error = state.execute(line).expect_err(line);
+            assert!(
+                matches!(&error, CommandError::Execution(message) if message.contains(needle)),
+                "{line}: {error}"
+            );
+        }
+        assert_eq!(
+            state.table_columns().visible(),
+            [true, true],
+            "invalid values change nothing"
+        );
         Ok(())
     }
 

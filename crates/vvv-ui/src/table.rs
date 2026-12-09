@@ -10,7 +10,7 @@
 //! snapshot.
 
 use eframe::egui;
-use vvv_core::TableData;
+use vvv_core::{TableColumns, TableData};
 
 use crate::theme;
 use vvv_chart::theme::GRUVBOX_DARK;
@@ -22,15 +22,64 @@ pub const EMPTY_LABEL: &str = "No dataset";
 const CELL_PAD_X: f32 = 4.0;
 /// Gap between the row-number gutter and the first data column.
 const GUTTER_GAP: f32 = 8.0;
+/// Opaque strip at the header row's right edge that holds the eye button.
+const EYE_STRIP_WIDTH: f32 = 28.0;
+/// Header labels dissolve into the panel colour over this width before the eye.
+const HEADER_FADE_WIDTH: f32 = 30.0;
+/// Inset of the column menu from the panel's right edge.
+const MENU_WINDOW_INSET: f32 = 8.0;
 
-/// Pure search + column-visibility state for the table.
+/// Column-menu content width; the menu adds a `1 px` border on each side.
+const MENU_CONTENT_WIDTH: f32 = 200.0;
+/// Column-menu border width, mirrored on the frame.
+const MENU_BORDER: f32 = 1.0;
+/// Total menu width (`200` content plus two `1 px` borders).
+const MENU_WIDTH: f32 = MENU_CONTENT_WIDTH + 2.0 * MENU_BORDER;
+/// Menu list cap before it scrolls; larger tables keep every column reachable.
+const MENU_MAX_LIST_HEIGHT: f32 = 320.0;
+/// One column row.
+const MENU_ROW_HEIGHT: f32 = 24.0;
+/// Row text inset: Zed's outer `Base04` plus inner `Base06`.
+const MENU_ROW_INSET_X: f32 = 10.0;
+/// Hover-plate inset from the menu's side edges (Zed `Base04`).
+const MENU_ROW_GUTTER_X: f32 = 4.0;
+/// Vertical breathing room inside the scrolling list.
+const MENU_LIST_PAD_Y: f32 = 6.0;
+/// End-slot check box.
+const MENU_CHECK_SIZE: f32 = 14.0;
+/// Air between the truncated name and the check.
+const MENU_CHECK_GAP: f32 = 6.0;
+/// Check inset from the menu's right edge: outer `4 px` + end-slot `8 px`.
+const MENU_CHECK_INSET_X: f32 = MENU_ROW_GUTTER_X + 8.0;
+/// Footer padding around the full-width button (Zed `p_1p5`).
+const MENU_FOOTER_PAD: i8 = 6;
+/// Footer button height (Zed `ButtonSize::Default`).
+const MENU_BUTTON_HEIGHT: f32 = 22.0;
+/// Floating-surface radius; Zed's `rounded_lg` for an elevated menu.
+const MENU_RADIUS: u8 = 8;
+
+/// A column-visibility change requested by the table panel. The app applies
+/// it to [`vvv_core::CoreState`] after the frame draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableAction {
+    /// Hide the column under the click.
+    Hide(usize),
+    /// Hide or show one column from the menu.
+    Toggle(usize),
+    /// Show every column again.
+    ShowAll,
+}
+
+/// Pure search state for the table; column visibility lives in the core so the
+/// `table hide=` command and the GUI menu share one state.
 #[derive(Debug, Clone, Default)]
 pub struct TableFilter {
     query: String,
-    visible: Vec<bool>,
     matched: Vec<usize>,
     matched_query: String,
     matched_generation: Option<u64>,
+    /// Visibility the matches were computed with; a change re-runs the search.
+    matched_visible: Vec<bool>,
     /// Widest character count per column (header included).
     chars: Vec<usize>,
     columns_generation: Option<u64>,
@@ -49,43 +98,32 @@ impl TableFilter {
         &mut self.query
     }
 
-    /// Whether `column` is shown.
-    #[must_use]
-    pub fn is_visible(&self, column: usize) -> bool {
-        self.visible.get(column).copied().unwrap_or(true)
-    }
-
-    /// Toggles the visibility of `column`.
-    pub fn toggle_column(&mut self, column: usize) {
-        if let Some(visible) = self.visible.get_mut(column) {
-            *visible = !*visible;
-        }
-    }
-
-    /// Resizes the visibility vector to the table's column count.
-    pub fn set_column_count(&mut self, count: usize) {
-        self.visible.resize(count, true);
-    }
-
     /// Whether `row` matches the query: an empty query matches every row,
-    /// otherwise any cell containing the substring (case-insensitive).
+    /// otherwise any visible cell containing the substring (case-insensitive).
     #[must_use]
-    pub fn matches(&self, row: &[String]) -> bool {
+    pub fn matches(&self, row: &[String], columns: &TableColumns) -> bool {
         if self.query.is_empty() {
             return true;
         }
         let needle: Vec<char> = self.query.chars().flat_map(char::to_lowercase).collect();
-        row.iter().any(|cell| contains_ci(cell, &needle))
+        row.iter()
+            .enumerate()
+            .any(|(column, cell)| columns.is_visible(column) && contains_ci(cell, &needle))
     }
 
-    /// Recomputes the cached matched indices when the query or data changed.
-    pub fn refresh(&mut self, table: &TableData, generation: u64) {
-        if self.matched_generation != Some(generation) || self.matched_query != self.query {
+    /// Recomputes the cached matched indices when the query, data or column
+    /// visibility changed.
+    pub fn refresh(&mut self, table: &TableData, columns: &TableColumns, generation: u64) {
+        if self.matched_generation != Some(generation)
+            || self.matched_query != self.query
+            || self.matched_visible != columns.visible()
+        {
             self.matched = (0..table.rows.len())
-                .filter(|&index| self.matches(&table.rows[index]))
+                .filter(|&index| self.matches(&table.rows[index], columns))
                 .collect();
             self.matched_generation = Some(generation);
             self.matched_query.clone_from(&self.query);
+            self.matched_visible = columns.visible().to_vec();
         }
     }
 
@@ -172,24 +210,61 @@ impl Default for TableView {
     }
 }
 
+/// Idle uses the primary text colour, hidden columns use the Zed Gruvbox
+/// changed-state colour, and an open menu wins with the focus colour.
+fn eye_color(popup_open: bool, has_hidden: bool) -> egui::Color32 {
+    let role = if popup_open {
+        GRUVBOX_DARK.focus
+    } else if has_hidden {
+        GRUVBOX_DARK.warn
+    } else {
+        GRUVBOX_DARK.text_primary
+    };
+    theme::color(role)
+}
+
+/// Paints a horizontal dissolve from transparent to `color` with an eased
+/// profile, so neither edge reads as a sharp vertical boundary.
+fn paint_fade(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    const STEPS: usize = 16;
+    let mut mesh = egui::Mesh::default();
+    for step in 0..=STEPS {
+        let t = step as f32 / STEPS as f32;
+        let eased = t * t * (3.0 - 2.0 * t);
+        let alpha = (eased * 255.0).round() as u8;
+        let x = rect.left() + rect.width() * t;
+        let vertex = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+        mesh.colored_vertex(egui::pos2(x, rect.top()), vertex);
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), vertex);
+    }
+    for step in 0..STEPS {
+        let index = (step * 2) as u32;
+        mesh.add_triangle(index, index + 1, index + 2);
+        mesh.add_triangle(index + 1, index + 2, index + 3);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
 /// Draws the read-only table panel from a [`TableData`] snapshot.
 ///
 /// `generation` is the core `data_generation`, so the matched rows are rebuilt
-/// only when a new dataset loads or the query changes.
+/// only when a new dataset, query or column visibility changes. Returns the
+/// visibility change the user requested, if any; the caller applies it to the
+/// core after the frame so the header and body collapse on the same frame.
 pub fn show(
     ui: &mut egui::Ui,
     table: &TableData,
     generation: u64,
     filter: &mut TableFilter,
+    columns: &TableColumns,
     state: &mut TableState,
     view: TableView,
-) {
-    filter.set_column_count(table.columns.len());
+) -> Option<TableAction> {
     if table.rows.is_empty() {
         ui.centered_and_justified(|ui| {
             ui.label(egui::RichText::new(EMPTY_LABEL).color(theme::color(GRUVBOX_DARK.text_muted)));
         });
-        return;
+        return None;
     }
 
     filter.refresh_columns(table, generation);
@@ -214,13 +289,16 @@ pub fn show(
     } else {
         0.0
     };
-    // Column starts are scroll-relative: `0` aligns the first column after the
-    // frozen gutter.
-    let mut starts = Vec::with_capacity(widths.len());
+    // Visible column starts are scroll-relative: `0` aligns the first visible
+    // column after the frozen gutter. Hidden columns take no width, so the
+    // neighbours collapse over the freed space.
+    let mut visible_starts = Vec::with_capacity(widths.len());
     let mut content_width = 0.0;
-    for width in &widths {
-        starts.push(content_width);
-        content_width += width;
+    for (index, width) in widths.iter().enumerate() {
+        if columns.is_visible(index) {
+            visible_starts.push(content_width);
+            content_width += width;
+        }
     }
     let total_width = frozen_left + content_width + theme::CHROME_INSET_X;
 
@@ -253,7 +331,7 @@ pub fn show(
         .unwrap_or(0.0);
     let column_target = navigate_columns(
         ui,
-        &starts,
+        &visible_starts,
         total_width,
         viewport_width,
         h_offset,
@@ -283,6 +361,9 @@ pub fn show(
         ui.set_min_width(total_width);
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let header_height = theme::CHROME_HEIGHT;
+        // Hide after the rows are drawn, so the header and body collapse on the
+        // same frame instead of the body racing one frame ahead.
+        let mut hidden = None;
 
         let header = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -290,6 +371,9 @@ pub fn show(
             let _ = ui
                 .allocate_exact_size(egui::vec2(frozen_left, header_height), egui::Sense::hover());
             for (index, name) in table.columns.iter().enumerate() {
+                if !columns.is_visible(index) {
+                    continue;
+                }
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(widths[index], header_height),
                     egui::Sense::click(),
@@ -299,20 +383,15 @@ pub fn show(
                     ui.painter()
                         .rect_filled(rect, 0.0, theme::color(GRUVBOX_DARK.border_subtle));
                 }
-                let color = theme::color(if filter.is_visible(index) {
-                    GRUVBOX_DARK.text_primary
-                } else {
-                    GRUVBOX_DARK.text_disabled
-                });
                 ui.painter().text(
                     egui::pos2(rect.left() + CELL_PAD_X, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     name,
                     font.clone(),
-                    color,
+                    theme::color(GRUVBOX_DARK.text_primary),
                 );
                 if response.clicked() {
-                    filter.toggle_column(index);
+                    hidden = Some(index);
                 }
             }
         });
@@ -322,7 +401,7 @@ pub fn show(
         ui.add_space(-spacing_y);
         let scroll_top = ui.cursor().top();
 
-        filter.refresh(table, generation);
+        filter.refresh(table, columns, generation);
         let matched = filter.matched();
         let viewport_height = ui.available_height();
         let page = ((viewport_height / row_step).floor() as usize).max(1);
@@ -414,17 +493,18 @@ pub fn show(
                 }
                 let mut left = rect.left() + frozen_left;
                 for (index, width) in widths.iter().enumerate() {
-                    if filter.is_visible(index) {
-                        let text = row.get(index).map_or("", String::as_str);
-                        if !text.is_empty() {
-                            ui.painter().text(
-                                egui::pos2(left + CELL_PAD_X, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                text,
-                                font.clone(),
-                                text_color,
-                            );
-                        }
+                    if !columns.is_visible(index) {
+                        continue;
+                    }
+                    let text = row.get(index).map_or("", String::as_str);
+                    if !text.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(left + CELL_PAD_X, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            text,
+                            font.clone(),
+                            text_color,
+                        );
                     }
                     left += width;
                 }
@@ -437,14 +517,92 @@ pub fn show(
             .data_mut(|data| data.insert_temp(scroll_id, rows_offset));
         scroll_offset = rows_offset;
         hovered = hovered_row;
-        (header_bottom, scroll_top, viewport_height, half_gap)
+        (header_bottom, scroll_top, viewport_height, half_gap, hidden)
     });
-    let (header_bottom, scroll_top, viewport_height, half_gap) = output.inner;
+    let (header_bottom, scroll_top, viewport_height, half_gap, hidden) = output.inner;
+
+    let panel_left = ui.max_rect().left();
+    let panel_right = ui.max_rect().right();
+
+    // Headers dissolve into the panel colour before the opaque eye strip, so a
+    // scrolled label never runs straight into the control. The gradient reaches
+    // full opacity exactly at the strip edge; the strip then continues the same
+    // `raised` colour, so no vertical seam is left between them.
+    let fade_right = panel_right - EYE_STRIP_WIDTH;
+    let fade_left = (fade_right - HEADER_FADE_WIDTH).max(panel_left);
+    paint_fade(
+        ui.painter(),
+        egui::Rect::from_min_max(
+            egui::pos2(fade_left, header_bottom - theme::CHROME_HEIGHT),
+            egui::pos2(fade_right, header_bottom),
+        ),
+        theme::color(GRUVBOX_DARK.raised),
+    );
+
+    // Floating column-visibility control: an opaque strip at the header row's
+    // right edge, painted after the scrolling headers so they pass under it.
+    let eye_strip = egui::Rect::from_min_max(
+        egui::pos2(
+            panel_right - EYE_STRIP_WIDTH,
+            header_bottom - theme::CHROME_HEIGHT,
+        ),
+        egui::pos2(panel_right, header_bottom),
+    );
+    let eye = ui
+        .interact(
+            eye_strip,
+            ui.make_persistent_id("vvv-table-columns"),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let eye_hover = egui::Rect::from_center_size(eye_strip.center(), egui::Vec2::splat(20.0));
+    let popup_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&eye));
+    let has_hidden = columns.visible().iter().any(|visible| !visible);
+    ui.painter()
+        .rect_filled(eye_strip, 0.0, theme::color(GRUVBOX_DARK.raised));
+    if eye.hovered() && !popup_open {
+        ui.painter().rect_filled(
+            eye_hover,
+            theme::ACCENT_RADIUS,
+            theme::color(GRUVBOX_DARK.border_subtle),
+        );
+    }
+    let icon_color = eye_color(popup_open, has_hidden);
+    crate::icons::eye(
+        ui.painter(),
+        egui::Rect::from_center_size(eye_strip.center(), egui::Vec2::splat(14.0)),
+        icon_color,
+    );
+    let frame = egui::Frame::NONE
+        .fill(theme::color(GRUVBOX_DARK.raised))
+        .stroke(egui::Stroke::new(
+            MENU_BORDER,
+            theme::color(GRUVBOX_DARK.border_subtle),
+        ))
+        .corner_radius(MENU_RADIUS)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 12,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(56),
+        })
+        .inner_margin(egui::Margin::ZERO);
+    let popup_action = egui::Popup::menu(&eye)
+        .align(egui::RectAlign::BOTTOM_END)
+        .anchor(egui::pos2(
+            panel_right - MENU_WINDOW_INSET,
+            eye_hover.bottom(),
+        ))
+        .gap(0.0)
+        .width(MENU_WIDTH)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(frame)
+        .show(|ui| columns_menu(ui, columns, &table.columns))
+        .and_then(|response| response.inner);
+    let action = hidden.map(TableAction::Hide).or(popup_action);
 
     // Frozen gutter: an opaque strip over the scrolled header and rows, with
     // row numbers painted from the shared vertical offset (editor behaviour).
-    let panel_left = ui.max_rect().left();
-    let panel_right = ui.max_rect().right();
     let matched = filter.matched();
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let first = (scroll_offset / row_step).floor().max(0.0) as usize;
@@ -521,6 +679,8 @@ pub fn show(
         .hline(ui.max_rect().x_range(), search_bottom, separator);
     ui.ctx()
         .data_mut(|data| data.insert_temp(hscroll_id, output.state.clamped_offset().x));
+
+    action
 }
 
 /// Zed-style search row: filled with the window surface, magnifier, borderless
@@ -579,7 +739,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
         crate::icons::close(
             row.painter(),
             clear_rect.shrink(3.0),
-            theme::color(GRUVBOX_DARK.text_muted),
+            theme::color(GRUVBOX_DARK.text_primary),
         );
         response.clicked()
     };
@@ -588,6 +748,140 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
     }
     row.add_space(4.0);
     (row_rect.bottom(), search)
+}
+
+/// Column-visibility dropdown: full-width Zed-style rows with a right-aligned
+/// check, then an edge-to-edge divider and a full-width `Show all` button.
+/// Returns the requested change for the caller to apply to the core.
+fn columns_menu(
+    ui: &mut egui::Ui,
+    columns: &TableColumns,
+    names: &[String],
+) -> Option<TableAction> {
+    let mut action = None;
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let text_color = theme::color(GRUVBOX_DARK.text_primary);
+    ui.set_width(MENU_CONTENT_WIDTH);
+    ui.spacing_mut().item_spacing.y = 0.0;
+
+    egui::ScrollArea::vertical()
+        .max_height(MENU_MAX_LIST_HEIGHT)
+        .content_margin(egui::Margin::ZERO)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_width(MENU_CONTENT_WIDTH);
+            ui.add_space(MENU_LIST_PAD_Y);
+            for (index, name) in names.iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(MENU_CONTENT_WIDTH, MENU_ROW_HEIGHT),
+                    egui::Sense::click(),
+                );
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.hovered() {
+                    ui.painter().rect_filled(
+                        rect.shrink2(egui::vec2(MENU_ROW_GUTTER_X, 0.0)),
+                        theme::ACCENT_RADIUS,
+                        theme::color(GRUVBOX_DARK.border_subtle),
+                    );
+                }
+                let text_left = rect.left() + MENU_ROW_INSET_X;
+                let text_right =
+                    rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE - MENU_CHECK_GAP;
+                let label = truncate_to_width(ui, name, &font, (text_right - text_left).max(0.0));
+                ui.painter().text(
+                    egui::pos2(text_left, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    font.clone(),
+                    text_color,
+                );
+                if columns.is_visible(index) {
+                    let center = egui::pos2(
+                        rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE * 0.5,
+                        rect.center().y,
+                    );
+                    crate::icons::check(
+                        ui.painter(),
+                        egui::Rect::from_center_size(center, egui::Vec2::splat(MENU_CHECK_SIZE)),
+                        theme::color(GRUVBOX_DARK.focus),
+                    );
+                }
+                if response.clicked() {
+                    action = Some(TableAction::Toggle(index));
+                }
+            }
+            ui.add_space(MENU_LIST_PAD_Y);
+        });
+
+    // The footer divider runs from edge to edge, then the padded button follows.
+    let divider_y = ui.cursor().top();
+    let left = ui.min_rect().left();
+    ui.painter().hline(
+        left..=(left + MENU_CONTENT_WIDTH),
+        divider_y,
+        egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.border_subtle)),
+    );
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(MENU_FOOTER_PAD, MENU_FOOTER_PAD))
+        .show(ui, |ui| {
+            let (rect, response) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), MENU_BUTTON_HEIGHT),
+                egui::Sense::click(),
+            );
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    theme::ACCENT_RADIUS,
+                    theme::color(GRUVBOX_DARK.border_subtle),
+                );
+            }
+            ui.painter().rect_stroke(
+                rect,
+                theme::ACCENT_RADIUS,
+                egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.border_subtle)),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Show all",
+                font,
+                text_color,
+            );
+            if response.clicked() {
+                action = Some(TableAction::ShowAll);
+            }
+        });
+    action
+}
+
+/// Longest prefix of `text` that fits `max_width` once an ellipsis is appended.
+fn truncate_to_width(ui: &egui::Ui, text: &str, font: &egui::FontId, max_width: f32) -> String {
+    let width = |candidate: &str| {
+        ui.painter()
+            .layout_no_wrap(candidate.to_owned(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    if width(text) <= max_width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        if width(&candidate) <= max_width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let mut truncated: String = chars[..low].iter().collect();
+    truncated.push('…');
+    truncated
 }
 
 /// Cell width: the widest text plus `pad` character cells.
@@ -727,26 +1021,492 @@ mod tests {
     #[test]
     fn empty_query_matches_every_row() {
         let filter = TableFilter::default();
-        assert!(filter.matches(&["a".to_string(), "b".to_string()]));
-        assert!(filter.matches(&[]));
+        let columns = TableColumns::default();
+        assert!(filter.matches(&["a".to_string(), "b".to_string()], &columns));
+        assert!(filter.matches(&[], &columns));
     }
 
     #[test]
     fn matches_is_case_insensitive_substring() {
         let mut filter = TableFilter::default();
         *filter.query_mut() = "AB".to_string();
-        assert!(filter.matches(&["xabz".to_string()]));
-        assert!(!filter.matches(&["xyz".to_string()]));
+        let columns = TableColumns::default();
+        assert!(filter.matches(&["xabz".to_string()], &columns));
+        assert!(!filter.matches(&["xyz".to_string()], &columns));
     }
 
     #[test]
-    fn toggle_column_flips_visibility() {
+    fn clicking_a_header_hides_the_column() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = two_column_table();
         let mut filter = TableFilter::default();
-        filter.set_column_count(2);
-        assert!(filter.is_visible(0));
-        filter.toggle_column(0);
-        assert!(!filter.is_visible(0));
-        assert!(filter.is_visible(1));
+        let mut state = TableState::default();
+        let pos = egui::pos2(10.0, theme::CHROME_HEIGHT + 15.0);
+
+        // The first frame registers the header rects for hit-testing.
+        frame(&ctx, &data, &mut filter, &mut state, vec![]);
+        frame(
+            &ctx,
+            &data,
+            &mut filter,
+            &mut state,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let action = frame(
+            &ctx,
+            &data,
+            &mut filter,
+            &mut state,
+            vec![pointer(pos, false)],
+        );
+
+        assert_eq!(action, Some(TableAction::Hide(0)));
+    }
+
+    fn wide_table() -> TableData {
+        TableData::new(
+            (0..30).map(|index| format!("col{index}")).collect(),
+            vec![(0..30).map(|index| index.to_string()).collect()],
+            Some(0),
+            vec![1],
+        )
+    }
+
+    #[test]
+    fn clicking_the_eye_does_not_hide_a_column_under_it() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = wide_table();
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        // The header row is wide enough that a cell sits under the eye strip.
+        let pos = egui::pos2(590.0, theme::CHROME_HEIGHT + 15.0);
+
+        frame(&ctx, &data, &mut filter, &mut state, vec![]);
+        frame(
+            &ctx,
+            &data,
+            &mut filter,
+            &mut state,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let action = frame(
+            &ctx,
+            &data,
+            &mut filter,
+            &mut state,
+            vec![pointer(pos, false)],
+        );
+
+        assert_eq!(action, None, "the eye covers the header it floats over");
+    }
+
+    fn positions_for(
+        ctx: &egui::Context,
+        data: &TableData,
+        filter: &mut TableFilter,
+        columns: &TableColumns,
+        state: &mut TableState,
+    ) -> Vec<(f32, f32, String)> {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            show(ui, data, 0, filter, columns, state, TableView::default());
+        });
+        output.textures_delta.clear();
+        label_positions(&output)
+    }
+
+    #[test]
+    fn hidden_columns_collapse_their_space() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = table(3);
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let mut columns = TableColumns::all_visible(data.columns.len());
+        let left = |positions: &[(f32, f32, String)], label: &str| -> f32 {
+            positions
+                .iter()
+                .find(|(_, _, text)| text == label)
+                .map_or_else(|| panic!("{label} not rendered"), |(left, _, _)| *left)
+        };
+
+        let before = positions_for(&ctx, &data, &mut filter, &columns, &mut state);
+        let (x, y) = (left(&before, "x"), left(&before, "y"));
+        columns.hide(0);
+        let after = positions_for(&ctx, &data, &mut filter, &columns, &mut state);
+
+        assert!(
+            !after.iter().any(|(_, _, text)| text == "x"),
+            "a hidden header is not drawn"
+        );
+        assert_eq!(left(&after, "y"), x, "the neighbour takes x's place");
+        assert!(
+            ((left(&after, "z") - left(&after, "y")) - (y - x)).abs() < 0.5,
+            "z keeps its width and moves up one slot"
+        );
+        assert!(
+            (left(&after, "v0") - left(&after, "z")).abs() < 0.5,
+            "body cells follow the collapsed header"
+        );
+    }
+
+    fn columns_menu_frame(
+        ctx: &egui::Context,
+        columns: &TableColumns,
+        names: &[String],
+        events: Vec<egui::Event>,
+    ) -> (egui::FullOutput, Option<TableAction>) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(300.0, 300.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut action = None;
+        let mut output = ctx.run_ui(raw, |ui| {
+            action = columns_menu(ui, columns, names);
+        });
+        output.textures_delta.clear();
+        (output, action)
+    }
+
+    #[test]
+    fn dropdown_lists_every_column_and_toggles_it() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let mut columns = TableColumns::all_visible(names.len());
+        columns.hide(1);
+
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let text = rendered_text(&output);
+        for expected in ["alpha", "beta", "Show all"] {
+            assert!(text.contains(expected), "{expected} missing: {text:?}");
+        }
+
+        // Click the first row's checkbox.
+        let pos = egui::pos2(10.0, 10.0);
+        columns_menu_frame(
+            &ctx,
+            &columns,
+            &names,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let (_, action) = columns_menu_frame(&ctx, &columns, &names, vec![pointer(pos, false)]);
+        assert_eq!(action, Some(TableAction::Toggle(0)));
+        if let Some(TableAction::Toggle(index)) = action {
+            columns.toggle(index);
+        }
+        assert!(!columns.is_visible(0), "the row hid the first column");
+        assert!(!columns.is_visible(1), "other rows are untouched");
+    }
+
+    fn walk_shapes(shape: &egui::Shape, visit: &mut dyn FnMut(&egui::Shape)) {
+        visit(shape);
+        if let egui::Shape::Vec(inner) = shape {
+            for shape in inner {
+                walk_shapes(shape, visit);
+            }
+        }
+    }
+
+    fn text_rects(output: &egui::FullOutput) -> Vec<(egui::Rect, String)> {
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::Text(text) = shape {
+                    out.push((
+                        egui::Rect::from_min_size(text.pos, text.galley.size()),
+                        text.galley.text().to_owned(),
+                    ));
+                }
+            });
+        }
+        out
+    }
+
+    fn count_rects_narrower_than(output: &egui::FullOutput, width: f32) -> usize {
+        let mut count = 0;
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::Rect(rect) = shape
+                    && rect.rect.width() < width
+                {
+                    count += 1;
+                }
+            });
+        }
+        count
+    }
+
+    fn count_segments(output: &egui::FullOutput, color: egui::Color32) -> usize {
+        let mut count = 0;
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::LineSegment { stroke, .. } = shape
+                    && stroke.color == color
+                {
+                    count += 1;
+                }
+            });
+        }
+        count
+    }
+
+    fn rects(output: &egui::FullOutput) -> Vec<egui::Rect> {
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::Rect(rect) = shape {
+                    out.push(rect.rect);
+                }
+            });
+        }
+        out
+    }
+
+    fn divider_y(output: &egui::FullOutput) -> Option<f32> {
+        let color = theme::color(GRUVBOX_DARK.border_subtle);
+        let mut y = None;
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::LineSegment { points, stroke } = shape
+                    && stroke.color == color
+                    && (points[0].y - points[1].y).abs() < 0.1
+                {
+                    y = Some(points[0].y);
+                }
+            });
+        }
+        y
+    }
+
+    #[test]
+    fn list_padding_sits_inside_the_scroll_content() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let first_top = text_rects(&output)
+            .into_iter()
+            .find(|(_, label)| label == "alpha")
+            .expect("first row not rendered")
+            .0
+            .top();
+        assert!(
+            first_top >= MENU_LIST_PAD_Y - 0.5,
+            "the first row must sit below the inner top padding"
+        );
+        let expected = MENU_LIST_PAD_Y + names.len() as f32 * MENU_ROW_HEIGHT + MENU_LIST_PAD_Y;
+        let divider = divider_y(&output).expect("footer divider not drawn");
+        assert!(
+            (divider - expected).abs() < 0.5,
+            "bottom padding must be inside the scroll content before the divider"
+        );
+    }
+
+    #[test]
+    fn row_hover_plate_is_inset_from_the_menu_edges() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let (output, _) = columns_menu_frame(
+            &ctx,
+            &columns,
+            &names,
+            vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
+        );
+        let expected_width = MENU_CONTENT_WIDTH - 2.0 * MENU_ROW_GUTTER_X;
+        assert!(
+            rects(&output).iter().any(|rect| {
+                (rect.width() - expected_width).abs() < 0.5
+                    && (rect.left() - MENU_ROW_GUTTER_X).abs() < 0.5
+            }),
+            "hover plate must lift off both side edges"
+        );
+    }
+
+    #[test]
+    fn eye_colour_tracks_open_and_hidden_state() {
+        assert_eq!(
+            eye_color(true, true),
+            theme::color(GRUVBOX_DARK.focus),
+            "an open menu wins over the hidden-column marker"
+        );
+        assert_eq!(eye_color(true, false), theme::color(GRUVBOX_DARK.focus));
+        assert_eq!(
+            eye_color(false, true),
+            theme::color(GRUVBOX_DARK.warn),
+            "hidden columns use the changed-state colour"
+        );
+        assert_eq!(
+            eye_color(false, false),
+            theme::color(GRUVBOX_DARK.text_primary),
+            "an idle eye matches the primary text"
+        );
+    }
+
+    #[test]
+    fn columns_menu_has_a_fixed_202_px_width() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(300.0, 300.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut content_width = 0.0;
+        let mut output = ctx.run_ui(raw, |ui| {
+            columns_menu(ui, &columns, &names);
+            content_width = ui.min_rect().width();
+        });
+        output.textures_delta.clear();
+        assert_eq!(content_width, MENU_CONTENT_WIDTH);
+        assert_eq!(MENU_WIDTH, 202.0, "200 content plus two 1 px borders");
+    }
+
+    #[test]
+    fn check_is_drawn_only_for_visible_columns() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()];
+        let mut columns = TableColumns::all_visible(names.len());
+        columns.hide(1);
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let check_segments = count_segments(&output, theme::color(GRUVBOX_DARK.focus));
+        assert_eq!(
+            check_segments,
+            2 * 2,
+            "one two-segment check per visible column, none for the hidden one"
+        );
+    }
+
+    #[test]
+    fn rows_have_no_standard_checkbox() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        assert_eq!(
+            count_rects_narrower_than(&output, 30.0),
+            0,
+            "a stock checkbox would paint a small square"
+        );
+    }
+
+    #[test]
+    fn clicking_anywhere_in_a_row_toggles_it() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let pos = egui::pos2(100.0, 10.0);
+        columns_menu_frame(&ctx, &columns, &names, vec![]);
+        columns_menu_frame(
+            &ctx,
+            &columns,
+            &names,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let (_, action) = columns_menu_frame(&ctx, &columns, &names, vec![pointer(pos, false)]);
+        assert_eq!(action, Some(TableAction::Toggle(0)));
+    }
+
+    #[test]
+    fn long_column_name_is_truncated_with_an_ellipsis() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let long = "a".repeat(80);
+        let names = vec![long.clone()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let text = rendered_text(&output);
+        assert!(text.contains('…'), "truncation marker missing: {text:?}");
+        assert!(!text.contains(&long), "the full name must not fit");
+        let max = MENU_CONTENT_WIDTH
+            - MENU_ROW_INSET_X
+            - MENU_CHECK_INSET_X
+            - MENU_CHECK_SIZE
+            - MENU_CHECK_GAP;
+        let truncated = text_rects(&output)
+            .into_iter()
+            .find(|(_, label)| label.contains('…'))
+            .expect("truncated label not rendered");
+        assert!(truncated.0.width() <= max + 0.5);
+    }
+
+    #[test]
+    fn show_all_click_returns_show_all() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let pos = text_rects(&output)
+            .into_iter()
+            .find(|(_, label)| label == "Show all")
+            .expect("footer button not rendered")
+            .0
+            .center();
+        columns_menu_frame(
+            &ctx,
+            &columns,
+            &names,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let (_, action) = columns_menu_frame(&ctx, &columns, &names, vec![pointer(pos, false)]);
+        assert_eq!(action, Some(TableAction::ShowAll));
+    }
+
+    #[test]
+    fn row_hover_does_not_move_content() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (plain, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let (hovered, _) = columns_menu_frame(
+            &ctx,
+            &columns,
+            &names,
+            vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
+        );
+        assert_eq!(text_rects(&plain), text_rects(&hovered));
+    }
+
+    #[test]
+    fn columns_menu_render_smoke_draws_names_and_footer() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let text = rendered_text(&output);
+        for expected in ["alpha", "beta", "Show all"] {
+            assert!(text.contains(expected), "{expected} missing: {text:?}");
+        }
+        assert!(
+            !text.contains("Second use"),
+            "ScrollArea id clash: {text:?}"
+        );
     }
 
     fn two_column_table() -> TableData {
@@ -809,6 +1569,7 @@ mod tests {
         let data = two_column_table();
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -817,7 +1578,15 @@ mod tests {
             ..egui::RawInput::default()
         };
         let mut output = ctx.run_ui(raw, |ui| {
-            show(ui, &data, 0, &mut filter, &mut state, TableView::default());
+            show(
+                ui,
+                &data,
+                0,
+                &mut filter,
+                &columns,
+                &mut state,
+                TableView::default(),
+            );
         });
         output.textures_delta.clear();
         let positions = label_positions(&output);
@@ -849,6 +1618,7 @@ mod tests {
         let data = two_column_table();
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -862,6 +1632,7 @@ mod tests {
                 &data,
                 0,
                 &mut filter,
+                &columns,
                 &mut state,
                 TableView {
                     numbers: true,
@@ -929,22 +1700,47 @@ mod tests {
     fn refresh_recomputes_on_query_change() {
         let data = table(3);
         let mut filter = TableFilter::default();
-        filter.refresh(&data, 0);
+        let columns = TableColumns::all_visible(data.columns.len());
+        filter.refresh(&data, &columns, 0);
         assert_eq!(filter.matched(), [0usize, 1, 2]);
 
         *filter.query_mut() = "v1".to_string();
-        filter.refresh(&data, 0);
+        filter.refresh(&data, &columns, 0);
         assert_eq!(filter.matched(), [1usize]);
     }
 
     #[test]
     fn refresh_recomputes_on_generation_change() {
         let mut filter = TableFilter::default();
-        filter.refresh(&table(2), 1);
+        let columns = TableColumns::default();
+        filter.refresh(&table(2), &columns, 1);
         assert_eq!(filter.matched(), [0usize, 1]);
 
-        filter.refresh(&table(1), 2);
+        filter.refresh(&table(1), &columns, 2);
         assert_eq!(filter.matched(), [0usize]);
+    }
+
+    #[test]
+    fn search_ignores_hidden_columns() {
+        let data = two_column_table();
+        let mut filter = TableFilter::default();
+        let mut columns = TableColumns::all_visible(data.columns.len());
+        *filter.query_mut() = "111".to_string();
+        filter.refresh(&data, &columns, 0);
+        assert_eq!(filter.matched(), [0], "beta matches while visible");
+
+        columns.hide(1);
+        filter.refresh(&data, &columns, 0);
+        assert!(filter.matched().is_empty(), "hidden cells are not searched");
+
+        *filter.query_mut() = "aaaa".to_string();
+        filter.refresh(&data, &columns, 0);
+        assert_eq!(filter.matched(), [1], "visible columns still match");
+
+        columns.show_all();
+        *filter.query_mut() = "111".to_string();
+        filter.refresh(&data, &columns, 0);
+        assert_eq!(filter.matched(), [0], "showing a column re-runs the search");
     }
 
     fn key(key: egui::Key) -> egui::Event {
@@ -957,13 +1753,22 @@ mod tests {
         }
     }
 
+    fn pointer(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     fn frame(
         ctx: &egui::Context,
         data: &TableData,
         filter: &mut TableFilter,
         state: &mut TableState,
         events: Vec<egui::Event>,
-    ) {
+    ) -> Option<TableAction> {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -972,12 +1777,15 @@ mod tests {
             events,
             ..egui::RawInput::default()
         };
+        let columns = TableColumns::all_visible(data.columns.len());
+        let mut action = None;
         let mut output = ctx.run_ui(raw, |ui| {
-            show(
+            action = show(
                 ui,
                 data,
                 0,
                 filter,
+                &columns,
                 state,
                 TableView {
                     keys: true,
@@ -986,6 +1794,7 @@ mod tests {
             );
         });
         output.textures_delta.clear();
+        action
     }
 
     #[test]
@@ -1107,6 +1916,7 @@ mod tests {
         let data = table(10);
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1120,6 +1930,7 @@ mod tests {
                 &data,
                 0,
                 &mut filter,
+                &columns,
                 &mut state,
                 TableView {
                     keys: true,
@@ -1145,6 +1956,7 @@ mod tests {
         let data = table(100_000);
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1158,6 +1970,7 @@ mod tests {
                 &data,
                 0,
                 &mut filter,
+                &columns,
                 &mut state,
                 TableView {
                     keys: true,

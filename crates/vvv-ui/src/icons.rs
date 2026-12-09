@@ -37,6 +37,37 @@ pub fn search(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     );
 }
 
+/// Lucide "eye": a lens outline with a pupil.
+pub fn eye(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let scale = rect.width() / 16.0;
+    let stroke = stroke(scale, color);
+    // Two cubic half-lens curves through the eye corners at `(1.375, 8)` and
+    // `(14.625, 8)`; the controls mirror the Lucide 24px arcs.
+    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        [
+            point(rect, scale, 1.375, 8.0),
+            point(rect, scale, 4.2, 2.1),
+            point(rect, scale, 11.8, 2.1),
+            point(rect, scale, 14.625, 8.0),
+        ],
+        false,
+        egui::Color32::TRANSPARENT,
+        stroke,
+    ));
+    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        [
+            point(rect, scale, 14.625, 8.0),
+            point(rect, scale, 11.8, 13.9),
+            point(rect, scale, 4.2, 13.9),
+            point(rect, scale, 1.375, 8.0),
+        ],
+        false,
+        egui::Color32::TRANSPARENT,
+        stroke,
+    ));
+    painter.circle_stroke(point(rect, scale, 8.0, 8.0), 2.0 * scale, stroke);
+}
+
 /// Lucide "x": two crossing strokes.
 pub fn close(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let scale = rect.width() / 16.0;
@@ -52,6 +83,26 @@ pub fn close(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
         [
             point(rect, scale, 11.294, 4.5),
             point(rect, scale, 4.705_81, 11.5),
+        ],
+        stroke,
+    );
+}
+
+/// Lucide "check": a two-segment tick.
+pub fn check(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let scale = rect.width() / 16.0;
+    let stroke = stroke(scale, color);
+    painter.line_segment(
+        [
+            point(rect, scale, 4.625, 8.981_21),
+            point(rect, scale, 7.034_02, 10.771_4),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            point(rect, scale, 7.034_02, 10.771_4),
+            point(rect, scale, 11.343_7, 4.759_89),
         ],
         stroke,
     );

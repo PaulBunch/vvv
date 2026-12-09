@@ -15,7 +15,7 @@ pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
 };
-pub use table::TableData;
+pub use table::{TableColumns, TableData};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -386,6 +386,7 @@ pub struct CoreState {
     pub(crate) profile_store: Option<PathBuf>,
     pub(crate) data: Option<Dataset>,
     pub(crate) table: TableData,
+    pub(crate) columns: TableColumns,
     pub(crate) viewport: Viewport,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
@@ -420,6 +421,18 @@ impl CoreState {
     #[must_use]
     pub fn table(&self) -> &TableData {
         &self.table
+    }
+
+    /// Per-column visibility for the data-table panel.
+    #[must_use]
+    pub fn table_columns(&self) -> &TableColumns {
+        &self.columns
+    }
+
+    /// Mutable column visibility (header clicks and the column menu).
+    #[must_use]
+    pub fn table_columns_mut(&mut self) -> &mut TableColumns {
+        &mut self.columns
     }
 
     /// Whether the data-table side panel is shown.

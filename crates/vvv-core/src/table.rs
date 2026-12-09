@@ -51,3 +51,88 @@ impl TableData {
         self.x == Some(column) || self.series.contains(&column)
     }
 }
+
+/// Per-column visibility for the data-table panel (`true` = shown).
+///
+/// Visibility is core state so the `table hide=` command, the in-GUI column
+/// menu and future MCP calls all change the same thing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TableColumns {
+    visible: Vec<bool>,
+}
+
+impl TableColumns {
+    /// All `count` columns visible (the state of a freshly opened dataset).
+    #[must_use]
+    pub fn all_visible(count: usize) -> Self {
+        Self {
+            visible: vec![true; count],
+        }
+    }
+
+    /// Whether `column` is shown; columns past the known count default to shown.
+    #[must_use]
+    pub fn is_visible(&self, column: usize) -> bool {
+        self.visible.get(column).copied().unwrap_or(true)
+    }
+
+    /// Visibility mask in column order.
+    #[must_use]
+    pub fn visible(&self) -> &[bool] {
+        &self.visible
+    }
+
+    /// Hides one column.
+    pub fn hide(&mut self, column: usize) {
+        if let Some(visible) = self.visible.get_mut(column) {
+            *visible = false;
+        }
+    }
+
+    /// Toggles one column.
+    pub fn toggle(&mut self, column: usize) {
+        if let Some(visible) = self.visible.get_mut(column) {
+            *visible = !*visible;
+        }
+    }
+
+    /// Shows every column.
+    pub fn show_all(&mut self) {
+        self.visible.fill(true);
+    }
+
+    /// Replaces the hidden set: every column visible except `hidden`.
+    pub fn set_hidden(&mut self, hidden: &[usize]) {
+        self.show_all();
+        for &column in hidden {
+            self.hide(column);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_hidden_replaces_the_hidden_set() {
+        let mut columns = TableColumns::all_visible(3);
+        columns.set_hidden(&[1]);
+        assert_eq!(columns.visible(), [true, false, true]);
+        columns.set_hidden(&[]);
+        assert_eq!(columns.visible(), [true, true, true]);
+        columns.set_hidden(&[0, 2]);
+        assert_eq!(columns.visible(), [false, true, false]);
+    }
+
+    #[test]
+    fn toggle_and_show_all_flip_the_mask() {
+        let mut columns = TableColumns::all_visible(2);
+        columns.toggle(0);
+        assert!(!columns.is_visible(0));
+        assert!(columns.is_visible(1));
+        columns.show_all();
+        assert!((0..2).all(|column| columns.is_visible(column)));
+        assert!(columns.is_visible(9), "unknown columns default to shown");
+    }
+}
