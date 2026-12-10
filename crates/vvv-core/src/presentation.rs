@@ -273,7 +273,8 @@ impl<'de> Deserialize<'de> for YAxis {
 pub struct ChartStyle {
     /// Ticks and labels on every axis; `None` keeps per-axis defaults.
     pub axis_visible: Option<bool>,
-    /// Axis line on every axis, independent of ticks, labels and grid.
+    /// Axis line on every axis, independent of ticks, labels and grid;
+    /// `None` keeps the line hidden.
     pub axis_line_visible: Option<bool>,
     /// Grid lines on every axis; `None` follows the axis kind.
     pub grid: Option<bool>,

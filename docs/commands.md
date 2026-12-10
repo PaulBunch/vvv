@@ -168,7 +168,7 @@ Chart-level options:
 | `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
 | `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
 
-`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including an otherwise auto-hidden unused side. The axis line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does not reset it.
+`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does not reset it.
 
 Series-level options:
 

@@ -57,7 +57,7 @@ pub struct Palette {
     pub selection: Rgba,
     /// Chart grid.
     pub grid: Rgba,
-    /// Reserved axis-line colour; Stage 1 hides the line.
+    /// Axis line colour (`line_visible` controls whether it is drawn).
     pub axis_line: Rgba,
     /// Crosshair lines.
     pub crosshair: Rgba,
@@ -142,8 +142,9 @@ impl Palette {
             // Axis labels are data-adjacent; keep them readable but muted.
             text: self.text_muted,
             grid: self.grid,
-            // Stage 1 draws only the grid; the axis lines are hidden.
-            axis_line: self.canvas,
+            // The axis line follows `line_visible`; use the structural token so
+            // `chart axis-line=1` is visible on the chart plane.
+            axis_line: self.axis_line,
             up: self.up,
             down: self.down,
             up_wick: self.up,
@@ -157,5 +158,17 @@ impl Palette {
             axis_padding: Css(6.0),
             line: self.series[0],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chart_theme_uses_a_visible_axis_line_colour() {
+        let theme = GRUVBOX_DARK.chart_theme();
+        assert_eq!(theme.axis_line, GRUVBOX_DARK.axis_line);
+        assert_ne!(theme.axis_line, GRUVBOX_DARK.canvas);
     }
 }

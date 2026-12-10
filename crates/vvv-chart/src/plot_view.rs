@@ -387,7 +387,7 @@ fn axis_options(series: &Series, style: ChartStyle) -> AxisOptions {
         _ => AxisOptions::linear(),
     };
     options.visible = style.axis_visible.unwrap_or(options.visible);
-    options.line_visible = style.axis_line_visible.unwrap_or(options.visible);
+    options.line_visible = style.axis_line_visible.unwrap_or(false);
     options.grid = style
         .grid
         .unwrap_or(series.axis_kind() != AxisKind::Categorical);
@@ -413,7 +413,7 @@ fn y_axis_options(log: bool, used: bool, style: ChartStyle) -> AxisOptions {
         AxisOptions::linear()
     };
     options.visible = style.axis_visible.unwrap_or(used);
-    options.line_visible = style.axis_line_visible.unwrap_or(options.visible);
+    options.line_visible = style.axis_line_visible.unwrap_or(false);
     options.grid = style.grid.unwrap_or(true);
     options
 }
@@ -740,7 +740,29 @@ mod tests {
         view.set_data_styled(&data, 1, 2, style)?;
         let left = view.plot().axis(AxisId::Left);
         assert!(left.visible);
-        assert!(left.line_visible);
+        assert!(!left.line_visible, "axis lines stay hidden under auto");
+        Ok(())
+    }
+
+    #[test]
+    fn auto_keeps_axis_lines_hidden() -> TestResult {
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        for id in [AxisId::X, AxisId::Right] {
+            let axis = view.plot().axis(id);
+            assert!(axis.visible, "{id:?} labels");
+            assert!(!axis.line_visible, "{id:?} line is hidden by default");
+        }
+
+        let style = ChartStyle {
+            axis_line_visible: Some(true),
+            ..ChartStyle::default()
+        };
+        view.set_data_styled(&data, 1, 2, style)?;
+        for id in [AxisId::X, AxisId::Right] {
+            assert!(view.plot().axis(id).line_visible, "{id:?} line shown");
+        }
         Ok(())
     }
 
