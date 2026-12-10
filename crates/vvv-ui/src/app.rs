@@ -384,10 +384,11 @@ impl VvvApp {
     }
 
     fn table_panel(&mut self, ui: &mut egui::Ui) {
-        let table = self.core.table();
-        let columns = self.core.table_columns();
-        let has_data = !table.rows.is_empty();
         let generation = self.core.data_generation();
+        let numbers = self.core.row_numbers();
+        let pad = self.core.table_pad();
+        let (table, columns, query) = self.core.table_panel_parts();
+        let has_data = !table.rows.is_empty();
 
         let panel = egui::Panel::right("vvv-table")
             // Full-bleed content: the rows clip at the window edge, and the
@@ -426,13 +427,14 @@ impl VvvApp {
             let content = ui.max_rect();
             let view = crate::table::TableView {
                 keys: !self.prompt.is_active() && self.table_state.focused,
-                numbers: self.core.row_numbers(),
-                pad: self.core.table_pad(),
+                numbers,
+                pad,
             };
             action = crate::table::show(
                 ui,
                 table,
                 generation,
+                query,
                 &mut self.table_filter,
                 columns,
                 &mut self.table_state,
@@ -1368,7 +1370,12 @@ fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<String> {
     if table.rows.is_empty() {
         return None;
     }
-    filter.refresh(table, core.table_columns(), core.data_generation());
+    filter.refresh(
+        core.table_search(),
+        table,
+        core.table_columns(),
+        core.data_generation(),
+    );
     Some(format!(
         "{}/{} rows",
         filter.matched().len(),
@@ -1613,7 +1620,7 @@ mod tests {
             Some(format!("{total}/{total} rows"))
         );
 
-        *filter.query_mut() = "no-such-cell".to_string();
+        core.set_table_search("no-such-cell");
         assert_eq!(
             table_rows(&core, &mut filter),
             Some(format!("0/{total} rows"))

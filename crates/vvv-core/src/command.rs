@@ -167,8 +167,8 @@ pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [numbers=<bool>] [pad=<n>] [hide=<columns>]",
-        summary: "Toggle the data-table side panel; `numbers=`, `pad=`, `hide=` (names or 1-based numbers; empty shows all).",
+        syntax: "table [numbers=<bool>] [pad=<n>] [hide=<columns>] [search=<text>]",
+        summary: "Toggle the data-table panel; `numbers=`, `pad=`, `hide=`, `search=` (empty clears).",
         category: Category::Control,
     },
     CommandSpec {
@@ -631,6 +631,7 @@ impl CoreState {
         self.data = Some(dataset);
         self.table = table;
         self.columns = TableColumns::all_visible(self.table.columns.len());
+        self.table_search.clear();
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.viewport = fitted(range);
@@ -958,11 +959,12 @@ impl CoreState {
         }
     }
 
-    /// Toggles the data-table side panel; `numbers=` and `pad=` set its
-    /// options and `hide=` replaces the hidden-column set (bare options imply
-    /// the panel is shown).
+    /// Toggles the data-table side panel; `numbers=`, `pad=` and `search=` set
+    /// its options and `hide=` replaces the hidden-column set (bare options
+    /// imply the panel is shown).
     fn command_table(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        const HINT: &str = "options are key=value, e.g. `table numbers=true pad=3 hide=time`";
+        const HINT: &str =
+            "options are key=value, e.g. `table numbers=true pad=3 hide=time search=open`";
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "table: unexpected argument(s) `{}`; {HINT}",
@@ -983,6 +985,7 @@ impl CoreState {
         let mut numbers = None;
         let mut pad = None;
         let mut hide = None;
+        let mut search = None;
         for (key, value) in &command.options {
             match key.as_str() {
                 "numbers" => numbers = Some(parse_option_bool("table", "numbers", value)?),
@@ -1006,6 +1009,7 @@ impl CoreState {
                     }
                     hide = Some(resolve_hidden_columns(&self.table.columns, value)?);
                 }
+                "search" => search = Some(value.clone()),
                 other => {
                     return Err(CommandError::execution(format!(
                         "table: unknown option `{other}`; {HINT}"
@@ -1038,6 +1042,14 @@ impl CoreState {
                     .map(|&index| self.table.columns[index].as_str())
                     .collect();
                 message.push(format!("hidden {}", names.join(",")));
+            }
+        }
+        if let Some(query) = search {
+            self.set_table_search(&query);
+            if query.is_empty() {
+                message.push("search cleared".to_string());
+            } else {
+                message.push(format!("search `{query}`"));
             }
         }
         Ok(CommandOutput::new(message.join(", ")))
@@ -1975,6 +1987,56 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&dataset);
+        Ok(())
+    }
+
+    #[test]
+    fn table_search_sets_and_clears_the_query() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("simple.csv")))?;
+        assert_eq!(state.table_search(), "");
+
+        let set = state.execute("table search=open")?;
+        assert!(state.show_table());
+        assert_eq!(set.message, "search `open`");
+        assert_eq!(state.table_search(), "open");
+
+        let words = state.execute("table search=\"open high\"")?;
+        assert_eq!(words.message, "search `open high`");
+        assert_eq!(state.table_search(), "open high");
+
+        let cleared = state.execute("table search=")?;
+        assert_eq!(cleared.message, "search cleared");
+        assert_eq!(state.table_search(), "");
+        assert!(state.show_table());
+        Ok(())
+    }
+
+    #[test]
+    fn table_search_is_independent_of_column_visibility() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("simple.csv")))?;
+
+        state.execute("table hide=y")?;
+        assert_eq!(state.table_search(), "");
+
+        state.execute("table search=hello")?;
+        assert_eq!(state.table_columns().visible(), [true, false]);
+
+        state.execute("table hide=1")?;
+        assert_eq!(state.table_search(), "hello");
+        assert_eq!(state.table_columns().visible(), [false, true]);
+        Ok(())
+    }
+
+    #[test]
+    fn open_clears_the_table_search() -> TestResult {
+        let mut state = CoreState::new();
+        let path = open_command(&fixture("simple.csv"));
+        state.execute(&path)?;
+        state.execute("table search=hello")?;
+        state.execute(&path)?;
+        assert_eq!(state.table_search(), "");
         Ok(())
     }
 

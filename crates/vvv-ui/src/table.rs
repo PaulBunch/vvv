@@ -81,11 +81,11 @@ pub enum TableAction {
     ToggleNumbers,
 }
 
-/// Pure search state for the table; column visibility lives in the core so the
-/// `table hide=` command and the GUI menu share one state.
+/// Pure search cache for the table; the query string itself and column
+/// visibility live in the core so `table search=` / `table hide=` and the GUI
+/// share one state.
 #[derive(Debug, Clone, Default)]
 pub struct TableFilter {
-    query: String,
     matched: Vec<usize>,
     matched_query: String,
     matched_generation: Option<u64>,
@@ -97,26 +97,14 @@ pub struct TableFilter {
 }
 
 impl TableFilter {
-    /// The current search substring.
-    #[must_use]
-    pub fn query(&self) -> &str {
-        &self.query
-    }
-
-    /// Mutable access for the `egui` search box.
-    #[must_use]
-    pub fn query_mut(&mut self) -> &mut String {
-        &mut self.query
-    }
-
-    /// Whether `row` matches the query: an empty query matches every row,
+    /// Whether `row` matches `query`: an empty query matches every row,
     /// otherwise any visible cell containing the substring (case-insensitive).
     #[must_use]
-    pub fn matches(&self, row: &[String], columns: &TableColumns) -> bool {
-        if self.query.is_empty() {
+    pub fn matches(&self, query: &str, row: &[String], columns: &TableColumns) -> bool {
+        if query.is_empty() {
             return true;
         }
-        let needle: Vec<char> = self.query.chars().flat_map(char::to_lowercase).collect();
+        let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         row.iter()
             .enumerate()
             .any(|(column, cell)| columns.is_visible(column) && contains_ci(cell, &needle))
@@ -124,16 +112,22 @@ impl TableFilter {
 
     /// Recomputes the cached matched indices when the query, data or column
     /// visibility changed.
-    pub fn refresh(&mut self, table: &TableData, columns: &TableColumns, generation: u64) {
+    pub fn refresh(
+        &mut self,
+        query: &str,
+        table: &TableData,
+        columns: &TableColumns,
+        generation: u64,
+    ) {
         if self.matched_generation != Some(generation)
-            || self.matched_query != self.query
+            || self.matched_query != query
             || self.matched_visible != columns.visible()
         {
             self.matched = (0..table.rows.len())
-                .filter(|&index| self.matches(&table.rows[index], columns))
+                .filter(|&index| self.matches(query, &table.rows[index], columns))
                 .collect();
             self.matched_generation = Some(generation);
-            self.matched_query.clone_from(&self.query);
+            self.matched_query = query.to_string();
             self.matched_visible = columns.visible().to_vec();
         }
     }
@@ -142,11 +136,6 @@ impl TableFilter {
     #[must_use]
     pub fn matched(&self) -> &[usize] {
         &self.matched
-    }
-
-    /// Clears the search query (the clear button).
-    pub fn clear_query(&mut self) {
-        self.query.clear();
     }
 
     /// Recomputes the column character widths and numeric flags only when the
@@ -262,10 +251,12 @@ fn paint_fade(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
 /// only when a new dataset, query or column visibility changes. Returns the
 /// visibility change the user requested, if any; the caller applies it to the
 /// core after the frame so the header and body collapse on the same frame.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     table: &TableData,
     generation: u64,
+    query: &mut String,
     filter: &mut TableFilter,
     columns: &TableColumns,
     state: &mut TableState,
@@ -330,7 +321,7 @@ pub fn show(
     let spacing_y = ui.spacing().item_spacing.y;
     let row_step = row_height + spacing_y;
 
-    let (search_bottom, search) = search_row(ui, filter);
+    let (search_bottom, search) = search_row(ui, query);
     if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
         // Tab toggles between the search field and row navigation.
         state.search_focus = !state.search_focus;
@@ -426,7 +417,7 @@ pub fn show(
         ui.add_space(-spacing_y);
         let scroll_top = ui.cursor().top();
 
-        filter.refresh(table, columns, generation);
+        filter.refresh(query.as_str(), table, columns, generation);
         let matched = filter.matched();
         let viewport_height = ui.available_height();
         let page = ((viewport_height / row_step).floor() as usize).max(1);
@@ -731,7 +722,7 @@ pub fn show(
 /// Zed-style search row: filled with the window surface, magnifier, borderless
 /// input and a clear button that appears only when there is a query. Returns
 /// the row's bottom edge and the input response (for focus handling).
-fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Response) {
+fn search_row(ui: &mut egui::Ui, query: &mut String) -> (f32, egui::Response) {
     let row_rect = ui
         .allocate_exact_size(
             egui::vec2(ui.available_width(), theme::CHROME_HEIGHT),
@@ -760,7 +751,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
     let gap = 20.0;
     let input_width = (row.available_width() - gap - clear_width - 4.0).max(40.0);
     let search = row.add(
-        egui::TextEdit::singleline(filter.query_mut())
+        egui::TextEdit::singleline(query)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .align(egui::Align2::LEFT_CENTER)
@@ -772,7 +763,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
         egui::vec2(clear_width, CLEAR_HOVER_SIZE),
         egui::Sense::click(),
     );
-    let cleared = if filter.query().is_empty() {
+    let cleared = if query.is_empty() {
         false
     } else {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -791,7 +782,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
         response.clicked()
     };
     if cleared {
-        filter.clear_query();
+        query.clear();
     }
     row.add_space(4.0);
     (row_rect.bottom(), search)
@@ -1118,17 +1109,65 @@ mod tests {
     fn empty_query_matches_every_row() {
         let filter = TableFilter::default();
         let columns = TableColumns::default();
-        assert!(filter.matches(&["a".to_string(), "b".to_string()], &columns));
-        assert!(filter.matches(&[], &columns));
+        assert!(filter.matches("", &["a".to_string(), "b".to_string()], &columns));
+        assert!(filter.matches("", &[], &columns));
     }
 
     #[test]
     fn matches_is_case_insensitive_substring() {
-        let mut filter = TableFilter::default();
-        *filter.query_mut() = "AB".to_string();
+        let filter = TableFilter::default();
         let columns = TableColumns::default();
-        assert!(filter.matches(&["xabz".to_string()], &columns));
-        assert!(!filter.matches(&["xyz".to_string()], &columns));
+        assert!(filter.matches("AB", &["xabz".to_string()], &columns));
+        assert!(!filter.matches("AB", &["xyz".to_string()], &columns));
+    }
+
+    #[test]
+    fn multi_word_query_matches_the_phrase() {
+        let data = TableData::new(
+            vec!["alpha".to_string(), "beta".to_string()],
+            vec![
+                vec!["open high".to_string(), "1".to_string()],
+                vec!["open low".to_string(), "2".to_string()],
+            ],
+            Some(0),
+            vec![0],
+        );
+        let mut filter = TableFilter::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        filter.refresh("open high", &data, &columns, 0);
+        assert_eq!(filter.matched(), [0]);
+    }
+
+    #[test]
+    fn search_box_shows_the_core_query() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = two_column_table();
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        let mut query = "open high".to_string();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            show(
+                ui,
+                &data,
+                0,
+                &mut query,
+                &mut filter,
+                &columns,
+                &mut state,
+                TableView::default(),
+            );
+        });
+        output.textures_delta.clear();
+        assert!(rendered_text(&output).contains("open high"));
     }
 
     #[test]
@@ -1213,7 +1252,16 @@ mod tests {
             ..egui::RawInput::default()
         };
         let mut output = ctx.run_ui(raw, |ui| {
-            show(ui, data, 0, filter, columns, state, TableView::default());
+            show(
+                ui,
+                data,
+                0,
+                &mut String::new(),
+                filter,
+                columns,
+                state,
+                TableView::default(),
+            );
         });
         output.textures_delta.clear();
         label_positions(&output)
@@ -1699,6 +1747,7 @@ mod tests {
                     ui,
                     &data,
                     0,
+                    &mut String::new(),
                     &mut filter,
                     &columns,
                     &mut state,
@@ -1847,6 +1896,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,
@@ -1896,6 +1946,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,
@@ -1968,6 +2019,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,
@@ -2008,6 +2060,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,
@@ -2066,23 +2119,14 @@ mod tests {
     }
 
     #[test]
-    fn clear_query_empties_the_search() {
-        let mut filter = TableFilter::default();
-        *filter.query_mut() = "needle".to_string();
-        filter.clear_query();
-        assert_eq!(filter.query(), "");
-    }
-
-    #[test]
     fn refresh_recomputes_on_query_change() {
         let data = table(3);
         let mut filter = TableFilter::default();
         let columns = TableColumns::all_visible(data.columns.len());
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("", &data, &columns, 0);
         assert_eq!(filter.matched(), [0usize, 1, 2]);
 
-        *filter.query_mut() = "v1".to_string();
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("v1", &data, &columns, 0);
         assert_eq!(filter.matched(), [1usize]);
     }
 
@@ -2090,10 +2134,10 @@ mod tests {
     fn refresh_recomputes_on_generation_change() {
         let mut filter = TableFilter::default();
         let columns = TableColumns::default();
-        filter.refresh(&table(2), &columns, 1);
+        filter.refresh("", &table(2), &columns, 1);
         assert_eq!(filter.matched(), [0usize, 1]);
 
-        filter.refresh(&table(1), &columns, 2);
+        filter.refresh("", &table(1), &columns, 2);
         assert_eq!(filter.matched(), [0usize]);
     }
 
@@ -2102,21 +2146,18 @@ mod tests {
         let data = two_column_table();
         let mut filter = TableFilter::default();
         let mut columns = TableColumns::all_visible(data.columns.len());
-        *filter.query_mut() = "111".to_string();
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("111", &data, &columns, 0);
         assert_eq!(filter.matched(), [0], "beta matches while visible");
 
         columns.hide(1);
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("111", &data, &columns, 0);
         assert!(filter.matched().is_empty(), "hidden cells are not searched");
 
-        *filter.query_mut() = "aaaa".to_string();
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("aaaa", &data, &columns, 0);
         assert_eq!(filter.matched(), [1], "visible columns still match");
 
         columns.show_all();
-        *filter.query_mut() = "111".to_string();
-        filter.refresh(&data, &columns, 0);
+        filter.refresh("111", &data, &columns, 0);
         assert_eq!(filter.matched(), [0], "showing a column re-runs the search");
     }
 
@@ -2146,6 +2187,17 @@ mod tests {
         state: &mut TableState,
         events: Vec<egui::Event>,
     ) -> Option<TableAction> {
+        frame_query(ctx, data, "", filter, state, events)
+    }
+
+    fn frame_query(
+        ctx: &egui::Context,
+        data: &TableData,
+        query: &str,
+        filter: &mut TableFilter,
+        state: &mut TableState,
+        events: Vec<egui::Event>,
+    ) -> Option<TableAction> {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -2155,12 +2207,14 @@ mod tests {
             ..egui::RawInput::default()
         };
         let columns = TableColumns::all_visible(data.columns.len());
+        let mut query = query.to_string();
         let mut action = None;
         let mut output = ctx.run_ui(raw, |ui| {
             action = show(
                 ui,
                 data,
                 0,
+                &mut query,
                 filter,
                 &columns,
                 state,
@@ -2195,6 +2249,7 @@ mod tests {
                 ui,
                 data,
                 0,
+                &mut String::new(),
                 filter,
                 columns,
                 state,
@@ -2385,19 +2440,20 @@ mod tests {
         let data = table(10);
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
-        *filter.query_mut() = "v1".to_string();
 
-        frame(
+        frame_query(
             &ctx,
             &data,
+            "v1",
             &mut filter,
             &mut state,
             vec![key(egui::Key::ArrowDown)],
         );
         assert_eq!(state.selected, Some(1));
-        frame(
+        frame_query(
             &ctx,
             &data,
+            "v1",
             &mut filter,
             &mut state,
             vec![key(egui::Key::ArrowDown)],
@@ -2447,6 +2503,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,
@@ -2487,6 +2544,7 @@ mod tests {
                 ui,
                 &data,
                 0,
+                &mut String::new(),
                 &mut filter,
                 &columns,
                 &mut state,

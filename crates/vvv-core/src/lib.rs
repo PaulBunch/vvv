@@ -396,6 +396,7 @@ pub struct CoreState {
     pub(crate) show_table: bool,
     pub(crate) show_row_numbers: bool,
     pub(crate) table_pad: Option<usize>,
+    pub(crate) table_search: String,
 }
 
 impl Default for CoreState {
@@ -417,6 +418,7 @@ impl Default for CoreState {
             show_table: false,
             show_row_numbers: true,
             table_pad: None,
+            table_search: String::new(),
         }
     }
 }
@@ -479,6 +481,27 @@ impl CoreState {
     #[must_use]
     pub fn table_pad(&self) -> usize {
         self.table_pad.unwrap_or(DEFAULT_TABLE_PAD)
+    }
+
+    /// Current data-table search substring (shared by `table search=` and the
+    /// GUI search box).
+    #[must_use]
+    pub fn table_search(&self) -> &str {
+        &self.table_search
+    }
+
+    /// Replaces the data-table search substring (`table search=` and the GUI
+    /// search box edit this same value).
+    pub fn set_table_search(&mut self, query: &str) {
+        self.table_search = query.to_string();
+    }
+
+    /// Raw rows, column visibility and the editable search string for the
+    /// data-table panel (split so the panel can edit the query while reading
+    /// the table).
+    #[must_use]
+    pub fn table_panel_parts(&mut self) -> (&TableData, &TableColumns, &mut String) {
+        (&self.table, &self.columns, &mut self.table_search)
     }
 
     /// Path recorded by `open`, if any.
@@ -605,6 +628,22 @@ mod tests {
         assert_eq!(state.data_generation(), 0);
         assert_eq!(state.viewport_revision(), 0);
         assert_eq!(state.annotations_generation(), 0);
+    }
+
+    #[test]
+    fn table_panel_parts_share_the_search_string() {
+        let mut state = CoreState::new();
+        assert_eq!(state.table_search(), "");
+
+        state.set_table_search("open high");
+        let (_, _, query) = state.table_panel_parts();
+        assert_eq!(query, "open high", "the panel edits the core value");
+        query.push('!');
+        assert_eq!(state.table_search(), "open high!", "edits write back");
+
+        state.set_table_search("");
+        let (_, _, query) = state.table_panel_parts();
+        assert!(query.is_empty(), "clearing the command clears the panel");
     }
 
     #[test]
