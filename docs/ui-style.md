@@ -153,6 +153,8 @@ Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 
 
 Stage 1 is compact-only. A comfortable density mode is not planned.
 
+Table data uses one extra inner-padding rule, mirroring the column menu: `6 px` top and bottom inside the scrolling row body, and two monospace character cells (`glyph_width('0')`) on the left and right inside the horizontal scroll content. The padding travels with the content, the clip rect stays the panel's data area, and the last visible column omits its inter-column gap so the right inset is the padding alone. Keyboard navigation to the first or last row reveals the corresponding inner padding.
+
 ### Status bar
 
 The status line reads left to right as dataset name → outcome, while the right cluster holds numbers. Order that cluster from the most to the least stable value, so live updates never shift the labels at the right edge:

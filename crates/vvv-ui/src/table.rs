@@ -10,6 +10,7 @@
 //! snapshot.
 
 use eframe::egui;
+use eframe::egui::emath::GuiRounding;
 use vvv_core::{TableColumns, TableData};
 
 use crate::theme;
@@ -24,6 +25,8 @@ const CELL_PAD_X: f32 = 4.0;
 const GUTTER_GAP: f32 = 8.0;
 /// Opaque strip at the header row's right edge that holds the eye button.
 const EYE_STRIP_WIDTH: f32 = 28.0;
+/// Vertical breathing room inside the scrolling row body.
+const TABLE_PAD_Y: f32 = 6.0;
 /// Header labels dissolve into the panel colour over this width before the eye.
 const HEADER_FADE_WIDTH: f32 = 30.0;
 /// Inset of the column menu from the panel's right edge.
@@ -271,10 +274,23 @@ pub fn show(
     let advance = ui
         .fonts_mut(|fonts| fonts.glyph_width(&egui::TextStyle::Monospace.resolve(ui.style()), '0'));
     let pad = view.pad.max(1);
+    // Horizontal padding is two character cells, rounded like other UI
+    // spacers, so the header and body share the same left edge.
+    let pad_x = 2.0 * advance.round_ui();
+    let last_visible = (0..table.columns.len())
+        .rev()
+        .find(|&index| columns.is_visible(index));
     let widths: Vec<f32> = filter
         .chars
         .iter()
-        .map(|&chars| column_width(chars, pad, advance))
+        .enumerate()
+        .map(|(index, &chars)| {
+            if Some(index) == last_visible {
+                last_column_width(chars, advance)
+            } else {
+                column_width(chars, pad, advance)
+            }
+        })
         .collect();
     // Row numbers show the original 1-based row, so filtering never renumbers.
     let number_width = if view.numbers {
@@ -296,11 +312,11 @@ pub fn show(
     let mut content_width = 0.0;
     for (index, width) in widths.iter().enumerate() {
         if columns.is_visible(index) {
-            visible_starts.push(content_width);
+            visible_starts.push(pad_x + content_width);
             content_width += width;
         }
     }
-    let total_width = frozen_left + content_width + theme::CHROME_INSET_X;
+    let total_width = frozen_left + pad_x + content_width + pad_x;
 
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
     let spacing_y = ui.spacing().item_spacing.y;
@@ -370,6 +386,7 @@ pub fn show(
             // The frozen gutter has no column label and is painted over later.
             let _ = ui
                 .allocate_exact_size(egui::vec2(frozen_left, header_height), egui::Sense::hover());
+            ui.add_space(pad_x);
             for (index, name) in table.columns.iter().enumerate() {
                 if !columns.is_visible(index) {
                     continue;
@@ -428,7 +445,7 @@ pub fn show(
             && (scroll_top..scroll_top + viewport_height).contains(&pos.y)
             && (viewport.left()..body_right).contains(&pos.x)
         {
-            let index = ((pos.y - scroll_top + previous_offset) / row_step).floor();
+            let index = ((pos.y - scroll_top - TABLE_PAD_Y + previous_offset) / row_step).floor();
             if index >= 0.0
                 && let Some(&raw) = matched.get(index as usize)
             {
@@ -445,21 +462,33 @@ pub fn show(
         let half_gap = ui.spacing().item_spacing.y * 0.5;
         let mut area = egui::ScrollArea::vertical()
             .id_salt("vvv-table-rows")
-            .content_margin(egui::Margin::ZERO)
+            .content_margin(egui::Margin::symmetric(0, TABLE_PAD_Y as i8))
             .auto_shrink([false, false]);
         if let Some(position) = moved {
             // Scroll only when the row leaves the viewport, and then just far
             // enough to show it; a visible row leaves the offset untouched.
-            let top = position as f32 * row_step;
-            let content = matched.len() as f32 * row_step - ui.spacing().item_spacing.y;
+            let top = TABLE_PAD_Y + position as f32 * row_step;
+            let content = TABLE_PAD_Y + matched.len() as f32 * row_step
+                - ui.spacing().item_spacing.y
+                + TABLE_PAD_Y;
             let max_offset = (content - viewport_height).max(0.0);
-            if let Some(target) = scroll_target(
-                top,
-                row_height,
-                viewport_height,
-                previous_offset,
-                max_offset,
-            ) {
+            // Between the edges, include the selection band's half-gap so the
+            // focus ring is not clipped. This shifts by half a row gap and does
+            // not expose the neighbouring row behind the clip.
+            let target = if position == 0 {
+                Some(0.0)
+            } else if position + 1 == matched.len() {
+                Some(max_offset)
+            } else {
+                scroll_target(
+                    top - half_gap,
+                    row_height + 2.0 * half_gap,
+                    viewport_height,
+                    previous_offset,
+                    max_offset,
+                )
+            };
+            if let Some(target) = target {
                 area = area.vertical_scroll_offset(target);
             }
         }
@@ -474,8 +503,10 @@ pub fn show(
                 let (rect, response) = ui
                     .allocate_exact_size(egui::vec2(total_width, row_height), egui::Sense::click());
                 if slot == 0 {
-                    drawn_offset =
-                        Some(scroll_top + (range.start + slot) as f32 * row_step - rect.top());
+                    drawn_offset = Some(
+                        scroll_top + TABLE_PAD_Y + (range.start + slot) as f32 * row_step
+                            - rect.top(),
+                    );
                 }
                 // The highlight band spans the midpoints between rows and the
                 // full panel width, so it matches the focus ring.
@@ -491,7 +522,7 @@ pub fn show(
                     ui.painter()
                         .rect_filled(band, 0.0, theme::color(GRUVBOX_DARK.border_subtle));
                 }
-                let mut left = rect.left() + frozen_left;
+                let mut left = rect.left() + frozen_left + pad_x;
                 for (index, width) in widths.iter().enumerate() {
                     if !columns.is_visible(index) {
                         continue;
@@ -605,7 +636,7 @@ pub fn show(
     // row numbers painted from the shared vertical offset (editor behaviour).
     let matched = filter.matched();
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let first = (scroll_offset / row_step).floor().max(0.0) as usize;
+    let first = ((scroll_offset - TABLE_PAD_Y) / row_step).floor().max(0.0) as usize;
     let count = (viewport_height / row_step).ceil() as usize + 2;
     let body_rect = egui::Rect::from_min_max(
         egui::pos2(panel_left, scroll_top),
@@ -623,7 +654,7 @@ pub fn show(
             let painter = painter.with_clip_rect(body_rect);
             let number_right = panel_left + theme::CHROME_INSET_X + number_width - CELL_PAD_X;
             for index in first..(first + count).min(matched.len()) {
-                let row_top = scroll_top + index as f32 * row_step - scroll_offset;
+                let row_top = scroll_top + TABLE_PAD_Y + index as f32 * row_step - scroll_offset;
                 if row_top + row_height < scroll_top || row_top > scroll_top + viewport_height {
                     continue;
                 }
@@ -653,12 +684,17 @@ pub fn show(
         && let Some(raw) = state.selected
         && let Some(position) = matched.iter().position(|&row| row == raw)
     {
-        let row_top = scroll_top + position as f32 * row_step - scroll_offset;
+        let row_top = scroll_top + TABLE_PAD_Y + position as f32 * row_step - scroll_offset;
         if row_top + row_height >= scroll_top && row_top <= scroll_top + viewport_height {
             let ring = egui::Rect::from_min_max(
                 // Keep the left edge off the panel separator, which is drawn
-                // after this pass at `panel_left + 0.5`.
-                egui::pos2(panel_left + 1.0, row_top - half_gap),
+                // after this pass at `panel_left + 0.5`. The top edge is also
+                // kept below the header separator, which is painted after the
+                // ring and would otherwise hide its top border.
+                egui::pos2(
+                    panel_left + 1.0,
+                    (row_top - half_gap).max(body_rect.top() + 1.0),
+                ),
                 egui::pos2(panel_right, row_top + row_height + half_gap),
             );
             // Clip to the body band so the ring hides under the header while
@@ -889,6 +925,12 @@ fn column_width(chars: usize, pad: usize, advance: f32) -> f32 {
     (chars + pad.max(1)) as f32 * advance
 }
 
+/// Last visible column: text plus its left cell padding, without the
+/// inter-column gap; the table's right padding owns that space instead.
+fn last_column_width(chars: usize, advance: f32) -> f32 {
+    chars as f32 * advance + CELL_PAD_X
+}
+
 /// Horizontal navigation: `Home`/`End` jump to the edges, `Left`/`Right` snap to
 /// the previous/next column start. Consumes those keys while the table owns the
 /// keyboard, so the chart does not pan; disabled while a text field has focus.
@@ -1042,7 +1084,7 @@ mod tests {
         let data = two_column_table();
         let mut filter = TableFilter::default();
         let mut state = TableState::default();
-        let pos = egui::pos2(10.0, theme::CHROME_HEIGHT + 15.0);
+        let pos = egui::pos2(20.0, theme::CHROME_HEIGHT + 15.0);
 
         // The first frame registers the header rects for hit-testing.
         frame(&ctx, &data, &mut filter, &mut state, vec![]);
@@ -1273,6 +1315,22 @@ mod tests {
             });
         }
         out
+    }
+
+    fn focus_ring(output: &egui::FullOutput) -> Option<egui::Rect> {
+        let color = theme::color(GRUVBOX_DARK.focus);
+        let mut ring = None;
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| {
+                if let egui::Shape::Rect(rect) = shape
+                    && rect.stroke.color == color
+                    && rect.stroke.width > 0.0
+                {
+                    ring = Some(rect.rect);
+                }
+            });
+        }
+        ring
     }
 
     fn divider_y(output: &egui::FullOutput) -> Option<f32> {
@@ -1612,6 +1670,118 @@ mod tests {
     }
 
     #[test]
+    fn first_row_is_inset_below_the_header() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = table(3);
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            show(
+                ui,
+                &data,
+                0,
+                &mut filter,
+                &columns,
+                &mut state,
+                TableView::default(),
+            );
+        });
+        output.textures_delta.clear();
+        let first_top = text_rects(&output)
+            .into_iter()
+            .find(|(_, text)| text == "v0")
+            .expect("first body row not rendered")
+            .0
+            .top();
+        let header_bottom = theme::CHROME_HEIGHT * 2.0;
+        assert!(
+            first_top >= header_bottom + TABLE_PAD_Y - 0.5,
+            "the first row must sit below the inner top padding"
+        );
+        assert!(first_top < header_bottom + TABLE_PAD_Y + theme::ROW_UI);
+    }
+
+    #[test]
+    fn content_is_padded_by_two_character_cells() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = two_column_table();
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        let positions = positions_for(&ctx, &data, &mut filter, &columns, &mut state);
+        let alpha_left = positions
+            .iter()
+            .find(|(_, _, text)| text == "alpha")
+            .expect("alpha header not rendered")
+            .0;
+        let font = egui::TextStyle::Monospace.resolve(&ctx.style_of(egui::Theme::Dark));
+        let advance = ctx.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+        assert!(
+            (alpha_left - (2.0 * advance + CELL_PAD_X)).abs() < 0.5,
+            "first column starts after two character cells of padding"
+        );
+    }
+
+    #[test]
+    fn last_visible_column_has_no_trailing_gap() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = two_column_table();
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        // The first frame registers the header rects for hover.
+        let positions = positions_for(&ctx, &data, &mut filter, &columns, &mut state);
+        let beta_left = positions
+            .iter()
+            .find(|(_, _, text)| text == "beta")
+            .expect("beta header not rendered")
+            .0;
+        let pos = egui::pos2(beta_left + 1.0, theme::CHROME_HEIGHT + 15.0);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            events: vec![egui::Event::PointerMoved(pos)],
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            show(
+                ui,
+                &data,
+                0,
+                &mut filter,
+                &columns,
+                &mut state,
+                TableView::default(),
+            );
+        });
+        output.textures_delta.clear();
+        let font = egui::TextStyle::Monospace.resolve(&ctx.style_of(egui::Theme::Dark));
+        let advance = ctx.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+        let expected = last_column_width(data.columns[1].chars().count(), advance);
+        assert!(
+            rects(&output).iter().any(|rect| {
+                (rect.top() - theme::CHROME_HEIGHT).abs() < 0.5
+                    && (rect.height() - theme::CHROME_HEIGHT).abs() < 0.5
+                    && (rect.width() - expected).abs() < 0.5
+            }),
+            "the last header hover must not include the inter-column gap"
+        );
+    }
+
+    #[test]
     fn row_numbers_render_a_gutter() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
@@ -1795,6 +1965,147 @@ mod tests {
         });
         output.textures_delta.clear();
         action
+    }
+
+    fn frame_output(
+        ctx: &egui::Context,
+        data: &TableData,
+        filter: &mut TableFilter,
+        columns: &TableColumns,
+        state: &mut TableState,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            show(
+                ui,
+                data,
+                0,
+                filter,
+                columns,
+                state,
+                TableView {
+                    keys: true,
+                    ..TableView::default()
+                },
+            );
+        });
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn keyboard_navigation_reveals_the_scroll_padding() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = table(40);
+        let mut filter = TableFilter::default();
+        let mut state = TableState::default();
+        let columns = TableColumns::all_visible(data.columns.len());
+        frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+
+        for _ in 0..10 {
+            frame_output(
+                &ctx,
+                &data,
+                &mut filter,
+                &columns,
+                &mut state,
+                vec![key(egui::Key::PageDown)],
+            );
+        }
+        let bottom = frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+        let last_bottom = text_rects(&bottom)
+            .into_iter()
+            .find(|(_, text)| text == "v39")
+            .expect("last row not rendered")
+            .0
+            .bottom();
+        assert!(
+            last_bottom <= 400.0 - TABLE_PAD_Y + 0.5,
+            "the bottom padding must be visible at the last row"
+        );
+
+        for _ in 0..10 {
+            frame_output(
+                &ctx,
+                &data,
+                &mut filter,
+                &columns,
+                &mut state,
+                vec![key(egui::Key::PageUp)],
+            );
+        }
+        let top = frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+        let first_top = text_rects(&top)
+            .into_iter()
+            .find(|(_, text)| text == "v0")
+            .expect("first row not rendered")
+            .0
+            .top();
+        let header_bottom = theme::CHROME_HEIGHT * 2.0;
+        assert!(
+            first_top >= header_bottom + TABLE_PAD_Y - 0.5,
+            "the top padding must be visible at the first row"
+        );
+    }
+
+    #[test]
+    fn keyboard_scroll_keeps_the_focus_ring_inside_the_body() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = table(40);
+        let mut filter = TableFilter::default();
+        let mut state = TableState {
+            focused: true,
+            ..TableState::default()
+        };
+        let columns = TableColumns::all_visible(data.columns.len());
+        frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+
+        // Two pages land on an interior row at the bottom of the viewport.
+        for _ in 0..2 {
+            frame_output(
+                &ctx,
+                &data,
+                &mut filter,
+                &columns,
+                &mut state,
+                vec![key(egui::Key::PageDown)],
+            );
+        }
+        let bottom = frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+        let body_top = theme::CHROME_HEIGHT * 2.0;
+        let ring = focus_ring(&bottom).expect("bottom focus ring not drawn");
+        assert!(
+            ring.top() >= body_top - 0.5 && ring.bottom() <= 400.0 + 0.5,
+            "bottom focus ring clipped: {ring:?}"
+        );
+
+        // Walk back to the second row so an interior row sits at the top edge.
+        while state.selected.unwrap_or(0) > 1 {
+            frame_output(
+                &ctx,
+                &data,
+                &mut filter,
+                &columns,
+                &mut state,
+                vec![key(egui::Key::ArrowUp)],
+            );
+        }
+        let top = frame_output(&ctx, &data, &mut filter, &columns, &mut state, vec![]);
+        let ring = focus_ring(&top).expect("top focus ring not drawn");
+        assert!(
+            ring.top() >= body_top + 0.5 && ring.bottom() <= 400.0 + 0.5,
+            "top focus ring hidden under the header separator: {ring:?}"
+        );
     }
 
     #[test]
