@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Modified from FerroChart 0.6.0.
-// Axis line visibility is independent of ticks, labels and grid.
+// The axis line follows `line_visible`, while ticks and labels follow `visible`.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Plot axes: kinds, ranges, label formats, the value ↔ pixel mapping, ticks
@@ -169,10 +169,11 @@ impl AxisOptions {
         }
     }
 
-    /// The same axis, not drawn.
+    /// The same axis, with neither the line nor ticks/labels drawn.
     #[must_use]
     pub fn hidden(mut self) -> Self {
         self.visible = false;
+        self.line_visible = false;
         self
     }
 }

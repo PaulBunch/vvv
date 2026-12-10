@@ -4,7 +4,7 @@
 //
 // Modified from FerroChart 0.6.0.
 // Inside rule labels do not reserve axis width and do not hide tick labels.
-// Axis line visibility is independent of ticks and labels.
+// The axis line follows `line_visible`, while ticks and labels follow `visible`.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
@@ -1146,15 +1146,15 @@ impl Plot {
         };
         let mut b = FrameBuilder::new(&mut self.frame, LayerId::Main);
         // x axis.
+        let y = plot.bottom().floor() + 0.5;
+        if self.x.opts.line_visible {
+            b.line(
+                PointPx { x: plot.x, y },
+                PointPx { x: plot.right(), y },
+                axis_stroke,
+            );
+        }
         if self.x.opts.visible {
-            let y = plot.bottom().floor() + 0.5;
-            if self.x.opts.line_visible {
-                b.line(
-                    PointPx { x: plot.x, y },
-                    PointPx { x: plot.right(), y },
-                    axis_stroke,
-                );
-            }
             let ly = plot.bottom() + pad + line_h * 0.5;
             if self.x.opts.kind == AxisKind::Category {
                 let n = self.x.category_count(0);
@@ -1218,9 +1218,6 @@ impl Plot {
             } else {
                 &self.right
             };
-            if !a.opts.visible {
-                continue;
-            }
             let (ex, tx, align) = if id == AxisId::Left {
                 (plot.x.floor() - 0.5, plot.x - pad, TextAlign::Right)
             } else {
@@ -1239,6 +1236,9 @@ impl Plot {
                     },
                     axis_stroke,
                 );
+            }
+            if !a.opts.visible {
+                continue;
             }
             let inside = |y: f32| {
                 y >= plot.y + line_h * 0.5 - 1.0 && y <= plot.bottom() - line_h * 0.5 + 1.0
@@ -1411,18 +1411,95 @@ mod tests {
     }
 
     #[test]
-    fn hidden_axis_hides_line_and_labels() {
+    fn hidden_options_hide_the_line_and_labels() {
         let mut p = plot();
         p.build_frame(0.0, &MonoMeasurer);
         let labels = text_runs(p.frame());
-        let mut x = p.axis(AxisId::X).clone();
-        x.visible = false;
-        // `line_visible` stays true: a hidden axis draws no line either.
-        assert!(x.line_visible);
+        let x = p.axis(AxisId::X).clone().hidden();
+        assert!(!x.visible);
+        assert!(!x.line_visible, "hidden() clears the line too");
         p.set_axis(AxisId::X, x).expect("x axis");
         p.build_frame(0.0, &MonoMeasurer);
+        // The right axis line remains.
         assert_eq!(layer_lines(p.frame(), LayerId::Main), 1);
         assert!(text_runs(p.frame()) < labels);
+    }
+
+    #[test]
+    fn x_axis_line_and_labels_are_independent() {
+        for (visible, line_visible, lines, labels_hidden) in [
+            (true, true, 2, false),
+            (true, false, 1, false),
+            (false, true, 2, true),
+            (false, false, 1, true),
+        ] {
+            let mut p = plot();
+            p.build_frame(0.0, &MonoMeasurer);
+            let labels = text_runs(p.frame());
+            let mut x = p.axis(AxisId::X).clone();
+            x.visible = visible;
+            x.line_visible = line_visible;
+            p.set_axis(AxisId::X, x).expect("x axis");
+            p.build_frame(0.0, &MonoMeasurer);
+            assert_eq!(
+                layer_lines(p.frame(), LayerId::Main),
+                lines,
+                "visible={visible} line_visible={line_visible}"
+            );
+            assert_eq!(
+                text_runs(p.frame()) < labels,
+                labels_hidden,
+                "visible={visible} line_visible={line_visible}"
+            );
+        }
+    }
+
+    #[test]
+    fn y_axis_line_and_labels_are_independent() {
+        for (visible, line_visible, lines, labels_hidden) in [
+            (true, true, 1, false),
+            (true, false, 0, false),
+            (false, true, 1, true),
+            (false, false, 0, true),
+        ] {
+            let mut p = plot();
+            let mut x = p.axis(AxisId::X).clone();
+            x.line_visible = false;
+            p.set_axis(AxisId::X, x).expect("x axis");
+            p.build_frame(0.0, &MonoMeasurer);
+            let labels = text_runs(p.frame());
+            let mut right = p.axis(AxisId::Right).clone();
+            right.visible = visible;
+            right.line_visible = line_visible;
+            p.set_axis(AxisId::Right, right).expect("right axis");
+            p.build_frame(0.0, &MonoMeasurer);
+            assert_eq!(
+                layer_lines(p.frame(), LayerId::Main),
+                lines,
+                "visible={visible} line_visible={line_visible}"
+            );
+            assert_eq!(
+                text_runs(p.frame()) < labels,
+                labels_hidden,
+                "visible={visible} line_visible={line_visible}"
+            );
+        }
+    }
+
+    #[test]
+    fn grid_ignores_axis_visibility() {
+        let mut p = plot();
+        for id in [AxisId::X, AxisId::Right] {
+            let mut a = p.axis(id).clone();
+            a.visible = false;
+            a.line_visible = false;
+            a.grid = true;
+            p.set_axis(id, a).expect("axis");
+        }
+        p.build_frame(0.0, &MonoMeasurer);
+        assert!(layer_lines(p.frame(), LayerId::Background) > 0);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), 0);
+        assert_eq!(text_runs(p.frame()), 0);
     }
 
     #[test]
