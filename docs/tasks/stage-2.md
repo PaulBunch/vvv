@@ -170,6 +170,8 @@ Goal: show/hide the axis line independently of ticks and labels.
 - Update `vendor/ferrochart/VENDOR.md`, `NOTICE` and `REUSE.toml` for the modified files (two copyright lines + modification notice).
 - Tests: the label/grid/line combinations (`visible=false` + `line_visible`, `visible=true` + `!line_visible`, grid on/off).
 
+Check (2026-12-10): `AxisOptions::line_visible` defaults to `true`, so existing axes keep drawing their line. `emit_axes` now gates only the axis line on it, while ticks/labels follow `visible` and grid follows `grid`; a hidden axis (`visible: false`) still draws no line. `axis.rs` and `plot.rs` carry the dual header, and `VENDOR.md` records the third `ferrochart-plot` patch (`NOTICE` and `REUSE.toml` already attribute the vendor tree). 3 new `ferrochart-plot` tests cover line/label/grid independence, a hidden axis, and grid on/off; workspace tests, clippy and fmt green.
+
 ### 2.5.4 UI: chart appearance settings
 
 Goal: expose axis visibility and axis-line visibility (plus grid and per-series overrides) as settings with defaults from the shared tokens.

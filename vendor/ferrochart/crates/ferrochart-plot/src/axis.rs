@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Axis line visibility is independent of ticks, labels and grid.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Plot axes: kinds, ranges, label formats, the value ↔ pixel mapping, ticks
 //! and tick labels.
 //!
@@ -98,8 +106,10 @@ pub struct AxisOptions {
     pub format: AxisFormat,
     /// Values decrease to the right (x) or upwards (y).
     pub inverted: bool,
-    /// Ticks, labels and the axis line are drawn.
+    /// Ticks and labels are drawn.
     pub visible: bool,
+    /// The axis line is drawn (independent of ticks, labels and grid).
+    pub line_visible: bool,
     /// Grid lines at the ticks (category axes: at slot boundaries).
     pub grid: bool,
     /// Title drawn beside the axis.
@@ -123,6 +133,7 @@ impl AxisOptions {
             format: AxisFormat::Auto,
             inverted: false,
             visible: true,
+            line_visible: true,
             grid: true,
             title: None,
             locked: false,

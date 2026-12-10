@@ -4,6 +4,7 @@
 //
 // Modified from FerroChart 0.6.0.
 // Inside rule labels do not reserve axis width and do not hide tick labels.
+// Axis line visibility is independent of ticks and labels.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
@@ -1147,11 +1148,13 @@ impl Plot {
         // x axis.
         if self.x.opts.visible {
             let y = plot.bottom().floor() + 0.5;
-            b.line(
-                PointPx { x: plot.x, y },
-                PointPx { x: plot.right(), y },
-                axis_stroke,
-            );
+            if self.x.opts.line_visible {
+                b.line(
+                    PointPx { x: plot.x, y },
+                    PointPx { x: plot.right(), y },
+                    axis_stroke,
+                );
+            }
             let ly = plot.bottom() + pad + line_h * 0.5;
             if self.x.opts.kind == AxisKind::Category {
                 let n = self.x.category_count(0);
@@ -1227,14 +1230,16 @@ impl Plot {
                     TextAlign::Left,
                 )
             };
-            b.line(
-                PointPx { x: ex, y: plot.y },
-                PointPx {
-                    x: ex,
-                    y: plot.bottom(),
-                },
-                axis_stroke,
-            );
+            if a.opts.line_visible {
+                b.line(
+                    PointPx { x: ex, y: plot.y },
+                    PointPx {
+                        x: ex,
+                        y: plot.bottom(),
+                    },
+                    axis_stroke,
+                );
+            }
             let inside = |y: f32| {
                 y >= plot.y + line_h * 0.5 - 1.0 && y <= plot.bottom() - line_h * 0.5 + 1.0
             };
@@ -1373,6 +1378,69 @@ mod tests {
                 _ => 0,
             })
             .sum()
+    }
+
+    fn layer_lines(frame: &Frame, layer: LayerId) -> u32 {
+        frame.layers[layer as usize]
+            .cmds
+            .iter()
+            .map(|cmd| match cmd {
+                DrawCmd::Lines(span) => span.len,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn axis_line_visibility_leaves_labels_and_grid_alone() {
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        let labels = text_runs(p.frame());
+        // x and right: the left axis is hidden by default.
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), 2);
+        assert!(labels > 0);
+        let grid = layer_lines(p.frame(), LayerId::Background);
+        assert!(grid > 0);
+        let mut x = p.axis(AxisId::X).clone();
+        x.line_visible = false;
+        p.set_axis(AxisId::X, x).expect("x axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), 1);
+        assert_eq!(text_runs(p.frame()), labels);
+        assert_eq!(layer_lines(p.frame(), LayerId::Background), grid);
+    }
+
+    #[test]
+    fn hidden_axis_hides_line_and_labels() {
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        let labels = text_runs(p.frame());
+        let mut x = p.axis(AxisId::X).clone();
+        x.visible = false;
+        // `line_visible` stays true: a hidden axis draws no line either.
+        assert!(x.line_visible);
+        p.set_axis(AxisId::X, x).expect("x axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), 1);
+        assert!(text_runs(p.frame()) < labels);
+    }
+
+    #[test]
+    fn grid_follows_its_own_flag() {
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        assert!(layer_lines(p.frame(), LayerId::Background) > 0);
+        for id in [AxisId::X, AxisId::Right] {
+            let mut a = p.axis(id).clone();
+            a.line_visible = false;
+            a.grid = false;
+            p.set_axis(id, a).expect("axis");
+        }
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Background), 0);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), 0);
+        // Ticks and labels stay when only the line and grid are off.
+        assert!(text_runs(p.frame()) > 0);
     }
 
     #[test]
