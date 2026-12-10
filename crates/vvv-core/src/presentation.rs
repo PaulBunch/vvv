@@ -296,7 +296,9 @@ impl Presentation {
             color: Some(SERIES_PALETTE[index % SERIES_PALETTE.len()]),
             line_width: 2.0,
             line_style: LineStyle::Solid,
-            y_axis: YAxis::Left,
+            // The plot's primary value axis is the right one; `Left` is the
+            // secondary axis for task 2.7.
+            y_axis: YAxis::Right,
             log: false,
             stack: None,
             visible: true,
@@ -324,7 +326,7 @@ mod tests {
         assert_eq!(presentation.color, Some(SERIES_PALETTE[0]));
         assert_eq!(presentation.line_width, 2.0);
         assert_eq!(presentation.line_style, LineStyle::Solid);
-        assert_eq!(presentation.y_axis, YAxis::Left);
+        assert_eq!(presentation.y_axis, YAxis::Right);
         assert!(!presentation.log);
         assert_eq!(presentation.stack, None);
         assert!(presentation.visible);

@@ -160,6 +160,8 @@ Goal: render each series with its declared mark and visual properties.
 - Switching mark kind must preserve data and anchors: marks stay reused by index and data is set once per revision (keep that invariant). Stacking/overlay extents come from the engine's `stack`/`base_value`.
 - Tests: kind switch preserves data/anchors; color/width/dash/y-axis applied; log rejects non-positive values; stack vs overlay extents.
 
+Check (2026-12-10): `PlotView::set_data` maps each series' `Presentation` to the vendor mark kind and `MarkOptions` (`color`, `line_width`, `line_style`, `y_axis`, `stack`, `visible`), reusing a mark while the kind is unchanged and replacing it at the same index when the kind switches (the vendor has no kind setter). The default color stays positional (`resolved_color` treats `SERIES_PALETTE[0]` as unset), so multi-series defaults keep the per-index palette. `log` selects `AxisOptions::log()` per side and rejects non-positive visible values with `Error::InvalidArgument` before touching the plot; stack names map to stable per-dataset ids. `Histogram` maps to bars until 2.5.5 adds binning, and `Presentation::default` now uses the right axis (the plot's primary/viewport axis). 4 new tests; workspace tests, clippy and fmt green.
+
 ### 2.5.3 Vendored patch: axis-line visibility
 
 Goal: show/hide the axis line independently of ticks and labels.

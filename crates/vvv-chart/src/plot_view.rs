@@ -9,13 +9,16 @@
 
 use ferrochart_core::Error;
 use ferrochart_core::frame::{Invalidation, LineDash};
-use ferrochart_core::geom::{Css, SizeCss};
+use ferrochart_core::geom::{Css, Rgba, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_plot::{
-    AxisId, AxisOptions, MarkData, MarkId, MarkKind, MarkOptions, Plot, PlotOptions, RuleId,
-    RuleLabelPlace, RuleOptions,
+    AxisId, AxisOptions, MarkData, MarkId, MarkKind as PlotMarkKind, MarkOptions, Plot,
+    PlotOptions, RuleId, RuleLabelPlace, RuleOptions,
 };
-use vvv_core::{Anchor, Annotation, AxisKind, Dataset, KeyKind, Series, Viewport};
+use vvv_core::{
+    Anchor, Annotation, AxisKind, Color, Dataset, KeyKind, LineStyle, MarkKind, Presentation,
+    SERIES_PALETTE, Series, Viewport, YAxis,
+};
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
 #[derive(Debug)]
@@ -76,12 +79,14 @@ impl PlotView {
 
     /// Installs `dataset` when `revision` differs from the installed one.
     ///
-    /// Each series gets its own line mark and the next palette color. Returns
-    /// whether the mark data was rebuilt.
+    /// Each series gets one mark at its index, configured from its
+    /// [`Presentation`]; marks are reused and data is set once per revision.
+    /// Returns whether the mark data was rebuilt.
     ///
     /// # Errors
     ///
-    /// A [`ferrochart_core::Error`] if the plot rejects the axis or the data.
+    /// A [`ferrochart_core::Error`] if the plot rejects the axis or the data,
+    /// or if a series requests a log axis with non-positive values.
     pub fn set_data(&mut self, dataset: &Dataset, revision: u64) -> Result<bool, Error> {
         if self.data_revision == Some(revision) {
             return Ok(false);
@@ -93,7 +98,24 @@ impl PlotView {
             return Ok(true);
         };
 
+        // Validate before touching the plot so a rejected dataset leaves the
+        // previous frame intact.
+        let log_left = log_axis(dataset, YAxis::Left);
+        let log_right = log_axis(dataset, YAxis::Right);
+        if log_left {
+            validate_log_axis(dataset, YAxis::Left)?;
+        }
+        if log_right {
+            validate_log_axis(dataset, YAxis::Right)?;
+        }
+
         self.plot.set_axis(AxisId::X, axis_options(&first.series))?;
+        self.plot.set_axis(
+            AxisId::Left,
+            y_axis_options(log_left, uses_axis(dataset, YAxis::Left)),
+        )?;
+        self.plot
+            .set_axis(AxisId::Right, y_axis_options(log_right, true))?;
         self.x_scale = if first.series.domain_key() == KeyKind::Timestamp {
             1000.0
         } else {
@@ -105,7 +127,8 @@ impl PlotView {
             self.plot.set_categories(AxisId::X, &labels)?;
         }
 
-        for (index, named) in dataset.series.iter().enumerate() {
+        let stacks = stack_ids(dataset);
+        for (index, (named, stack)) in dataset.series.iter().zip(&stacks).enumerate() {
             let x = named
                 .series
                 .points()
@@ -113,18 +136,24 @@ impl PlotView {
                 .map(|point| point.x * self.x_scale)
                 .collect();
             let y = named.series.points().iter().map(|point| point.y).collect();
+            let kind = plot_mark_kind(named.presentation.mark);
+            let options = mark_options(&named.presentation, index, *stack);
             let id = match self.marks.get(index) {
-                Some(id) => *id,
+                Some(id) if self.plot.mark_kind(*id) == Some(kind) => {
+                    self.plot.set_mark_options(*id, options)?;
+                    *id
+                }
+                Some(id) => {
+                    // The vendor plot has no kind setter, so a kind switch
+                    // replaces the mark at the same series index. Its data is
+                    // set again below, still once for this revision.
+                    self.plot.remove_mark(*id)?;
+                    let new_id = self.plot.add_mark(kind, options)?;
+                    self.marks[index] = new_id;
+                    new_id
+                }
                 None => {
-                    let color = crate::theme::GRUVBOX_DARK.series
-                        [index % crate::theme::GRUVBOX_DARK.series.len()];
-                    let id = self.plot.add_mark(
-                        MarkKind::Line,
-                        MarkOptions {
-                            color: Some(color),
-                            ..MarkOptions::default()
-                        },
-                    )?;
+                    let id = self.plot.add_mark(kind, options)?;
                     self.marks.push(id);
                     id
                 }
@@ -327,6 +356,107 @@ fn axis_options(series: &Series) -> AxisOptions {
     }
 }
 
+/// Vendor mark kind for a presentation mark.
+fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
+    match kind {
+        MarkKind::Line => PlotMarkKind::Line,
+        MarkKind::Scatter => PlotMarkKind::Scatter,
+        MarkKind::Bars => PlotMarkKind::Bars,
+        // Binning lands in 2.5.5; until then draw the raw values as bars.
+        MarkKind::Histogram => PlotMarkKind::Bars,
+    }
+}
+
+/// Value-axis options for one side.
+fn y_axis_options(log: bool, visible: bool) -> AxisOptions {
+    let options = if log {
+        AxisOptions::log()
+    } else {
+        AxisOptions::linear()
+    };
+    if visible { options } else { options.hidden() }
+}
+
+/// Whether a visible series requests a log axis on `axis`.
+fn log_axis(dataset: &Dataset, axis: YAxis) -> bool {
+    dataset.series.iter().any(|named| {
+        named.presentation.visible && named.presentation.log && named.presentation.y_axis == axis
+    })
+}
+
+/// Whether a visible series uses `axis` at all.
+fn uses_axis(dataset: &Dataset, axis: YAxis) -> bool {
+    dataset
+        .series
+        .iter()
+        .any(|named| named.presentation.visible && named.presentation.y_axis == axis)
+}
+
+/// Rejects non-positive values on a log axis before rendering.
+fn validate_log_axis(dataset: &Dataset, axis: YAxis) -> Result<(), Error> {
+    for named in &dataset.series {
+        if !named.presentation.visible || named.presentation.y_axis != axis {
+            continue;
+        }
+        if named.series.points().iter().any(|point| point.y <= 0.0) {
+            return Err(Error::InvalidArgument("a log axis needs positive values"));
+        }
+    }
+    Ok(())
+}
+
+/// Series color, keeping the per-index palette when the color is the default.
+///
+/// [`Presentation::default`] stores the first palette color rather than
+/// `None`, so that exact value means "unset" here; any other explicit color
+/// wins.
+fn resolved_color(presentation: &Presentation, index: usize) -> Color {
+    match presentation.color {
+        Some(color) if color != SERIES_PALETTE[0] => color,
+        _ => SERIES_PALETTE[index % SERIES_PALETTE.len()],
+    }
+}
+
+/// Vendor mark options for one series presentation.
+fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -> MarkOptions {
+    MarkOptions {
+        y_axis: match presentation.y_axis {
+            YAxis::Left => AxisId::Left,
+            YAxis::Right => AxisId::Right,
+        },
+        color: Some(Rgba::hex(resolved_color(presentation, index).to_rgb24())),
+        line_width: Css(presentation.line_width),
+        line_style: match presentation.line_style {
+            LineStyle::Solid => LineDash::Solid,
+            LineStyle::Dashed => LineDash::Dashed,
+            LineStyle::Dotted => LineDash::Dotted,
+        },
+        stack,
+        visible: presentation.visible,
+        ..MarkOptions::default()
+    }
+}
+
+/// Stack ids by presentation stack name, numbered from 1 in first-seen order.
+fn stack_ids(dataset: &Dataset) -> Vec<Option<u32>> {
+    let mut names: Vec<&str> = Vec::new();
+    dataset
+        .series
+        .iter()
+        .map(|named| {
+            let name = named.presentation.stack.as_deref()?;
+            let index = match names.iter().position(|existing| *existing == name) {
+                Some(index) => index,
+                None => {
+                    names.push(name);
+                    names.len() - 1
+                }
+            };
+            u32::try_from(index).ok().and_then(|id| id.checked_add(1))
+        })
+        .collect()
+}
+
 /// Resolves a logical anchor to plot-axis units.
 ///
 /// Category keys become the current slot center, so prepending history shifts
@@ -362,6 +492,18 @@ mod tests {
             })
             .collect();
         Series::new(points, AxisKind::ContinuousNumeric, KeyKind::Number)
+    }
+
+    fn constant_series(value: f64) -> Series {
+        Series::new(
+            vec![
+                Point { x: 0.0, y: value },
+                Point { x: 1.0, y: value },
+                Point { x: 2.0, y: value },
+            ],
+            AxisKind::ContinuousNumeric,
+            KeyKind::Number,
+        )
     }
 
     fn full() -> Viewport {
@@ -453,6 +595,124 @@ mod tests {
         let single = Dataset::new("one", vec![NamedSeries::new("a", numeric_series())]);
         assert!(view.set_data(&single, 2)?);
         assert_eq!(view.plot().marks().count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_maps_color_width_dash_and_axis() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.color = Some(Color::hex(0x12_3456));
+        named.presentation.line_width = 3.5;
+        named.presentation.line_style = LineStyle::Dashed;
+        named.presentation.y_axis = YAxis::Left;
+        let dataset = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&dataset, 1)?);
+        let id = view.marks.first().copied().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.color, Some(Rgba::hex(0x12_3456)));
+        assert_eq!(options.line_width, Css(3.5));
+        assert_eq!(options.line_style, LineDash::Dashed);
+        assert_eq!(options.y_axis, AxisId::Left);
+        assert!(view.plot().axis(AxisId::Left).visible);
+
+        // Option-only changes keep the mark id and its data.
+        let mut named = dataset.series[0].clone();
+        named.presentation.line_width = 1.0;
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
+        assert_eq!(view.marks.first().copied(), Some(id));
+        assert_eq!(view.plot().mark_data(id).map(|data| data.y.len()), Some(64));
+        Ok(())
+    }
+
+    #[test]
+    fn mark_switch_keeps_data_and_annotations() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Line;
+        let mut view = PlotView::new();
+        assert!(view.set_data(&Dataset::new("test", vec![named.clone()]), 1)?);
+        let old = view.marks.first().copied().ok_or("no mark")?;
+        let data = view.plot().mark_data(old).ok_or("no data")?;
+        let (x_before, y_before) = (data.x.clone(), data.y.clone());
+
+        let annotation = Annotation::VerticalLine {
+            x: Anchor::Continuous(10.0),
+            label: Some("entry".to_string()),
+        };
+        assert!(view.apply_annotations(std::slice::from_ref(&annotation), 1, 1)?);
+        assert_eq!(view.rules.len(), 1);
+
+        named.presentation.mark = MarkKind::Scatter;
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
+
+        let new = view.marks.first().copied().ok_or("no mark")?;
+        assert_eq!(view.plot().mark_kind(new), Some(PlotMarkKind::Scatter));
+        let data = view.plot().mark_data(new).ok_or("no data")?;
+        assert_eq!(data.x, x_before);
+        assert_eq!(data.y, y_before);
+        assert_eq!(view.marks.len(), 1, "the index slot is reused");
+
+        // The caller reinstalls annotations for the new data revision; the
+        // logical anchor is unchanged, so the rule resolves the same way.
+        assert!(view.apply_annotations(&[annotation], 1, 2)?);
+        assert_eq!(view.rules.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn log_axis_rejects_non_positive_values() -> TestResult {
+        let mut named = NamedSeries::new("a", constant_series(0.0));
+        named.presentation.log = true;
+        let mut view = PlotView::new();
+        let result = view.set_data(&Dataset::new("test", vec![named]), 1);
+        assert!(matches!(result, Err(Error::InvalidArgument(_))));
+        assert_eq!(
+            view.data_revision(),
+            None,
+            "a rejected dataset is not installed"
+        );
+
+        let mut named = NamedSeries::new("a", constant_series(2.0));
+        named.presentation.log = true;
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
+        assert_eq!(
+            view.plot().axis(AxisId::Right).kind,
+            ferrochart_plot::AxisKind::Log
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stacked_bars_extend_the_axis_beyond_overlay() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        fn bars(stack: Option<&str>) -> Dataset {
+            let stack = stack.map(str::to_string);
+            let mut a = NamedSeries::new("a", constant_series(1.0));
+            a.presentation.mark = MarkKind::Bars;
+            a.presentation.stack = stack.clone();
+            let mut b = NamedSeries::new("b", constant_series(1.0));
+            b.presentation.mark = MarkKind::Bars;
+            b.presentation.stack = stack;
+            Dataset::new("test", vec![a, b])
+        }
+
+        let mut overlay = PlotView::new();
+        overlay.resize(400, 240);
+        overlay.set_data(&bars(None), 1)?;
+        overlay.plot_mut().build_frame(0.0, &MonoMeasurer);
+        let overlay_top = overlay.plot().view(AxisId::Right).1;
+
+        let mut stacked = PlotView::new();
+        stacked.resize(400, 240);
+        stacked.set_data(&bars(Some("volume")), 1)?;
+        stacked.plot_mut().build_frame(0.0, &MonoMeasurer);
+        let stacked_top = stacked.plot().view(AxisId::Right).1;
+
+        assert!(overlay_top < 1.5, "overlay top {overlay_top}");
+        assert!(stacked_top > 1.5, "stacked top {stacked_top}");
+        assert!(stacked_top > overlay_top + 0.5);
         Ok(())
     }
 
