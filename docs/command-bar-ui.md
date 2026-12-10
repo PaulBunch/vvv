@@ -130,7 +130,7 @@ When the command token is complete, Level-1 may optionally begin showing argumen
 - Height: the card reserves seven lines (`164 px` including padding) and scrolls vertically only when the wrapped text needs an eighth line; normal catalog entries never reach the cap.
 - Surface: the calmer light `bg.card` with one `card.text` color for every line; the unavailable reason uses `card.danger`. The card draws one top `separator` and, only when the window is wider than the card, one right `separator`; no full frame, no bottom or left line.
 - Content (single command only, in order):
-  - Full summary / description; no command-name or category header.
+  - Catalog description: the first line of the command summary, without a command-name or category header. Option details stay in `help <command>` (and later the dedicated `HelpReport` view), so a long option summary never grows the card past its line reserve.
   - `Args:` with the signature minus the command name, including options inline (e.g. `Args: <x> [label=<text>]`); omitted when the command takes no arguments.
   - `Aliases:` when the command has any.
   - `Unavailable:` with a short reason (e.g. “No dataset loaded”, “No annotations to clear”) when the command cannot succeed now.

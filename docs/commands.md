@@ -43,7 +43,7 @@ MCP Adapter (Stage 4) ──────────────────┘
 
 - Named options are only `key=value`: no `-o`, no `--option`, no space-separated `key value`.
 - The terminal CLI, in-GUI prompt (`:`), scripts, session files and MCP share this one grammar; there is no surface-specific syntax.
-- Faster input comes from completion and option hints ([ROADMAP](ROADMAP.md), Stage 2, task 2.13), never from alternative grammar.
+- Faster input comes from completion and option hints ([ROADMAP](../ROADMAP.md), Stage 2, task 2.13), never from alternative grammar.
 
 **Positionals are a deliberate exception** for:
 
@@ -57,44 +57,73 @@ MCP Adapter (Stage 4) ──────────────────┘
 
 **Anti-patterns.** `-l`/`--label`/positional labels for annotations; mixing flag and `key=value` styles in one command; different grammar for GUI and headless.
 
-**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](ROADMAP.md), Stage 2, task 2.13), not by alternative grammar.
+**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 2, task 2.13), not by alternative grammar.
+
+### Column references
+
+Several options take a column: `open` uses this rule for `x`, `y`, `exclude`, and `datetime-column`, and `table hide=` uses it for every item. One rule applies everywhere:
+
+- An exact column name that matches exactly one column wins. A name shared by two or more columns is ambiguous and rejected; use the column number instead.
+- Otherwise a whole number is a **1-based** column number (`1` is the first column).
+- `#` has no special meaning, so a column literally named `#1` is selected by `hide=#1`.
+
+Numeric references are 1-based in every command. This replaces the earlier 0-based `open x=<n>` / `y=<n>` behaviour and the temporary `table hide=#n` form.
 
 ## 3. Command Catalog
 
 The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup) and Stage 2 parsing profiles.
 
+Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands that take named options have an **Options** block below the table with one row per `key=value`: allowed values, default, and meaning, plus short examples. `help` prints the one-sentence description; `help <command>` also prints the option summary, aliases, and category. The `vvv-core` catalog and this section are kept in sync.
+
 ### Data & Session
 
-| Command          | Alias | Syntax                        | Description                                                                                    |
-| :--------------- | :---- | :---------------------------- | :--------------------------------------------------------------------------------------------- |
-| `open`           | `o`   | `open <path> [key=value ...]` | Load a local CSV dataset and reset the viewport; optional parsing-profile options (below).     |
-| `save`           | `w`   | `save [path]`                 | Save current annotations and session state (defaults to sidecar path next to the opened file). |
-| `load-session`   | —     | `load-session <path>`         | Restore annotations and viewport state from a saved session file.                              |
-| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.                                                  |
-| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                                                   |
-| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                                                                |
+| Command          | Alias | Syntax                        | Description                                                 |
+| :--------------- | :---- | :---------------------------- | :---------------------------------------------------------- |
+| `open`           | `o`   | `open <path> [key=value ...]` | Load a local CSV dataset and reset the viewport.            |
+| `save`           | `w`   | `save [path]`                 | Save annotations and session state next to the dataset.     |
+| `load-session`   | —     | `load-session <path>`         | Restore annotations and viewport state from a session file. |
+| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.               |
+| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                |
+| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                             |
 
-**Parsing profile on `open`.** `open` accepts the same `key=value` options as the profile schema: `delimiter`, `comment`, `trim`, `header`, `datetime-column`, `datetime-format`, `zone`, `epoch`, `x`, `x-kind`, `y`, `exclude`, `number-locale`, `on-error`. Boolean values are `true`/`false` (`1`/`0`, `yes`/`no`); `y`/`exclude` are comma-separated column references; unknown options, zones, epoch units, axis kinds and `on-error` values are rejected. `open <path> profile=<name>` applies a saved profile and cannot be combined with inline options. Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows).
+**Options — `open`**
 
-### Column references
+`open` accepts the parsing-profile fields as inline options, or one saved profile. `profile=<name>` cannot be combined with inline options. A bare `open <path>` auto-detects the delimiter and header; when any inline option is present, parsing starts from the defaults in the table below.
 
-`open` options (`x`, `y`, `exclude`, `datetime-column`) and `table hide=` share one column-reference rule:
+| Option            | Values                                             | Default                | Meaning                                                |
+| :---------------- | :------------------------------------------------- | :--------------------- | :----------------------------------------------------- |
+| `profile`         | saved profile name                                 | —                      | Apply a stored profile; exclusive with inline options. |
+| `delimiter`       | one character, `\t` (tab), or `space`              | auto-detect            | Field separator; `space` splits on whitespace.         |
+| `comment`         | one character; empty disables comments             | `#`                    | Lines starting with this character are skipped.        |
+| `trim`            | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`                 | Trim surrounding whitespace from every field.          |
+| `header`          | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`                 | Treat the first row as column names.                   |
+| `datetime-column` | column reference                                   | auto                   | Column parsed as the datetime X axis.                  |
+| `datetime-format` | datetime template                                  | auto (ISO-8601)        | Explicit timestamp template for `datetime-column`.     |
+| `zone`            | `UTC`/`Z`, `+HH`, `+HHMM`, `+HH:MM`, `-HH[:MM]`    | `UTC`                  | Zone applied when a timestamp carries no offset.       |
+| `epoch`           | `seconds`/`s`, `millis`/`ms`                       | — (parse as text)      | Read `datetime-column` as Unix epoch in this unit.     |
+| `x`               | column reference                                   | auto                   | Column used as the X axis.                             |
+| `x-kind`          | `continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical` | auto | Axis kind; classified from the data when omitted. |
+| `y`               | comma-separated column references                  | auto (first available) | Columns plotted as Y series.                           |
+| `exclude`         | comma-separated column references                  | —                      | Columns dropped before Y selection.                    |
+| `number-locale`   | BCP-47 locale such as `ru-RU`; empty resets to `.` | —                      | Decimal-separator locale for numeric cells.            |
+| `on-error`        | `abort`, `ignore`                                  | `abort`                | Fail on the first malformed row, or skip it.           |
 
-- An exact column name that matches one column selects that column.
-- A whole number is a **1-based** column number (`1` is the first column).
-- A name shared by two or more columns is ambiguous and rejected; use the column number instead.
-- `#` has no special meaning, so a column literally named `#1` is selected by `hide=#1`.
+```text
+open data/btcusd.csv
+open data/btcusd.csv delimiter=";" header=true y=open,close number-locale=ru-RU
+open data/btcusd.csv profile=btc-daily
+```
 
-Numeric references are 1-based in every command. This replaces the earlier 0-based `open x=<n>` / `y=<n>` behaviour and the temporary `table hide=#n` form.
+Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). Unknown options, zones, epoch units, axis kinds, and `on-error` values are rejected.
 
 ### Viewport & Navigation
 
-| Command | Alias | Syntax                  | Description                                                                       |
-| :------ | :---- | :---------------------- | :-------------------------------------------------------------------------------- |
-| `range` | `r`   | `range <x_min> <x_max>` | Set the visible horizontal domain range explicitly.                               |
-| `zoom`  | `z`   | `zoom <factor>`         | Zoom horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
-| `pan`   | `p`   | `pan <dx> [dy]`         | Shift the visible viewport by logical delta `dx` (and optional `dy`).             |
-| `reset` | —     | `reset`                 | Reset viewport bounds to fit the active series (`auto-fit`).                      |
+| Command | Alias | Syntax                  | Description                                                                           |
+| :------ | :---- | :---------------------- | :------------------------------------------------------------------------------------ |
+| `range` | `r`   | `range <x_min> <x_max>` | Set the visible horizontal domain range explicitly.                                   |
+| `zoom`  | `z`   | `zoom <factor>`         | Zoom the horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
+| `pan`   | `p`   | `pan <dx> [dy]`         | Shift the visible viewport by logical delta `dx` (and optional `dy`).                 |
+| `reset` | —     | `reset`                 | Reset viewport bounds to fit the active series (`auto-fit`).                          |
 
 ### Logical Annotations
 
@@ -105,20 +134,48 @@ Numeric references are 1-based in every command. This replaces the earlier 0-bas
 | `zone`              | `zn`  | `zone <x1> <x2> [label=<text>]` | Highlight a logical X interval `[x1, x2]`.                |
 | `clear-annotations` | `ca`  | `clear-annotations`             | Remove all user annotations from the active state.        |
 
+**Options — `vline`, `hline`, `zone`**
+
+| Option  | Values                            | Default | Meaning                                   |
+| :------ | :-------------------------------- | :------ | :---------------------------------------- |
+| `label` | text; quote it when it has spaces | none    | Annotation caption shown with the marker. |
+
+```text
+vline 42 label=Breakout
+zone 100 200 label="Entry zone"
+```
+
 ### Introspection & Control
 
-| Command  | Alias  | Syntax           | Description                                                                                |
-| :------- | :----- | :--------------- | :----------------------------------------------------------------------------------------- |
-| `status` | `info` | `status`         | Report active dataset path, axis kind, point count, viewport bounds, and annotation count. |
-| `table`  | `t`    | `table [numbers=<bool>] [pad=<n>] [hide=<columns>] [search=<text>]` | Toggle the read-only data-table side panel; `numbers=` sets the row-number gutter, `pad=` the column gap, `hide=` the hidden columns, `search=` the row filter. |
-| `help`   | `?`    | `help [command]` | List available commands or show detailed syntax for a single command.                      |
-| `quit`   | `q`    | `quit`           | Exit the application (or terminate `stdin` batch execution).                               |
+| Command  | Alias  | Syntax                  | Description                                                          |
+| :------- | :----- | :---------------------- | :------------------------------------------------------------------- |
+| `status` | `info` | `status`                | Report dataset, axis, point count, viewport bounds, and annotations. |
+| `table`  | `t`    | `table [key=value ...]` | Toggle the read-only data-table panel.                               |
+| `help`   | `?`    | `help [command]`        | List available commands or show one command in detail.               |
+| `quit`   | `q`    | `quit`                  | Exit the application or terminate `stdin` batch execution.           |
 
-**Table options.** Bare `table` toggles the panel. `numbers=<bool>` shows or hides the 1-based original row numbers; `pad=<n>` sets the number of blank character cells between columns (integer ≥ `1`, default `2`). `hide=<columns>` replaces the hidden-column set with a comma-separated list of column references—exact names or 1-based numbers (`table hide=time,volume`, `table hide=2`); `hide=` (empty) shows every column again. `search=<text>` replaces the row filter with a case-insensitive substring over visible cells; `search=` (empty) clears it, and a quoted value may contain spaces (`table search="open high"`). The search string is core state, so the panel's search box, the CLI and future MCP all read and write the same value; `open` clears it with the rest of the table state. The `hide=` list names the exceptions, is declarative (it replaces the previous set, including columns hidden by a header click or the column menu) and requires an opened dataset. Options can be combined (`table numbers=true pad=3 hide=open search=breakout`) and imply the panel is shown. Legacy positional forms (`table numbers`, `table pad 2`) are rejected in favour of `key=value`.
+**Options — `table`**
+
+Bare `table` toggles the panel; any option implies the panel is shown. Options are validated before any state changes, and legacy positional forms (`table numbers`, `table pad 2`) are rejected.
+
+| Option    | Values                                             | Default | Meaning                                                                      |
+| :-------- | :------------------------------------------------- | :------ | :--------------------------------------------------------------------------- |
+| `numbers` | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`  | Show the 1-based original row-number gutter.                                 |
+| `pad`     | integer `>= 1`                                     | `2`     | Blank character cells between columns.                                       |
+| `hide`    | comma-separated column references; empty shows all | none    | Replace the hidden-column set; columns not listed stay visible.              |
+| `search`  | text; empty clears; quote to include spaces        | empty   | Replace the row filter with a case-insensitive substring over visible cells. |
+
+```text
+table numbers=false pad=3 hide=time,volume search=breakout
+table search="open high"
+table search=
+```
+
+The hidden-column set and the search string are core state, so the panel, the CLI, and future MCP read and write the same values. `open` clears both with the rest of the table state. `hide=` is declarative: it replaces any previous set, including columns hidden through the header click or column menu, and requires an opened dataset.
 
 ### Output Conventions
 
-`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds aliases and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
+`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds the option summary, aliases, and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
 
 ## 4. Terminal CLI (`vvv-app`) Contract
 

@@ -848,9 +848,15 @@ impl VvvApp {
                         .show(ui, |ui| {
                             ui.set_width(content_width);
                             ui.spacing_mut().item_spacing.y = 0.0;
+                            // The card is a compact hint: it shows the catalog
+                            // description (the first summary line). Option
+                            // details are reserved for `help <command>` and the
+                            // future HelpReport view, so a long option summary
+                            // never pushes the card past its line reserve.
+                            let summary = spec.summary.lines().next().unwrap_or(spec.summary);
                             ui.add(
                                 egui::Label::new(level2_text(
-                                    spec.summary,
+                                    summary,
                                     theme::color(GRUVBOX_DARK.card_text),
                                 ))
                                 .wrap(),

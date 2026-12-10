@@ -51,7 +51,9 @@ pub struct CommandSpec {
     pub aliases: &'static [&'static str],
     /// Argument syntax shown in help and completion.
     pub syntax: &'static str,
-    /// One-line description.
+    /// Short description; the first line is the catalog description, and any
+    /// following lines are shown only by `help <command>` (e.g. an option
+    /// summary).
     pub summary: &'static str,
     /// Catalog grouping.
     pub category: Category,
@@ -63,7 +65,14 @@ pub const CATALOG: [CommandSpec; 18] = [
         name: "open",
         aliases: &["o"],
         syntax: "open <path> [key=value ...]",
-        summary: "Load a local CSV dataset (optional profile options) and reset the viewport.",
+        summary: concat!(
+            "Load a local CSV dataset and reset the viewport.\n",
+            "Options: profile=<name> (saved profile; exclusive with inline options) or ",
+            "delimiter=<char>, comment=<char>, trim=<bool>, header=<bool>, ",
+            "datetime-column=<col>, datetime-format=<template>, zone=<zone>, epoch=<s|ms>, ",
+            "x=<col>, x-kind=<kind>, y=<cols>, exclude=<cols>, number-locale=<locale>, ",
+            "on-error=<abort|ignore>.",
+        ),
         category: Category::DataSession,
     },
     CommandSpec {
@@ -112,42 +121,51 @@ pub const CATALOG: [CommandSpec; 18] = [
         name: "zoom",
         aliases: &["z"],
         syntax: "zoom <factor>",
-        summary: "Zoom the horizontal viewport around its center.",
+        summary: "Zoom the horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out).",
         category: Category::Viewport,
     },
     CommandSpec {
         name: "pan",
         aliases: &["p"],
         syntax: "pan <dx> [dy]",
-        summary: "Shift the visible viewport by logical deltas.",
+        summary: "Shift the visible viewport by logical delta `dx` (and optional `dy`).",
         category: Category::Viewport,
     },
     CommandSpec {
         name: "reset",
         aliases: &[],
         syntax: "reset",
-        summary: "Reset viewport bounds to fit the active series.",
+        summary: "Reset viewport bounds to fit the active series (`auto-fit`).",
         category: Category::Viewport,
     },
     CommandSpec {
         name: "vline",
         aliases: &["vl"],
         syntax: "vline <x> [label=<text>]",
-        summary: "Place a vertical marker line at logical coordinate x.",
+        summary: concat!(
+            "Place a vertical marker line at logical coordinate `x`.\n",
+            "Options: label=<text> (quote text with spaces).",
+        ),
         category: Category::Annotations,
     },
     CommandSpec {
         name: "hline",
         aliases: &["hl"],
         syntax: "hline <y> [label=<text>]",
-        summary: "Place a horizontal marker line at logical coordinate y.",
+        summary: concat!(
+            "Place a horizontal marker line at logical coordinate `y`.\n",
+            "Options: label=<text> (quote text with spaces).",
+        ),
         category: Category::Annotations,
     },
     CommandSpec {
         name: "zone",
         aliases: &["zn"],
         syntax: "zone <x1> <x2> [label=<text>]",
-        summary: "Highlight a logical X interval [x1, x2].",
+        summary: concat!(
+            "Highlight a logical X interval `[x1, x2]`.\n",
+            "Options: label=<text> (quote text with spaces).",
+        ),
         category: Category::Annotations,
     },
     CommandSpec {
@@ -161,14 +179,18 @@ pub const CATALOG: [CommandSpec; 18] = [
         name: "status",
         aliases: &["info"],
         syntax: "status",
-        summary: "Report dataset, point count, viewport bounds, and annotations.",
+        summary: "Report dataset, axis, point count, viewport bounds, and annotations.",
         category: Category::Control,
     },
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [numbers=<bool>] [pad=<n>] [hide=<columns>] [search=<text>]",
-        summary: "Toggle the data-table panel; `numbers=`, `pad=`, `hide=`, `search=` (empty clears).",
+        syntax: "table [key=value ...]",
+        summary: concat!(
+            "Toggle the read-only data-table panel.\n",
+            "Options: numbers=<bool>, pad=<n> (>= 1), hide=<columns> (empty shows all), ",
+            "search=<text> (empty clears); bare `table` toggles, options imply shown.",
+        ),
         category: Category::Control,
     },
     CommandSpec {
@@ -240,15 +262,19 @@ fn help_catalog_message(commands: &[&'static CommandSpec]) -> String {
             for _ in 0..width.saturating_sub(spec.syntax.len()) + 2 {
                 text.push(' ');
             }
-            text.push_str(spec.summary);
+            text.push_str(spec.summary.lines().next().unwrap_or(spec.summary));
         }
     }
     text
 }
 
-/// Renders one catalog entry with its aliases and category.
+/// Renders one catalog entry with its option summary, aliases and category.
 fn help_detail_message(spec: &CommandSpec) -> String {
-    let mut text = format!("{}\n  {}", spec.syntax, spec.summary);
+    let mut text = String::from(spec.syntax);
+    for line in spec.summary.lines() {
+        text.push_str("\n  ");
+        text.push_str(line);
+    }
     if !spec.aliases.is_empty() {
         text.push_str("\n  aliases: ");
         text.push_str(&spec.aliases.join(", "));
@@ -1780,6 +1806,75 @@ mod tests {
         assert!(output.message.starts_with("zoom <factor>\n  Zoom"));
         assert!(output.message.contains("aliases: z"));
         assert!(output.message.contains("category: Viewport & Navigation"));
+        Ok(())
+    }
+
+    #[test]
+    fn help_open_lists_parsing_options() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("help open")?;
+        for key in [
+            "profile=<name>",
+            "delimiter=<char>",
+            "comment=<char>",
+            "trim=<bool>",
+            "header=<bool>",
+            "datetime-column=<col>",
+            "datetime-format=<template>",
+            "zone=<zone>",
+            "epoch=<s|ms>",
+            "x=<col>",
+            "x-kind=<kind>",
+            "y=<cols>",
+            "exclude=<cols>",
+            "number-locale=<locale>",
+            "on-error=<abort|ignore>",
+        ] {
+            assert!(
+                output.message.contains(key),
+                "help open missing `{key}`:\n{}",
+                output.message
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn help_table_lists_table_options() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("help table")?;
+        for key in [
+            "numbers=<bool>",
+            "pad=<n>",
+            "hide=<columns>",
+            "search=<text>",
+        ] {
+            assert!(
+                output.message.contains(key),
+                "help table missing `{key}`:\n{}",
+                output.message
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn help_catalog_keeps_options_out_of_the_table() -> TestResult {
+        let mut state = CoreState::new();
+        let catalog = state.execute("help")?;
+        let open_row = catalog
+            .message
+            .lines()
+            .find(|line| line.trim_start().starts_with("open <path>"))
+            .ok_or("missing open row")?;
+        assert!(open_row.contains("Load a local CSV dataset"));
+        assert!(
+            !open_row.contains("datetime-column"),
+            "options belong to `help open`, not the catalog: {open_row}"
+        );
+
+        let detail = state.execute("help open")?;
+        assert!(detail.message.contains("datetime-column=<col>"));
         Ok(())
     }
 
