@@ -1,0 +1,430 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Per-series presentation model: how a series is drawn.
+//!
+//! A [`Presentation`] is a first-party property of [`NamedSeries`], not a
+//! global chart mode. The defaults come from [`SERIES_PALETTE`], the shared
+//! series tokens that the chart theme also maps into the renderer. Enum
+//! variants expose stable tokens ([`MarkKind::as_str`], [`LineStyle::as_str`],
+//! [`YAxis::as_str`]) so the command parser and stored settings share one
+//! vocabulary; [`Color`] uses a `#rrggbb` token for the same reason.
+//!
+//! [`NamedSeries`]: crate::NamedSeries
+
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// Base sRGB colors for series, assigned in order.
+///
+/// This is the single source of the series palette: the `vvv-chart` theme maps
+/// these tokens into the vendor `Rgba` type, so no vendor type leaks into the
+/// core.
+pub const SERIES_PALETTE: [Color; 8] = [
+    Color::hex(0xFABD2E),
+    Color::hex(0x8EC07C),
+    Color::hex(0xD3869B),
+    Color::hex(0xB8BB26),
+    Color::hex(0x83A598),
+    Color::hex(0xFE7F18),
+    Color::hex(0xFB4934),
+    Color::hex(0xEBDBB2),
+];
+
+/// An opaque sRGB color used by a series presentation.
+///
+/// The first-party color deliberately does not use the vendor `Rgba`; the
+/// chart layer converts it when building vendor mark options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Color {
+    /// Red.
+    pub r: u8,
+    /// Green.
+    pub g: u8,
+    /// Blue.
+    pub b: u8,
+}
+
+impl Color {
+    /// An opaque color from its channels.
+    #[must_use]
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    /// An opaque color from packed `0xRRGGBB`, mirroring the vendor helper.
+    #[must_use]
+    pub const fn hex(rgb: u32) -> Self {
+        Self {
+            r: ((rgb >> 16) & 0xFF) as u8,
+            g: ((rgb >> 8) & 0xFF) as u8,
+            b: (rgb & 0xFF) as u8,
+        }
+    }
+
+    /// The packed `0xRRGGBB` value.
+    #[must_use]
+    pub const fn to_rgb24(self) -> u32 {
+        ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
+    }
+
+    /// Stable token: `#rrggbb`, lowercase.
+    #[must_use]
+    pub fn to_token(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+
+    /// Parses the stable token produced by [`Color::to_token`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        let hex = token.strip_prefix('#')?;
+        if hex.len() != 6 {
+            return None;
+        }
+        u32::from_str_radix(hex, 16).ok().map(Self::hex)
+    }
+}
+
+impl Serialize for Color {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_token())
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::from_token(&token)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown color `{token}`")))
+    }
+}
+
+/// How a series is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MarkKind {
+    /// Connected line.
+    Line,
+    /// Unconnected points.
+    Scatter,
+    /// Vertical bars.
+    Bars,
+    /// Binned distribution derived from the series.
+    Histogram,
+}
+
+impl MarkKind {
+    /// Stable token used by the command parser and stored settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Scatter => "scatter",
+            Self::Bars => "bars",
+            Self::Histogram => "histogram",
+        }
+    }
+
+    /// Parses the stable token produced by [`MarkKind::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "line" => Some(Self::Line),
+            "scatter" => Some(Self::Scatter),
+            "bars" => Some(Self::Bars),
+            "histogram" => Some(Self::Histogram),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for MarkKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for MarkKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for MarkKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::from_token(&token)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown mark kind `{token}`")))
+    }
+}
+
+/// Line dash pattern for line-like marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineStyle {
+    /// Continuous line.
+    Solid,
+    /// Dashed line.
+    Dashed,
+    /// Dotted line.
+    Dotted,
+}
+
+impl LineStyle {
+    /// Stable token used by the command parser and stored settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dashed => "dashed",
+            Self::Dotted => "dotted",
+        }
+    }
+
+    /// Parses the stable token produced by [`LineStyle::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "solid" => Some(Self::Solid),
+            "dashed" => Some(Self::Dashed),
+            "dotted" => Some(Self::Dotted),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for LineStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for LineStyle {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for LineStyle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::from_token(&token)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown line style `{token}`")))
+    }
+}
+
+/// Vertical axis a series is measured against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum YAxis {
+    /// Left vertical axis.
+    Left,
+    /// Right vertical axis.
+    Right,
+}
+
+impl YAxis {
+    /// Stable token used by the command parser and stored settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    /// Parses the stable token produced by [`YAxis::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for YAxis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for YAxis {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for YAxis {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::from_token(&token)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown y axis `{token}`")))
+    }
+}
+
+/// How one series is drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Presentation {
+    /// Mark kind.
+    pub mark: MarkKind,
+    /// Explicit series color; `None` keeps the palette default.
+    pub color: Option<Color>,
+    /// Line and stroke width in logical pixels.
+    pub line_width: f32,
+    /// Line dash pattern.
+    pub line_style: LineStyle,
+    /// Vertical axis the series is measured against.
+    pub y_axis: YAxis,
+    /// Use a logarithmic value axis.
+    pub log: bool,
+    /// Stack name; `None` overlays the series instead of stacking it.
+    pub stack: Option<String>,
+    /// Whether the series is drawn.
+    pub visible: bool,
+}
+
+impl Presentation {
+    /// The default presentation for the series at `index` in [`SERIES_PALETTE`].
+    ///
+    /// A const builder keeps per-series construction boilerplate out of the
+    /// parser and UI: the color wraps around the palette.
+    #[must_use]
+    pub const fn with_palette_index(index: usize) -> Self {
+        Self {
+            mark: MarkKind::Line,
+            color: Some(SERIES_PALETTE[index % SERIES_PALETTE.len()]),
+            line_width: 2.0,
+            line_style: LineStyle::Solid,
+            y_axis: YAxis::Left,
+            log: false,
+            stack: None,
+            visible: true,
+        }
+    }
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self::with_palette_index(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn default_presentation_follows_the_shared_palette() {
+        let presentation = Presentation::default();
+        assert_eq!(presentation.mark, MarkKind::Line);
+        assert_eq!(presentation.color, Some(SERIES_PALETTE[0]));
+        assert_eq!(presentation.line_width, 2.0);
+        assert_eq!(presentation.line_style, LineStyle::Solid);
+        assert_eq!(presentation.y_axis, YAxis::Left);
+        assert!(!presentation.log);
+        assert_eq!(presentation.stack, None);
+        assert!(presentation.visible);
+    }
+
+    #[test]
+    fn palette_index_wraps_around() {
+        assert_eq!(
+            Presentation::with_palette_index(0).color,
+            Some(SERIES_PALETTE[0])
+        );
+        assert_eq!(
+            Presentation::with_palette_index(SERIES_PALETTE.len()).color,
+            Some(SERIES_PALETTE[0])
+        );
+        assert_eq!(
+            Presentation::with_palette_index(1).color,
+            Some(SERIES_PALETTE[1])
+        );
+    }
+
+    #[test]
+    fn mark_kind_round_trips_through_its_token() {
+        for kind in [
+            MarkKind::Line,
+            MarkKind::Scatter,
+            MarkKind::Bars,
+            MarkKind::Histogram,
+        ] {
+            assert_eq!(MarkKind::from_token(kind.as_str()), Some(kind));
+            assert_eq!(MarkKind::from_token(&kind.to_string()), Some(kind));
+        }
+        assert_eq!(MarkKind::from_token("candles"), None);
+    }
+
+    #[test]
+    fn line_style_round_trips_through_its_token() {
+        for style in [LineStyle::Solid, LineStyle::Dashed, LineStyle::Dotted] {
+            assert_eq!(LineStyle::from_token(style.as_str()), Some(style));
+            assert_eq!(LineStyle::from_token(&style.to_string()), Some(style));
+        }
+        assert_eq!(LineStyle::from_token("dash-dot"), None);
+    }
+
+    #[test]
+    fn y_axis_round_trips_through_its_token() {
+        for axis in [YAxis::Left, YAxis::Right] {
+            assert_eq!(YAxis::from_token(axis.as_str()), Some(axis));
+            assert_eq!(YAxis::from_token(&axis.to_string()), Some(axis));
+        }
+        assert_eq!(YAxis::from_token("top"), None);
+    }
+
+    #[test]
+    fn color_round_trips_through_its_token() {
+        let color = Color::hex(0xFABD2E);
+        assert_eq!(color.to_rgb24(), 0xFABD2E);
+        assert_eq!(color.to_token(), "#fabd2e");
+        assert_eq!(Color::from_token("#fabd2e"), Some(color));
+        assert_eq!(Color::from_token("fabd2e"), None);
+        assert_eq!(Color::from_token("#zzzzzz"), None);
+    }
+
+    #[test]
+    fn presentation_round_trips_through_json() -> TestResult {
+        let presentation = Presentation {
+            mark: MarkKind::Scatter,
+            color: Some(Color::hex(0x8EC07C)),
+            line_width: 1.5,
+            line_style: LineStyle::Dashed,
+            y_axis: YAxis::Right,
+            log: true,
+            stack: Some("volume".to_string()),
+            visible: false,
+        };
+        let json = serde_json::to_value(&presentation)?;
+        assert_eq!(json["mark"], json!("scatter"));
+        assert_eq!(json["color"], json!("#8ec07c"));
+        assert_eq!(json["line_style"], json!("dashed"));
+        assert_eq!(json["y_axis"], json!("right"));
+
+        let parsed: Presentation = serde_json::from_value(json)?;
+        assert_eq!(parsed, presentation);
+        Ok(())
+    }
+
+    #[test]
+    fn partial_presentation_json_fills_missing_fields_from_defaults() -> TestResult {
+        let parsed: Presentation = serde_json::from_str(r#"{"log":true}"#)?;
+        assert!(parsed.log);
+        assert_eq!(parsed.mark, MarkKind::Line);
+        assert_eq!(parsed.color, Some(SERIES_PALETTE[0]));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_enum_tokens_are_rejected() {
+        assert!(serde_json::from_value::<MarkKind>(json!("stars")).is_err());
+        assert!(serde_json::from_value::<LineStyle>(json!("wavy")).is_err());
+        assert!(serde_json::from_value::<YAxis>(json!("middle")).is_err());
+        assert!(serde_json::from_value::<Color>(json!("fabd2e")).is_err());
+    }
+}

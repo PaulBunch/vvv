@@ -12,6 +12,12 @@
 
 use ferrochart_core::geom::{Css, Rgba};
 use ferrochart_core::theme::Theme;
+use vvv_core::presentation::{Color, SERIES_PALETTE};
+
+/// Opaque vendor colour from a shared series token.
+const fn series_color(color: Color) -> Rgba {
+    Rgba::hex(color.to_rgb24())
+}
 
 /// Theme name shown by a future theme picker.
 pub const NAME: &str = "Gruvbox Dark";
@@ -112,16 +118,18 @@ pub const GRUVBOX_DARK: Palette = Palette {
     up: Rgba::hex(0xB8BB26),
     down: Rgba::hex(0xFB4934),
     // Bright Gruvbox hues ordered by prominence: warm/bright first, the
-    // muted blue kept but pushed back, cream last.
+    // muted blue kept but pushed back, cream last. The values live in
+    // `vvv_core::presentation::SERIES_PALETTE` so series defaults and the
+    // chart share one source.
     series: [
-        Rgba::hex(0xFABD2E),
-        Rgba::hex(0x8EC07C),
-        Rgba::hex(0xD3869B),
-        Rgba::hex(0xB8BB26),
-        Rgba::hex(0x83A598),
-        Rgba::hex(0xFE7F18),
-        Rgba::hex(0xFB4934),
-        Rgba::hex(0xEBDBB2),
+        series_color(SERIES_PALETTE[0]),
+        series_color(SERIES_PALETTE[1]),
+        series_color(SERIES_PALETTE[2]),
+        series_color(SERIES_PALETTE[3]),
+        series_color(SERIES_PALETTE[4]),
+        series_color(SERIES_PALETTE[5]),
+        series_color(SERIES_PALETTE[6]),
+        series_color(SERIES_PALETTE[7]),
     ],
 };
 

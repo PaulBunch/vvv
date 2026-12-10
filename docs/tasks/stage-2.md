@@ -150,6 +150,8 @@ Goal: turn "how a series is drawn" into a first-party property with defaults in 
 - Attach `presentation: Presentation` to `NamedSeries` with a `Default` that draws from the `theme` series colors (a const default builder, not per-series boilerplate). `Dataset`/chart stay untouched this session.
 - Tests: defaults; stable tokens for the enums; `log` flag round-trips (non-positive rejection is 2.5.2).
 
+Check (2026-12-10): `presentation::Presentation`/`MarkKind`/`LineStyle`/`YAxis`/`Color` with stable `as_str`/`from_token`/`Display` tokens and `#rrggbb` color tokens; `NamedSeries::new` attaches `Presentation::default()` and `with_palette_index` wraps the shared `SERIES_PALETTE`. The palette was moved into `vvv-core` and `vvv-chart::theme` now maps it to vendor `Rgba`, so core stays free of vendor types. 9 unit tests (defaults, wrapped palette, tokens, color, JSON round-trip); workspace tests, clippy and fmt green.
+
 ### 2.5.2 Chart: map presentation to marks and axes
 
 Goal: render each series with its declared mark and visual properties.

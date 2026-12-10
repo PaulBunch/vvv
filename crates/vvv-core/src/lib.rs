@@ -6,6 +6,7 @@
 pub mod command;
 pub mod csv;
 pub mod datetime;
+pub mod presentation;
 pub mod profile;
 pub mod profile_store;
 pub mod session;
@@ -15,6 +16,7 @@ pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
 };
+pub use presentation::{Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis};
 pub use table::{TableColumns, TableData};
 
 use std::fmt;
@@ -264,6 +266,8 @@ pub struct NamedSeries {
     pub name: String,
     /// The parsed points.
     pub series: Series,
+    /// How the series is drawn.
+    pub presentation: Presentation,
 }
 
 impl NamedSeries {
@@ -273,6 +277,7 @@ impl NamedSeries {
         Self {
             name: name.into(),
             series,
+            presentation: Presentation::default(),
         }
     }
 }
