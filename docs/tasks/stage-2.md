@@ -140,7 +140,7 @@ Acceptance (whole 2.4): a user can inspect and filter the parsed data without le
 
 Depends on: 2.3.
 
-Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, 2.5.4 depends on 2.5.3 (and 2.5.2), and 2.5.5 (histogram) depends on 2.5.2.
+Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, 2.5.4 (command surface) depends on 2.5.1 and 2.5.2 (plus 2.5.3 for axis-line options), and 2.5.5 (histogram) depends on 2.5.2. The chart settings GUI panel is not part of 0.1.0; it moves to 2.19 (after 0.1.0).
 
 ### 2.5.1 Core: per-series presentation model
 
@@ -172,13 +172,31 @@ Goal: show/hide the axis line independently of ticks and labels.
 
 Check (2026-12-10): `AxisOptions::line_visible` defaults to `true`, so existing axes keep drawing their line. `emit_axes` now gates only the axis line on it, while ticks/labels follow `visible` and grid follows `grid`; a hidden axis (`visible: false`) still draws no line. `axis.rs` and `plot.rs` carry the dual header, and `VENDOR.md` records the third `ferrochart-plot` patch (`NOTICE` and `REUSE.toml` already attribute the vendor tree). 3 new `ferrochart-plot` tests cover line/label/grid independence, a hidden axis, and grid on/off; workspace tests, clippy and fmt green.
 
-### 2.5.4 UI: chart appearance settings
+### 2.5.4 Command surface: chart & series presentation
 
-Goal: expose axis visibility and axis-line visibility (plus grid and per-series overrides) as settings with defaults from the shared tokens.
+Goal: design and implement **commands** that set chart-level and per-series presentation, consistent with [`docs/commands.md`](../commands.md), without a GUI settings widget.
 
-- Add a small settings panel in `vvv-ui` to toggle axis `visible`, `line_visible` (from 2.5.3), grid, and per-series `visible`/`color`/`line_width`. Writes flow through the core presentation model (2.5.1) into `PlotView` (2.5.2).
-- Defaults stay in the shared `theme` tokens; user overrides are per series.
-- Tests: toggling axis-line visibility renders the expected line/label/grid combination; settings round-trip through the presentation model.
+**Design constraints** (document them in the task text or a short subsection):
+
+- Canon: `command [positionals…] [key=value…]`; named options are **only** `key=value` (no `-o`, no subcommand flags like `table numbers`).
+- Positionals are **not** used for presentation flags (paths and coordinates remain the documented exceptions elsewhere).
+- The same commands serve the CLI, the in-GUI `:`, scripts, future session restore and MCP.
+- Address series stably: by name (`series=close`) and/or 1-based index; define the behaviour when `series=` is omitted (single series / focused / error — pick one rule and state it).
+- Chart/view-level and series-level options must be separable (axis/grid/line_visible vs mark/color/width/style/y-axis/log/stack/visible).
+- **Scaling hooks (design only, do not implement sessions/tabs):** settings live in core presentation/axis state, not in egui widgets; a later session persists the same snapshot; the default target is the focused view; an optional future `view=`/`panel=` is an extension point, not required now.
+- Prefer **few verbs + `key=value`** over many micro-commands; commands should be idempotent.
+- **Out of scope for 2.5.4:** the egui settings panel, theme editor, OHLC-specific chrome, and implementing the full session model.
+
+**Suggested split** (run in order):
+
+1. **Design note** — a short write-up in `docs/commands.md` (catalog + principles) and/or a brief subsection: objects (chart vs series), addressing, chosen verb(s), option keys, the omitted-`series=` rule, and extension points for multi-view/session. No production feature code in this bullet beyond docs if the next bullets implement.
+2. **Core + parser** — parse/validate/apply into `Presentation` / axis options / `CoreState`; reject unknown series, bad colors and an invalid log domain; mirror the bool/token conventions used by `open`/`table`.
+3. **Chart wire-through** — ensure command apply updates what `PlotView` already maps in 2.5.2; no second source of truth in the UI.
+4. **Tests + docs** — parser/execute tests; `docs/commands.md` catalog lines; help/catalog strings; workspace tests green.
+
+Concrete command names and keys may be chosen by the implementer **within** the constraints above; do not invent a second grammar.
+
+Acceptance (2.5.4): axis/grid/line visibility and per-series presentation can be changed via commands alone; state lives in core; no settings panel is required.
 
 ### 2.5.5 Histogram mark
 
@@ -187,7 +205,7 @@ Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot
 - Add `crates/vvv-chart/src/derived.rs`: `histogram(series, bins)` → a `Bars` mark from `compute::histogram` + `Bins::Count`. Route `MarkKind::Histogram` in the `set_data` mapping added in 2.5.2 to this helper.
 - Tests: histogram bin edges/counts for a known sample; bin-count option respected; empty series → empty mark.
 
-Acceptance (whole 2.5): the same series can be presented in the supported forms without reloading or losing annotations.
+Acceptance (whole 2.5): the same series can be presented in the supported forms without reloading or losing annotations, and presentation, axis and grid are reachable from the unified command surface (a GUI panel is not part of 2.5 acceptance).
 
 ## 2.6 Candlestick and volume rendering
 
@@ -204,8 +222,8 @@ Acceptance: a CSV with OHLC columns renders candles and volume without first-par
 
 Depends on: 2.3, 2.5.
 
-- Multiple marks on one `Plot` with independent left/right axes; legend/visibility controls.
-- Panels: `Chart` panes for financial views; for generic plots, several `Plot` instances synchronized by `PlotEvent::ViewChanged` in `vvv-chart`.
+- Multiple marks on one `Plot` with independent left/right axes; per-series visibility is driven through the command surface from 2.5.4 (no separate legend/settings widget in 0.1.0; the legend is task 2.20).
+- Panels (chart-internal, not egui panels): `Chart` panes for financial views; for generic plots, several `Plot` instances synchronized by `PlotEvent::ViewChanged` in `vvv-chart`.
 - Provide a clear rule for which axis drives the sync and what happens with different ranges.
 - Tests: two plots stay aligned after pan/zoom; independent Y scales; no feedback loop when copying view ranges.
 
@@ -214,11 +232,12 @@ Acceptance: at least two synchronized views of the same dataset pan/zoom togethe
 ## Cursor/crosshair mode (pre-release)
 
 - Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
+- Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
 - Reuse the vendor crosshair toggle/style where it suffices; otherwise add a narrow `ferrochart-plot` patch.
-- Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch.
+- Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch. Cursor mode shares the same chart-level command style as 2.5.4; implementing it is not part of 2.5.4.
 - Tests: default off, each mode renders, the choice persists.
 
-Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice.
+Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
 
 ## Milestone 0.1.0 — first public release
 
@@ -226,10 +245,10 @@ Cut the first public release after 2.7 (plus the crosshair mode), before the rem
 
 **In 0.1.0**
 
-- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation, candlesticks with volume, and multiple series/panels/Y axes.
+- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation (configured via commands), candlesticks with volume, and multiple series/panels/Y axes.
 - Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, and session save/restore.
 
-**Not in 0.1.0** (post-release): data composition (2.8), columnar cache (2.9), screenshot-overlay (2.10), image export (2.11), the Stage 2 test/documentation sweep (2.12), command-bar/status polish (2.13), and the theme system (2.14).
+**Not in 0.1.0** (post-release): data composition (2.8), columnar cache (2.9), screenshot-overlay (2.10), image export (2.11), the Stage 2 test/documentation sweep (2.12), command-bar/status polish (2.13), the theme system (2.14), the chart settings GUI panel (2.19), the chart legend (2.20), and UI panels/tabs (Stage 3 session model).
 
 **Release checklist**
 
@@ -361,3 +380,23 @@ Depends on: 2.3.
 - Tests: duplicate category keys detected; non-finite epoch/datetime rejected.
 
 Acceptance: semantically invalid X is surfaced to the user, not silently coerced.
+
+## 2.19 Chart settings panel (GUI)
+
+Depends on: 2.5.4 command surface; benefits from 2.7 (multi-view) and optionally 2.14 (theme).
+
+- Goal: an `egui` panel that **only** drives the existing commands/core API (toggles and fields map to the same `key=value` operations), for axis/grid and per-series presentation.
+- Do not add parallel business logic in the widget: it reads state from core and writes through the command/core path used by 2.5.4.
+- Tests: every control has a command equivalent; the panel can be absent while headless/scripts still configure the chart.
+
+Acceptance: every panel control has a command equivalent, and the chart is fully configurable without the panel.
+
+## 2.20 Chart legend and series visibility (GUI)
+
+Depends on: 2.7 (multi-series) and 2.5.4 (command surface); benefits from 2.14 (theme).
+
+- Add a chart-native legend (series name plus color sample) and per-series visibility controls; both read `Presentation` from core and write through the same command/core path as 2.5.4, with no parallel state.
+- The legend is chart chrome (rendered near the plot), not an egui settings panel; keep it optional and collapsible. This restores the `docs/ui-style.md` rule that a legend is required beyond four series; 0.1.0 ships command-driven visibility without it.
+- Tests: the legend lists visible series with resolved colors; toggling visibility updates the chart and is reproducible through the command; hidden series disappear from both legend and plot.
+
+Acceptance: series can be identified and toggled from the chart, and every legend/visibility action has a command equivalent.
