@@ -16,8 +16,8 @@ use ferrochart_plot::{
     PlotOptions, RuleId, RuleLabelPlace, RuleOptions,
 };
 use vvv_core::{
-    Anchor, Annotation, AxisKind, Color, Dataset, KeyKind, LineStyle, MarkKind, Presentation,
-    SERIES_PALETTE, Series, Viewport, YAxis,
+    Anchor, Annotation, AxisKind, ChartStyle, Color, Dataset, KeyKind, LineStyle, MarkKind,
+    Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
 };
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
@@ -28,6 +28,8 @@ pub struct PlotView {
     rules: Vec<RuleId>,
     categories: Vec<String>,
     data_revision: Option<u64>,
+    /// Core presentation revision already applied to axes and marks.
+    presentation_revision: Option<u64>,
     /// Core viewport revision already applied to the plot.
     applied_revision: Option<u64>,
     /// Core viewport matching the last applied or read-back live view.
@@ -58,6 +60,7 @@ impl PlotView {
             rules: Vec::new(),
             categories: Vec::new(),
             data_revision: None,
+            presentation_revision: None,
             applied_revision: None,
             synced_view: None,
             annotations_revision: None,
@@ -79,22 +82,45 @@ impl PlotView {
 
     /// Installs `dataset` when `revision` differs from the installed one.
     ///
-    /// Each series gets one mark at its index, configured from its
-    /// [`Presentation`]; marks are reused and data is set once per revision.
-    /// Returns whether the mark data was rebuilt.
+    /// Thin wrapper over [`set_data_styled`](Self::set_data_styled) for callers
+    /// without presentation state: it uses presentation revision `0` and the
+    /// default [`ChartStyle`].
     ///
     /// # Errors
     ///
     /// A [`ferrochart_core::Error`] if the plot rejects the axis or the data,
     /// or if a series requests a log axis with non-positive values.
     pub fn set_data(&mut self, dataset: &Dataset, revision: u64) -> Result<bool, Error> {
-        if self.data_revision == Some(revision) {
+        self.set_data_styled(dataset, revision, 0, ChartStyle::default())
+    }
+
+    /// Installs `dataset` and presentation when either revision changes.
+    ///
+    /// Mark data is rebuilt on a new `data_revision`; a presentation-only
+    /// change reapplies axes and mark options, replacing a mark only when its
+    /// kind changed. Returns whether anything was applied.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the plot rejects the axes, the data, or
+    /// a series that requests a log axis with non-positive values.
+    pub fn set_data_styled(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
+    ) -> Result<bool, Error> {
+        let data_changed = self.data_revision != Some(data_revision);
+        let presentation_changed = self.presentation_revision != Some(presentation_revision);
+        if !data_changed && !presentation_changed {
             return Ok(false);
         }
 
         let Some(first) = dataset.first() else {
             self.clear();
-            self.data_revision = Some(revision);
+            self.data_revision = Some(data_revision);
+            self.presentation_revision = Some(presentation_revision);
             return Ok(true);
         };
 
@@ -109,56 +135,58 @@ impl PlotView {
             validate_log_axis(dataset, YAxis::Right)?;
         }
 
-        self.plot.set_axis(AxisId::X, axis_options(&first.series))?;
+        self.plot
+            .set_axis(AxisId::X, axis_options(&first.series, style))?;
         self.plot.set_axis(
             AxisId::Left,
-            y_axis_options(log_left, uses_axis(dataset, YAxis::Left)),
+            y_axis_options(log_left, uses_axis(dataset, YAxis::Left), style),
         )?;
-        self.plot
-            .set_axis(AxisId::Right, y_axis_options(log_right, true))?;
-        self.x_scale = if first.series.domain_key() == KeyKind::Timestamp {
-            1000.0
-        } else {
-            1.0
-        };
-        self.categories = first.series.categories().to_vec();
-        if !self.categories.is_empty() {
-            let labels: Vec<&str> = self.categories.iter().map(String::as_str).collect();
-            self.plot.set_categories(AxisId::X, &labels)?;
+        self.plot.set_axis(
+            AxisId::Right,
+            y_axis_options(log_right, uses_axis(dataset, YAxis::Right), style),
+        )?;
+
+        if data_changed {
+            self.x_scale = if first.series.domain_key() == KeyKind::Timestamp {
+                1000.0
+            } else {
+                1.0
+            };
+            self.categories = first.series.categories().to_vec();
+            if !self.categories.is_empty() {
+                let labels: Vec<&str> = self.categories.iter().map(String::as_str).collect();
+                self.plot.set_categories(AxisId::X, &labels)?;
+            }
         }
 
         let stacks = stack_ids(dataset);
         for (index, (named, stack)) in dataset.series.iter().zip(&stacks).enumerate() {
-            let x = named
-                .series
-                .points()
-                .iter()
-                .map(|point| point.x * self.x_scale)
-                .collect();
-            let y = named.series.points().iter().map(|point| point.y).collect();
             let kind = plot_mark_kind(named.presentation.mark);
             let options = mark_options(&named.presentation, index, *stack);
-            let id = match self.marks.get(index) {
-                Some(id) if self.plot.mark_kind(*id) == Some(kind) => {
-                    self.plot.set_mark_options(*id, options)?;
-                    *id
+            match self.marks.get(index).copied() {
+                Some(id) if self.plot.mark_kind(id) == Some(kind) => {
+                    self.plot.set_mark_options(id, options)?;
+                    if data_changed {
+                        self.plot
+                            .set_data(id, mark_data(&named.series, self.x_scale))?;
+                    }
                 }
                 Some(id) => {
                     // The vendor plot has no kind setter, so a kind switch
-                    // replaces the mark at the same series index. Its data is
-                    // set again below, still once for this revision.
-                    self.plot.remove_mark(*id)?;
+                    // replaces the mark at the same series index.
+                    self.plot.remove_mark(id)?;
                     let new_id = self.plot.add_mark(kind, options)?;
                     self.marks[index] = new_id;
-                    new_id
+                    self.plot
+                        .set_data(new_id, mark_data(&named.series, self.x_scale))?;
                 }
                 None => {
                     let id = self.plot.add_mark(kind, options)?;
                     self.marks.push(id);
-                    id
+                    self.plot
+                        .set_data(id, mark_data(&named.series, self.x_scale))?;
                 }
-            };
-            self.plot.set_data(id, MarkData::xy(x, y))?;
+            }
         }
         while self.marks.len() > dataset.series.len() {
             if let Some(id) = self.marks.pop() {
@@ -166,11 +194,14 @@ impl PlotView {
             }
         }
 
-        self.data_revision = Some(revision);
-        // The axis reset above dropped the explicit view.
+        self.data_revision = Some(data_revision);
+        self.presentation_revision = Some(presentation_revision);
+        // The axis updates above dropped the explicit view.
         self.applied_revision = None;
         self.synced_view = None;
-        self.annotations_revision = None;
+        if data_changed {
+            self.annotations_revision = None;
+        }
         Ok(true)
     }
 
@@ -327,6 +358,7 @@ impl PlotView {
         }
         self.remove_annotation_rules();
         self.categories.clear();
+        self.presentation_revision = None;
         self.annotations_revision = None;
         self.applied_revision = None;
         self.synced_view = None;
@@ -348,12 +380,18 @@ impl PlotView {
     }
 }
 
-fn axis_options(series: &Series) -> AxisOptions {
-    match (series.axis_kind(), series.domain_key()) {
+fn axis_options(series: &Series, style: ChartStyle) -> AxisOptions {
+    let mut options = match (series.axis_kind(), series.domain_key()) {
         (_, KeyKind::Timestamp) => AxisOptions::date(),
         (AxisKind::Categorical, _) => AxisOptions::category(),
         _ => AxisOptions::linear(),
-    }
+    };
+    options.visible = style.axis_visible.unwrap_or(options.visible);
+    options.line_visible = style.axis_line_visible.unwrap_or(options.visible);
+    options.grid = style
+        .grid
+        .unwrap_or(series.axis_kind() != AxisKind::Categorical);
+    options
 }
 
 /// Vendor mark kind for a presentation mark.
@@ -368,13 +406,16 @@ fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
 }
 
 /// Value-axis options for one side.
-fn y_axis_options(log: bool, visible: bool) -> AxisOptions {
-    let options = if log {
+fn y_axis_options(log: bool, used: bool, style: ChartStyle) -> AxisOptions {
+    let mut options = if log {
         AxisOptions::log()
     } else {
         AxisOptions::linear()
     };
-    if visible { options } else { options.hidden() }
+    options.visible = style.axis_visible.unwrap_or(used);
+    options.line_visible = style.axis_line_visible.unwrap_or(options.visible);
+    options.grid = style.grid.unwrap_or(true);
+    options
 }
 
 /// Whether a visible series requests a log axis on `axis`.
@@ -405,16 +446,22 @@ fn validate_log_axis(dataset: &Dataset, axis: YAxis) -> Result<(), Error> {
     Ok(())
 }
 
-/// Series color, keeping the per-index palette when the color is the default.
-///
-/// [`Presentation::default`] stores the first palette color rather than
-/// `None`, so that exact value means "unset" here; any other explicit color
-/// wins.
+/// Series color: an explicit presentation color, or the palette by index.
 fn resolved_color(presentation: &Presentation, index: usize) -> Color {
-    match presentation.color {
-        Some(color) if color != SERIES_PALETTE[0] => color,
-        _ => SERIES_PALETTE[index % SERIES_PALETTE.len()],
-    }
+    presentation
+        .color
+        .unwrap_or(SERIES_PALETTE[index % SERIES_PALETTE.len()])
+}
+
+/// Vendor mark data for one core series.
+fn mark_data(series: &Series, x_scale: f64) -> MarkData {
+    let x = series
+        .points()
+        .iter()
+        .map(|point| point.x * x_scale)
+        .collect();
+    let y = series.points().iter().map(|point| point.y).collect();
+    MarkData::xy(x, y)
 }
 
 /// Vendor mark options for one series presentation.
@@ -623,6 +670,133 @@ mod tests {
         assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
         assert_eq!(view.marks.first().copied(), Some(id));
         assert_eq!(view.plot().mark_data(id).map(|data| data.y.len()), Some(64));
+        Ok(())
+    }
+
+    #[test]
+    fn chart_style_maps_axis_flags() -> TestResult {
+        let style = ChartStyle {
+            axis_visible: Some(false),
+            axis_line_visible: Some(true),
+            grid: Some(false),
+        };
+        let mut view = PlotView::new();
+        assert!(view.set_data_styled(&dataset(&numeric_series()), 1, 1, style)?);
+        for id in [AxisId::X, AxisId::Right] {
+            let axis = view.plot().axis(id);
+            assert!(!axis.visible, "{id:?} labels");
+            assert!(axis.line_visible, "{id:?} line");
+            assert!(!axis.grid, "{id:?} grid");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn auto_grid_follows_the_axis_kind() -> TestResult {
+        let mut view = PlotView::new();
+        view.set_data_styled(&dataset(&numeric_series()), 1, 1, ChartStyle::default())?;
+        assert!(view.plot().axis(AxisId::X).grid, "numeric X grid");
+        assert!(view.plot().axis(AxisId::Right).grid, "numeric Y grid");
+
+        let timestamp = Series::new(
+            vec![
+                Point { x: 0.0, y: 1.0 },
+                Point {
+                    x: 86_400.0,
+                    y: 2.0,
+                },
+            ],
+            AxisKind::ContinuousDateTime,
+            KeyKind::Timestamp,
+        );
+        let dated = Dataset::new("d", vec![NamedSeries::new("y", timestamp)]);
+        view.set_data_styled(&dated, 2, 1, ChartStyle::default())?;
+        assert!(view.plot().axis(AxisId::X).grid, "date X grid");
+
+        let category = Series::with_categories(
+            vec![Point { x: 0.0, y: 1.0 }, Point { x: 1.0, y: 2.0 }],
+            AxisKind::Categorical,
+            KeyKind::Category,
+            vec!["a".to_string(), "b".to_string()],
+        );
+        let cats = Dataset::new("c", vec![NamedSeries::new("y", category)]);
+        view.set_data_styled(&cats, 3, 1, ChartStyle::default())?;
+        assert!(!view.plot().axis(AxisId::X).grid, "category X grid");
+        Ok(())
+    }
+
+    #[test]
+    fn auto_hides_unused_y_axis_and_explicit_visibility_shows_it() -> TestResult {
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        assert!(!view.plot().axis(AxisId::Left).visible);
+        assert!(view.plot().axis(AxisId::Right).visible);
+
+        let style = ChartStyle {
+            axis_visible: Some(true),
+            ..ChartStyle::default()
+        };
+        view.set_data_styled(&data, 1, 2, style)?;
+        let left = view.plot().axis(AxisId::Left);
+        assert!(left.visible);
+        assert!(left.line_visible);
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_revision_updates_marks_without_a_new_dataset() -> TestResult {
+        let mut series = NamedSeries::new("a", numeric_series());
+        series.presentation.color = Some(Color::hex(0x12_3456));
+        let data = Dataset::new("test", vec![series]);
+        let mut view = PlotView::new();
+        assert!(view.set_data_styled(&data, 1, 1, ChartStyle::default())?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let before = view.plot().mark_data(id).ok_or("no data")?;
+        let (x_before, y_before) = (before.x.clone(), before.y.clone());
+
+        let mut updated = data.clone();
+        updated.series[0].presentation.line_width = 4.0;
+        updated.series[0].presentation.color = Some(Color::hex(0xFF_0000));
+        assert!(view.set_data_styled(&updated, 1, 2, ChartStyle::default())?);
+        assert_eq!(view.marks.first().copied(), Some(id));
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.line_width, Css(4.0));
+        assert_eq!(options.color, Some(Rgba::hex(0xFF_0000)));
+        let after = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(after.x, x_before);
+        assert_eq!(after.y, y_before);
+
+        assert!(!view.set_data_styled(&updated, 1, 2, ChartStyle::default())?);
+
+        let mut switched = updated.clone();
+        switched.series[0].presentation.mark = MarkKind::Scatter;
+        assert!(view.set_data_styled(&switched, 1, 3, ChartStyle::default())?);
+        let new_id = *view.marks.first().ok_or("no mark")?;
+        assert_eq!(view.plot().mark_kind(new_id), Some(PlotMarkKind::Scatter));
+        assert_eq!(
+            view.plot().mark_data(new_id).map(|data| data.y.len()),
+            Some(64)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_palette_color_on_a_later_series_is_kept() -> TestResult {
+        let mut explicit = NamedSeries::new("b", numeric_series());
+        explicit.presentation.color = Some(SERIES_PALETTE[0]);
+        let data = Dataset::new(
+            "test",
+            vec![NamedSeries::new("a", numeric_series()), explicit],
+        );
+        let mut view = PlotView::new();
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        let id = *view.marks.get(1).ok_or("no mark")?;
+        let color = view
+            .plot()
+            .mark_options(id)
+            .and_then(|options| options.color);
+        assert_eq!(color, Some(Rgba::hex(SERIES_PALETTE[0].to_rgb24())));
         Ok(())
     }
 
