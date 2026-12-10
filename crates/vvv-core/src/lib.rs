@@ -16,7 +16,9 @@ pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
 };
-pub use presentation::{Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis};
+pub use presentation::{
+    ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
+};
 pub use table::{TableColumns, TableData};
 
 use std::fmt;
@@ -390,12 +392,14 @@ pub struct CoreState {
     pub(crate) profile: Option<crate::profile::ParsingProfile>,
     pub(crate) profile_store: Option<PathBuf>,
     pub(crate) data: Option<Dataset>,
+    pub(crate) chart_style: ChartStyle,
     pub(crate) table: TableData,
     pub(crate) columns: TableColumns,
     pub(crate) viewport: Viewport,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
+    pub(crate) presentation_revision: u64,
     pub(crate) viewport_revision: u64,
     pub(crate) annotations_generation: u64,
     pub(crate) show_table: bool,
@@ -412,12 +416,14 @@ impl Default for CoreState {
             profile: None,
             profile_store: None,
             data: None,
+            chart_style: ChartStyle::default(),
             table: TableData::default(),
             columns: TableColumns::default(),
             viewport: Viewport::default(),
             annotations: Vec::new(),
             generation: 0,
             data_generation: 0,
+            presentation_revision: 0,
             viewport_revision: 0,
             annotations_generation: 0,
             show_table: false,
@@ -597,6 +603,52 @@ impl CoreState {
         self.data_generation
     }
 
+    /// Chart-level axis chrome: ticks/labels, axis line and grid.
+    #[must_use]
+    pub fn chart_style(&self) -> ChartStyle {
+        self.chart_style
+    }
+
+    /// Applies already-validated chart-level presentation.
+    ///
+    /// Bumps [`presentation_revision`](Self::presentation_revision) so the
+    /// chart layer re-applies axis options on the next frame.
+    pub fn set_chart_style(&mut self, style: ChartStyle) {
+        self.chart_style = style;
+        self.touch_presentation();
+    }
+
+    /// Monotonic counter bumped when chart or series presentation changes.
+    ///
+    /// `open` bumps it because it replaces the series; chart adapters compare
+    /// it together with [`data_generation`](Self::data_generation) to re-apply
+    /// axes and mark options without rebuilding on every frame.
+    #[must_use]
+    pub fn presentation_revision(&self) -> u64 {
+        self.presentation_revision
+    }
+
+    /// Applies an already-validated presentation to the series at `index`.
+    ///
+    /// Returns `false` and leaves the revision unchanged when no series exists
+    /// at `index`.
+    pub fn set_series_presentation(&mut self, index: usize, presentation: Presentation) -> bool {
+        let Some(named) = self
+            .data
+            .as_mut()
+            .and_then(|data| data.series.get_mut(index))
+        else {
+            return false;
+        };
+        named.presentation = presentation;
+        self.touch_presentation();
+        true
+    }
+
+    pub(crate) fn touch_presentation(&mut self) {
+        self.presentation_revision = self.presentation_revision.wrapping_add(1);
+    }
+
     /// Monotonic counter bumped only when annotations change.
     ///
     /// Chart adapters compare it to rebuild rules and labels only on an
@@ -617,6 +669,17 @@ impl CoreState {
 mod tests {
     use super::*;
 
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn simple_csv_open() -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/simple.csv")
+            .display()
+            .to_string()
+            .replace('\\', "\\\\");
+        format!("open \"{path}\"")
+    }
+
     #[test]
     fn default_state_is_empty() {
         let state = CoreState::new();
@@ -629,10 +692,83 @@ mod tests {
         assert!(state.data_range().is_none());
         assert!(state.annotations().is_empty());
         assert_eq!(state.viewport(), Viewport::default());
+        assert_eq!(state.chart_style(), ChartStyle::default());
         assert_eq!(state.generation(), 0);
         assert_eq!(state.data_generation(), 0);
+        assert_eq!(state.presentation_revision(), 0);
         assert_eq!(state.viewport_revision(), 0);
         assert_eq!(state.annotations_generation(), 0);
+    }
+
+    #[test]
+    fn set_chart_style_bumps_the_presentation_revision() {
+        let mut state = CoreState::new();
+        let style = ChartStyle {
+            axis_visible: Some(false),
+            axis_line_visible: Some(true),
+            grid: Some(false),
+        };
+        state.set_chart_style(style);
+        assert_eq!(state.chart_style(), style);
+        assert_eq!(state.presentation_revision(), 1);
+
+        state.set_chart_style(ChartStyle::default());
+        assert_eq!(state.chart_style(), ChartStyle::default());
+        assert_eq!(state.presentation_revision(), 2);
+    }
+
+    #[test]
+    fn set_series_presentation_bumps_only_for_a_valid_index() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&simple_csv_open())?;
+        let revision = state.presentation_revision();
+        let presentation = Presentation {
+            mark: MarkKind::Bars,
+            ..Presentation::default()
+        };
+
+        assert!(state.set_series_presentation(0, presentation.clone()));
+        assert_eq!(state.presentation_revision(), revision + 1);
+        assert_eq!(
+            state
+                .data()
+                .and_then(|data| data.series.first())
+                .map(|named| &named.presentation),
+            Some(&presentation)
+        );
+
+        assert!(!state.set_series_presentation(9, Presentation::default()));
+        assert_eq!(state.presentation_revision(), revision + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn successful_open_bumps_the_presentation_revision() -> TestResult {
+        let mut state = CoreState::new();
+        assert_eq!(state.presentation_revision(), 0);
+        state.execute(&simple_csv_open())?;
+        assert_eq!(state.presentation_revision(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_open_keeps_the_presentation_revision() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&simple_csv_open())?;
+        let revision = state.presentation_revision();
+        let missing = std::env::temp_dir().join(format!(
+            "vvv-missing-presentation-{}.csv",
+            std::process::id()
+        ));
+
+        assert!(
+            state
+                .execute(&format!("open \"{}\"", missing.display()))
+                .is_err()
+        );
+        assert_eq!(state.presentation_revision(), revision);
+        assert_eq!(state.series_count(), 1);
+        Ok(())
     }
 
     #[test]

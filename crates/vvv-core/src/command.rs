@@ -660,6 +660,7 @@ impl CoreState {
         self.table_search.clear();
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
+        self.touch_presentation();
         self.viewport = fitted(range);
         self.touch_viewport();
         self.annotations.clear();

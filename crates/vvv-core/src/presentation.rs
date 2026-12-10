@@ -4,13 +4,15 @@
 //! Per-series presentation model: how a series is drawn.
 //!
 //! A [`Presentation`] is a first-party property of [`NamedSeries`], not a
-//! global chart mode. The defaults come from [`SERIES_PALETTE`], the shared
-//! series tokens that the chart theme also maps into the renderer. Enum
-//! variants expose stable tokens ([`MarkKind::as_str`], [`LineStyle::as_str`],
-//! [`YAxis::as_str`]) so the command parser and stored settings share one
-//! vocabulary; [`Color`] uses a `#rrggbb` token for the same reason.
+//! global chart mode. A series without an explicit color keeps
+//! [`Presentation::color`] at `None`; the chart layer then picks from
+//! [`SERIES_PALETTE`] by series position. Enum variants expose stable tokens
+//! ([`MarkKind::as_str`], [`LineStyle::as_str`], [`YAxis::as_str`]) so the
+//! command parser and stored settings share one vocabulary; [`Color`] uses a
+//! `#rrggbb` token for the same reason.
 //!
-//! [`NamedSeries`]: crate::NamedSeries
+//! [`ChartStyle`] holds the view-level axis chrome (ticks/labels, axis line and
+//! grid) that is independent of any one series.
 
 use std::fmt;
 
@@ -262,13 +264,28 @@ impl<'de> Deserialize<'de> for YAxis {
     }
 }
 
+/// Chart-level presentation shared by every series in a view.
+///
+/// Each field is `None` when the chart keeps its derived behavior (`auto`);
+/// `Some` forces one aspect on every axis. Series keep their own
+/// [`Presentation`]; this struct only covers view-level axis chrome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChartStyle {
+    /// Ticks and labels on every axis; `None` keeps per-axis defaults.
+    pub axis_visible: Option<bool>,
+    /// Axis line on every axis, independent of ticks, labels and grid.
+    pub axis_line_visible: Option<bool>,
+    /// Grid lines on every axis; `None` follows the axis kind.
+    pub grid: Option<bool>,
+}
+
 /// How one series is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Presentation {
     /// Mark kind.
     pub mark: MarkKind,
-    /// Explicit series color; `None` keeps the palette default.
+    /// Explicit series color; `None` uses [`SERIES_PALETTE`] by series index.
     pub color: Option<Color>,
     /// Line and stroke width in logical pixels.
     pub line_width: f32,
@@ -284,16 +301,11 @@ pub struct Presentation {
     pub visible: bool,
 }
 
-impl Presentation {
-    /// The default presentation for the series at `index` in [`SERIES_PALETTE`].
-    ///
-    /// A const builder keeps per-series construction boilerplate out of the
-    /// parser and UI: the color wraps around the palette.
-    #[must_use]
-    pub const fn with_palette_index(index: usize) -> Self {
+impl Default for Presentation {
+    fn default() -> Self {
         Self {
             mark: MarkKind::Line,
-            color: Some(SERIES_PALETTE[index % SERIES_PALETTE.len()]),
+            color: None,
             line_width: 2.0,
             line_style: LineStyle::Solid,
             // The plot's primary value axis is the right one; `Left` is the
@@ -306,12 +318,6 @@ impl Presentation {
     }
 }
 
-impl Default for Presentation {
-    fn default() -> Self {
-        Self::with_palette_index(0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,10 +326,10 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn default_presentation_follows_the_shared_palette() {
+    fn default_presentation_leaves_color_to_the_palette() {
         let presentation = Presentation::default();
         assert_eq!(presentation.mark, MarkKind::Line);
-        assert_eq!(presentation.color, Some(SERIES_PALETTE[0]));
+        assert_eq!(presentation.color, None);
         assert_eq!(presentation.line_width, 2.0);
         assert_eq!(presentation.line_style, LineStyle::Solid);
         assert_eq!(presentation.y_axis, YAxis::Right);
@@ -333,19 +339,11 @@ mod tests {
     }
 
     #[test]
-    fn palette_index_wraps_around() {
-        assert_eq!(
-            Presentation::with_palette_index(0).color,
-            Some(SERIES_PALETTE[0])
-        );
-        assert_eq!(
-            Presentation::with_palette_index(SERIES_PALETTE.len()).color,
-            Some(SERIES_PALETTE[0])
-        );
-        assert_eq!(
-            Presentation::with_palette_index(1).color,
-            Some(SERIES_PALETTE[1])
-        );
+    fn chart_style_defaults_to_auto() {
+        let style = ChartStyle::default();
+        assert_eq!(style.axis_visible, None);
+        assert_eq!(style.axis_line_visible, None);
+        assert_eq!(style.grid, None);
     }
 
     #[test]
@@ -418,7 +416,7 @@ mod tests {
         let parsed: Presentation = serde_json::from_str(r#"{"log":true}"#)?;
         assert!(parsed.log);
         assert_eq!(parsed.mark, MarkKind::Line);
-        assert_eq!(parsed.color, Some(SERIES_PALETTE[0]));
+        assert_eq!(parsed.color, None);
         Ok(())
     }
 
