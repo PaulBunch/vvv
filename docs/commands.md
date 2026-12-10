@@ -71,7 +71,7 @@ Numeric references are 1-based in every command. This replaces the earlier 0-bas
 
 ### Chart & series presentation (design note for 2.5.4)
 
-Status: implemented in `vvv-core`. `chart` (alias `c`) is in `CATALOG` (19 entries) under the **Chart & Series** category, and §3 below is synced with it. Chart rendering consumes this core state in the follow-up wire-through; the egui settings panel remains out of scope.
+Status: implemented end to end. `chart` (alias `c`) is in `CATALOG` (19 entries) under the **Chart & Series** category, §3 below is synced with it, and the chart renderer applies `ChartStyle` plus each series' `Presentation` through the presentation revision. The egui settings panel remains out of scope.
 
 **Objects.** Presentation has two scopes, served by one command:
 
@@ -100,7 +100,7 @@ No positionals: presentation flags are always `key=value`. Chart-level keys neve
 | `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
 | `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
 
-`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including the otherwise auto-hidden unused side. The chart style is view state, so `open` does **not** reset it; per-series `Presentation` is recreated with the dataset.
+`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including the otherwise auto-hidden unused side. The axis line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does **not** reset it; per-series `Presentation` is recreated with the dataset.
 
 **Option keys — series scope**
 

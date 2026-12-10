@@ -590,7 +590,14 @@ impl VvvApp {
             if let Some(data) = self.core.data()
                 && self
                     .renderer
-                    .prepare_plot(data, self.core.data_generation(), width, height)
+                    .prepare_plot(
+                        data,
+                        self.core.data_generation(),
+                        self.core.presentation_revision(),
+                        self.core.chart_style(),
+                        width,
+                        height,
+                    )
                     .is_err()
             {
                 return false;
@@ -1532,6 +1539,84 @@ mod tests {
         }
         quoted.push('"');
         quoted
+    }
+
+    fn render_core(core: &CoreState, renderer: &mut ChartRenderer) -> Result<Vec<u8>, String> {
+        let data = core.data().ok_or("no dataset")?;
+        renderer
+            .prepare_plot(
+                data,
+                core.data_generation(),
+                core.presentation_revision(),
+                core.chart_style(),
+                320,
+                200,
+            )
+            .map_err(|error| error.to_string())?;
+        renderer
+            .apply_core_view(core.viewport(), core.viewport_revision())
+            .map_err(|error| error.to_string())?;
+        renderer
+            .apply_annotations(
+                core.annotations(),
+                core.annotations_generation(),
+                core.data_generation(),
+            )
+            .map_err(|error| error.to_string())?;
+        renderer
+            .render_frame(0.0)
+            .map_err(|error| error.to_string())?;
+        renderer.rgba().map_err(|error| error.to_string())
+    }
+
+    fn open_series_fixture(core: &mut CoreState, status: &mut String) {
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+        apply_line(core, status, &format!("open {} x=x y=y", quote(&path)));
+    }
+
+    #[test]
+    fn chart_grid_command_redraws_without_a_new_dataset() -> Result<(), String> {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+        open_series_fixture(&mut core, &mut status);
+        let data_generation = core.data_generation();
+        let mut renderer = ChartRenderer::cpu();
+        let before = render_core(&core, &mut renderer)?;
+
+        apply_line(&mut core, &mut status, "chart grid=false");
+        assert_eq!(core.chart_style().grid, Some(false));
+        assert_eq!(
+            core.data_generation(),
+            data_generation,
+            "a chart command must not reload the dataset"
+        );
+
+        let after = render_core(&core, &mut renderer)?;
+        assert_ne!(before, after, "grid=false must change the rendered frame");
+        Ok(())
+    }
+
+    #[test]
+    fn chart_series_command_reaches_mark_options() -> Result<(), String> {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+        open_series_fixture(&mut core, &mut status);
+        let data_generation = core.data_generation();
+        let mut renderer = ChartRenderer::cpu();
+        let before = render_core(&core, &mut renderer)?;
+
+        apply_line(&mut core, &mut status, "chart series=y mark=scatter");
+        assert_eq!(core.data_generation(), data_generation);
+        assert_eq!(
+            core.data()
+                .and_then(|data| data.series.first())
+                .map(|series| series.presentation.mark),
+            Some(vvv_core::MarkKind::Scatter)
+        );
+
+        let after = render_core(&core, &mut renderer)?;
+        assert_ne!(before, after, "mark=scatter must reach mark options");
+        Ok(())
     }
 
     #[test]
