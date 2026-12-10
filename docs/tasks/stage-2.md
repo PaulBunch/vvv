@@ -198,6 +198,8 @@ Concrete command names and keys may be chosen by the implementer **within** the 
 
 Acceptance (2.5.4): axis/grid/line visibility and per-series presentation can be changed via commands alone; state lives in core; no settings panel is required.
 
+Check (2026-12-11): `chart` (alias `c`) is in `CATALOG` and §3, with no positionals and separate chart/series scopes. `ChartStyle` and each series' `Presentation` live in `CoreState`/`NamedSeries`; `set_chart_style` and `set_series_presentation` bump `presentation_revision` (a successful `open` does too). The vendor patch makes `line_visible` independent of `visible`, so `axis=false` + `axis-line=true` draws a line without labels. `PlotView::set_data_styled` and `ChartRenderer::prepare_plot` compare `(data_revision, presentation_revision)`, re-applying axis and mark options once; a presentation-only change does not rebuild `MarkData`, and a mark-kind switch replaces the mark at the same index. `update_chart` passes both revisions and `ChartStyle`, so grid and mark commands repaint without reloading the dataset. The `SERIES_PALETTE[0]` color sentinel is gone (`None` means palette by index). Command tests cover tri-state keys, addressing, omitted `series=`, atomic validation, log conflicts, the alias and help; chart tests cover axis flags, auto grids, color fallback and revisioning; UI tests cover grid and mark repaints. Workspace tests, clippy and fmt green.
+
 ### 2.5.5 Histogram mark
 
 Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot::compute`.

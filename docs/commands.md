@@ -69,76 +69,6 @@ Several options take a column: `open` uses this rule for `x`, `y`, `exclude`, an
 
 Numeric references are 1-based in every command. This replaces the earlier 0-based `open x=<n>` / `y=<n>` behaviour and the temporary `table hide=#n` form.
 
-### Chart & series presentation (design note for 2.5.4)
-
-Status: implemented end to end. `chart` (alias `c`) is in `CATALOG` (19 entries) under the **Chart & Series** category, §3 below is synced with it, and the chart renderer applies `ChartStyle` plus each series' `Presentation` through the presentation revision. The egui settings panel remains out of scope.
-
-**Objects.** Presentation has two scopes, served by one command:
-
-- **chart** (view-level): axis ticks/labels, axis line and grid, applied to every axis of the focused chart;
-- **series** (data-level): mark, color, width, dash, Y axis, log, stack and visibility of one loaded series.
-
-**Verb.** One idempotent verb keeps the catalog small and avoids the awkward `series series=close` form:
-
-```text
-chart [series=<ref>] [key=value ...]
-```
-
-No positionals: presentation flags are always `key=value`. Chart-level keys never need `series=`; series-level keys use `series=` to pick the target. Chart-level and series-level keys may be **combined in one command** when `series=` is present and at least one series-level key is given; coupling `series=` with only chart-level keys is rejected rather than ignored.
-
-**Alias.** `c` (free in the current catalog); the canonical name stays `chart`.
-
-**Series addressing.** `series=` follows the column-reference rule above: an exact, unique series name wins; otherwise a whole number is a **1-based** series index. A name shared by several series is ambiguous and rejected — use the number. Examples: `chart series=close mark=bars`, `chart series=2 y-axis=left`.
-
-**Omitted `series=`.** With series-level keys and no `series=`, the sole loaded series is the target. With two or more series the command is rejected and the message lists the loaded series, so a typo never silently restyles data. There is no implicit bulk edit: use `;`-separated commands. Chart-level keys never depend on `series=`.
-
-**Option keys — chart scope**
-
-| Option      | Values                                        | Default | Meaning                                                |
-| :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
-| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on every axis.                        |
-| `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
-| `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
-
-`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including the otherwise auto-hidden unused side. The axis line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does **not** reset it; per-series `Presentation` is recreated with the dataset.
-
-**Option keys — series scope**
-
-| Option       | Values                                 | Default     | Meaning                                                         |
-| :----------- | :------------------------------------- | :---------- | :-------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index    | sole series | Target of the series-level keys.                                |
-| `mark`       | `line`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `histogram` draws bars until 2.5.5 adds binning.     |
-| `color`      | `#rrggbb`; empty clears                | palette     | Explicit series color; empty returns to the positional palette. |
-| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width in logical pixels.                                 |
-| `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash pattern of line-like marks.                                |
-| `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                      |
-| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Logarithmic value axis on this series' side.                    |
-| `stack`      | name; empty clears                     | overlay     | Stack group; series sharing a name stack together.              |
-| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                |
-
-Values are the stable tokens already exposed by `Presentation` (`MarkKind::as_str`, `LineStyle::as_str`, `YAxis::as_str`, `Color::to_token`), so commands, stored settings and future session files share one vocabulary. Empty values clear `color` and `stack`, mirroring `table search=`.
-
-Colour reset needs one small model cleanup: `Presentation.color == None` becomes the only "palette" value and `resolved_color` falls back to the series index; the current `SERIES_PALETTE[0]` sentinel is dropped. Rendered defaults are unchanged; the 2.5.1/2.5.2 tests that assert the sentinel are updated.
-
-**Validation and atomicity.** Every key and value is validated before any state changes, like `table`. Unknown series or options, bad tokens, and a non-positive `line-width` are rejected and leave state untouched. `log` is per-series but renders as a per-side axis, so `log=true` requests a log axis for that whole side: if any visible series on that side — including the target — has non-positive Y values, the command is rejected as a log conflict, naming the offending series. The axis is never silently switched or partially skipped. Series-level keys require an opened dataset.
-
-**State and invalidation.** The chart style lives in `CoreState` as `ChartStyle { axis_visible, axis_line_visible, grid }`, each `Option<bool>` where `None` means `auto`; each series keeps its `Presentation` on `NamedSeries`. Both are mutated through core setters that bump a new `presentation_revision`; `open` also bumps it because it replaces the series (it does not change `ChartStyle`). The UI keeps using `generation` for redraw, and `PlotView::set_data` / `ChartRenderer::prepare_plot` compare `(data_revision, presentation_revision)` so a style command re-applies axes and mark options once instead of being swallowed by the `data_revision` early return. No new `Effects` flag is needed: `generation` already invalidates the next frame and the revision covers the chart layer.
-
-**Extension points.** The default target is the focused view. A future `view=<n|name>` (and later `panel=`/`tab=`) is an additive key, not a new grammar or a positional, and the same `chart` command then applies to the selected view. Session restore persists `ChartStyle` plus each `Presentation`; a future GUI settings panel writes the same core setters, so the command surface stays the only grammar.
-
-Examples:
-
-```text
-chart grid=false axis-line=false
-chart axis=auto
-chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
-chart series=2 y-axis=left log=true
-chart series=volume visible=false
-chart series=close color=
-```
-
-Out of scope for 2.5.4: the egui settings panel, theme editor, OHLC chrome, and the full session/tab model.
-
 ## 3. Command Catalog
 
 The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup), Stage 2 parsing profiles, and chart/series presentation.
@@ -223,7 +153,12 @@ zone 100 200 label="Entry zone"
 
 **Options — `chart`**
 
-Chart-level keys apply to every axis of the focused chart. Series-level keys target one loaded series; `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded. Chart- and series-level keys may be combined in one command when `series=` is present. All values are validated before any state changes.
+`chart` takes no positional arguments: every presentation setting is `key=value`. The keys have two scopes:
+
+- **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome on every axis;
+- **series-level** (`mark`, `color`, `line-width`, `line-style`, `y-axis`, `log`, `stack`, `visible`) change how one loaded series is drawn.
+
+Series-level keys target one loaded series. `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded; series-level keys require an opened dataset. Chart- and series-level keys may be combined in one command when `series=` is present and at least one series-level key is given. All values are validated before any state changes.
 
 Chart-level options:
 
@@ -233,7 +168,7 @@ Chart-level options:
 | `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
 | `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
 
-`auto` restores the derived behavior; `true`/`false` force the setting on every axis. The chart style is view state, so `open` does not reset it.
+`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including an otherwise auto-hidden unused side. The axis line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does not reset it.
 
 Series-level options:
 
