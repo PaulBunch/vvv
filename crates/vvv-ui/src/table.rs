@@ -25,6 +25,10 @@ const CELL_PAD_X: f32 = 4.0;
 const GUTTER_GAP: f32 = 8.0;
 /// Opaque strip at the header row's right edge that holds the eye button.
 const EYE_STRIP_WIDTH: f32 = 28.0;
+/// Hover plate around the eye (Zed's 22 px wide icon button).
+const EYE_HOVER_SIZE: f32 = 22.0;
+/// Hover plate around the search clear icon (Zed's square Small button).
+const CLEAR_HOVER_SIZE: f32 = 18.0;
 /// Vertical breathing room inside the scrolling row body.
 const TABLE_PAD_Y: f32 = 6.0;
 /// Header labels dissolve into the panel colour over this width before the eye.
@@ -590,7 +594,8 @@ pub fn show(
             egui::Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let eye_hover = egui::Rect::from_center_size(eye_strip.center(), egui::Vec2::splat(20.0));
+    let eye_hover =
+        egui::Rect::from_center_size(eye_strip.center(), egui::Vec2::splat(EYE_HOVER_SIZE));
     let popup_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&eye));
     let has_hidden = columns.visible().iter().any(|visible| !visible);
     ui.painter()
@@ -749,7 +754,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
         .0;
     crate::icons::search(row.painter(), icon, theme::color(GRUVBOX_DARK.text_muted));
     row.add_space(6.0);
-    let clear_width = 20.0;
+    let clear_width = CLEAR_HOVER_SIZE;
     // Reserve one icon width of air between the caret and the clear button, and
     // keep the button close to the panel edge.
     let gap = 20.0;
@@ -763,8 +768,10 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
             .desired_width(input_width),
     );
     row.add_space(gap);
-    let (clear_rect, response) =
-        row.allocate_exact_size(egui::vec2(clear_width, 20.0), egui::Sense::click());
+    let (clear_rect, response) = row.allocate_exact_size(
+        egui::vec2(clear_width, CLEAR_HOVER_SIZE),
+        egui::Sense::click(),
+    );
     let cleared = if filter.query().is_empty() {
         false
     } else {
@@ -778,7 +785,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
         }
         crate::icons::close(
             row.painter(),
-            clear_rect.shrink(3.0),
+            clear_rect.shrink((CLEAR_HOVER_SIZE - 14.0) * 0.5),
             theme::color(GRUVBOX_DARK.text_primary),
         );
         response.clicked()

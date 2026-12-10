@@ -123,6 +123,8 @@ The primary line ratio is `24 / 13 = 1.85`, deliberately between Helix (`20 / 15
 Small functional icons are drawn with `egui::Painter` from the Lucide 16x16 stroke geometry (`crates/vvv-ui/src/icons.rs`), so the binary carries no SVG rasteriser. Reference SVGs live in `trash/ui/icons/`; upstream attribution is in `NOTICE` (Lucide, ISC).
 
 - Draw at `14px` (Zed's `IconSize::Small`) with the reference `1.2 / 16` stroke width scaled to the icon box.
+- Reproduce each reference SVG 1:1; the set's size hierarchy is deliberate (the eye is widest, search next, close/check smaller), so icons are not normalised to one bounding box.
+- Hover plates follow Zed's icon buttons: `22 px` wide around the eye/search and an `18 px` square around the search clear icon.
 - Colour comes from the role map (`text_muted` for idle icons), never a literal.
 - Optional translucent fills use the same colour at `10%` alpha (the magnifier lens), matching the Lucide reference.
 
