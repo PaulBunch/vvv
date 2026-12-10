@@ -378,7 +378,7 @@ pub enum Annotation {
 pub const DEFAULT_TABLE_PAD: usize = 2;
 
 /// Headless domain core state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CoreState {
     pub(crate) dataset: Option<PathBuf>,
     pub(crate) session_path: Option<PathBuf>,
@@ -396,6 +396,29 @@ pub struct CoreState {
     pub(crate) show_table: bool,
     pub(crate) show_row_numbers: bool,
     pub(crate) table_pad: Option<usize>,
+}
+
+impl Default for CoreState {
+    fn default() -> Self {
+        Self {
+            dataset: None,
+            session_path: None,
+            profile: None,
+            profile_store: None,
+            data: None,
+            table: TableData::default(),
+            columns: TableColumns::default(),
+            viewport: Viewport::default(),
+            annotations: Vec::new(),
+            generation: 0,
+            data_generation: 0,
+            viewport_revision: 0,
+            annotations_generation: 0,
+            show_table: false,
+            show_row_numbers: true,
+            table_pad: None,
+        }
+    }
 }
 
 impl CoreState {
@@ -445,6 +468,11 @@ impl CoreState {
     #[must_use]
     pub fn row_numbers(&self) -> bool {
         self.show_row_numbers
+    }
+
+    /// Sets the row-number gutter (the column menu and `table numbers=`).
+    pub fn set_row_numbers(&mut self, on: bool) {
+        self.show_row_numbers = on;
     }
 
     /// Spaces between table columns; `2` until `table pad=<n>` overrides it.

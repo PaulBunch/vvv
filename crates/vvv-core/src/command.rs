@@ -1017,7 +1017,7 @@ impl CoreState {
         self.show_table = true;
         let mut message = Vec::new();
         if let Some(numbers) = numbers {
-            self.show_row_numbers = numbers;
+            self.set_row_numbers(numbers);
             message.push(if numbers {
                 "row numbers on".to_string()
             } else {
@@ -1830,6 +1830,7 @@ mod tests {
     fn table_command_toggles_the_table_panel() -> TestResult {
         let mut state = CoreState::new();
         assert!(!state.show_table());
+        assert!(state.row_numbers(), "row numbers default on");
         let shown = state.execute("table")?;
         assert!(state.show_table());
         assert_eq!(shown.message, "table shown");
@@ -1931,7 +1932,7 @@ mod tests {
             );
         }
         assert!(!state.show_table(), "rejected lines change nothing");
-        assert!(!state.row_numbers());
+        assert!(state.row_numbers(), "row numbers are on by default");
 
         for line in ["table pad=0", "table pad=1.5", "table pad=x"] {
             let error = state
@@ -1966,7 +1967,7 @@ mod tests {
 
         assert!(state.execute("table numbers=true pad=0").is_err());
         assert!(
-            !state.row_numbers(),
+            state.row_numbers(),
             "options are validated before any state changes"
         );
     }

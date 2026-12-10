@@ -443,11 +443,13 @@ impl VvvApp {
         // Column visibility is core state; apply the panel's request after the
         // frame so the header and body collapse together.
         if let Some(action) = action {
-            let columns = self.core.table_columns_mut();
             match action {
-                TableAction::Hide(column) => columns.hide(column),
-                TableAction::Toggle(column) => columns.toggle(column),
-                TableAction::ShowAll => columns.show_all(),
+                TableAction::Hide(column) => self.core.table_columns_mut().hide(column),
+                TableAction::Toggle(column) => self.core.table_columns_mut().toggle(column),
+                TableAction::ShowAll => self.core.table_columns_mut().show_all(),
+                TableAction::ToggleNumbers => {
+                    self.core.set_row_numbers(!self.core.row_numbers());
+                }
             }
         }
         // The content rect is the table's real extent; the panel's own response

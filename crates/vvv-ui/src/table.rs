@@ -58,6 +58,8 @@ const MENU_CHECK_INSET_X: f32 = MENU_ROW_GUTTER_X + 8.0;
 const MENU_FOOTER_PAD: i8 = 6;
 /// Footer button height (Zed `ButtonSize::Default`).
 const MENU_BUTTON_HEIGHT: f32 = 22.0;
+/// Air above and below a section header, and therefore above the hover row.
+const MENU_SECTION_GAP: f32 = 8.0;
 /// Floating-surface radius; Zed's `rounded_lg` for an elevated menu.
 const MENU_RADIUS: u8 = 8;
 
@@ -71,6 +73,8 @@ pub enum TableAction {
     Toggle(usize),
     /// Show every column again.
     ShowAll,
+    /// Show or hide the row-number gutter.
+    ToggleNumbers,
 }
 
 /// Pure search state for the table; column visibility lives in the core so the
@@ -628,7 +632,7 @@ pub fn show(
         .width(MENU_WIDTH)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(frame)
-        .show(|ui| columns_menu(ui, columns, &table.columns))
+        .show(|ui| columns_menu(ui, columns, &table.columns, view.numbers))
         .and_then(|response| response.inner);
     let action = hidden.map(TableAction::Hide).or(popup_action);
 
@@ -786,13 +790,86 @@ fn search_row(ui: &mut egui::Ui, filter: &mut TableFilter) -> (f32, egui::Respon
     (row_rect.bottom(), search)
 }
 
-/// Column-visibility dropdown: full-width Zed-style rows with a right-aligned
-/// check, then an edge-to-edge divider and a full-width `Show all` button.
-/// Returns the requested change for the caller to apply to the core.
+/// One menu row: hover plate, ellipsis-truncated label and a right-aligned
+/// check when `checked`. Shared by every section so row geometry has one home.
+fn menu_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    checked: bool,
+    font: &egui::FontId,
+    text_color: egui::Color32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(MENU_CONTENT_WIDTH, MENU_ROW_HEIGHT),
+        egui::Sense::click(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(MENU_ROW_GUTTER_X, 0.0)),
+            theme::ACCENT_RADIUS,
+            theme::color(GRUVBOX_DARK.border_subtle),
+        );
+    }
+    let text_left = rect.left() + MENU_ROW_INSET_X;
+    let text_right = rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE - MENU_CHECK_GAP;
+    let label = truncate_to_width(ui, label, font, (text_right - text_left).max(0.0));
+    ui.painter().text(
+        egui::pos2(text_left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font.clone(),
+        text_color,
+    );
+    if checked {
+        let center = egui::pos2(
+            rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE * 0.5,
+            rect.center().y,
+        );
+        crate::icons::check(
+            ui.painter(),
+            egui::Rect::from_center_size(center, egui::Vec2::splat(MENU_CHECK_SIZE)),
+            theme::color(GRUVBOX_DARK.focus),
+        );
+    }
+    response.clicked()
+}
+
+/// Muted section title centred in its own line box, so [`MENU_SECTION_GAP`]
+/// above and below the box read as one rhythm.
+fn section_header(ui: &mut egui::Ui, title: &str) {
+    let font = theme::tag_font();
+    let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(MENU_CONTENT_WIDTH, height), egui::Sense::hover());
+    ui.painter().text(
+        egui::pos2(rect.left() + MENU_ROW_INSET_X, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        font,
+        theme::color(GRUVBOX_DARK.text_muted),
+    );
+}
+
+/// Edge-to-edge divider between menu sections.
+fn section_divider(ui: &egui::Ui) {
+    let left = ui.min_rect().left();
+    ui.painter().hline(
+        left..=(left + MENU_CONTENT_WIDTH),
+        ui.cursor().top(),
+        egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.border_subtle)),
+    );
+}
+
+/// Column-visibility dropdown: a `Columns` and a `Rows` section, each a muted
+/// header over full-width rows with a right-aligned check, then an edge-to-edge
+/// divider and a full-width `Show all` button. Returns the requested change for
+/// the caller to apply to the core.
 fn columns_menu(
     ui: &mut egui::Ui,
     columns: &TableColumns,
     names: &[String],
+    numbers: bool,
 ) -> Option<TableAction> {
     let mut action = None;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -800,63 +877,33 @@ fn columns_menu(
     ui.set_width(MENU_CONTENT_WIDTH);
     ui.spacing_mut().item_spacing.y = 0.0;
 
+    ui.add_space(MENU_SECTION_GAP);
+    section_header(ui, "Columns");
+    ui.add_space(MENU_SECTION_GAP);
     egui::ScrollArea::vertical()
         .max_height(MENU_MAX_LIST_HEIGHT)
         .content_margin(egui::Margin::ZERO)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.set_width(MENU_CONTENT_WIDTH);
-            ui.add_space(MENU_LIST_PAD_Y);
             for (index, name) in names.iter().enumerate() {
-                let (rect, response) = ui.allocate_exact_size(
-                    egui::vec2(MENU_CONTENT_WIDTH, MENU_ROW_HEIGHT),
-                    egui::Sense::click(),
-                );
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if response.hovered() {
-                    ui.painter().rect_filled(
-                        rect.shrink2(egui::vec2(MENU_ROW_GUTTER_X, 0.0)),
-                        theme::ACCENT_RADIUS,
-                        theme::color(GRUVBOX_DARK.border_subtle),
-                    );
-                }
-                let text_left = rect.left() + MENU_ROW_INSET_X;
-                let text_right =
-                    rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE - MENU_CHECK_GAP;
-                let label = truncate_to_width(ui, name, &font, (text_right - text_left).max(0.0));
-                ui.painter().text(
-                    egui::pos2(text_left, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    font.clone(),
-                    text_color,
-                );
-                if columns.is_visible(index) {
-                    let center = egui::pos2(
-                        rect.right() - MENU_CHECK_INSET_X - MENU_CHECK_SIZE * 0.5,
-                        rect.center().y,
-                    );
-                    crate::icons::check(
-                        ui.painter(),
-                        egui::Rect::from_center_size(center, egui::Vec2::splat(MENU_CHECK_SIZE)),
-                        theme::color(GRUVBOX_DARK.focus),
-                    );
-                }
-                if response.clicked() {
+                if menu_row(ui, name, columns.is_visible(index), &font, text_color) {
                     action = Some(TableAction::Toggle(index));
                 }
             }
             ui.add_space(MENU_LIST_PAD_Y);
         });
+    section_divider(ui);
 
-    // The footer divider runs from edge to edge, then the padded button follows.
-    let divider_y = ui.cursor().top();
-    let left = ui.min_rect().left();
-    ui.painter().hline(
-        left..=(left + MENU_CONTENT_WIDTH),
-        divider_y,
-        egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.border_subtle)),
-    );
+    ui.add_space(MENU_SECTION_GAP);
+    section_header(ui, "Rows");
+    ui.add_space(MENU_SECTION_GAP);
+    if menu_row(ui, "Numbers", numbers, &font, text_color) {
+        action = Some(TableAction::ToggleNumbers);
+    }
+    ui.add_space(MENU_LIST_PAD_Y);
+    section_divider(ui);
+
     egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(MENU_FOOTER_PAD, MENU_FOOTER_PAD))
         .show(ui, |ui| {
@@ -1206,6 +1253,16 @@ mod tests {
         names: &[String],
         events: Vec<egui::Event>,
     ) -> (egui::FullOutput, Option<TableAction>) {
+        columns_menu_frame_numbers(ctx, columns, names, false, events)
+    }
+
+    fn columns_menu_frame_numbers(
+        ctx: &egui::Context,
+        columns: &TableColumns,
+        names: &[String],
+        numbers: bool,
+        events: Vec<egui::Event>,
+    ) -> (egui::FullOutput, Option<TableAction>) {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1216,7 +1273,7 @@ mod tests {
         };
         let mut action = None;
         let mut output = ctx.run_ui(raw, |ui| {
-            action = columns_menu(ui, columns, names);
+            action = columns_menu(ui, columns, names, numbers);
         });
         output.textures_delta.clear();
         (output, action)
@@ -1237,7 +1294,12 @@ mod tests {
         }
 
         // Click the first row's checkbox.
-        let pos = egui::pos2(10.0, 10.0);
+        let pos = text_rects(&output)
+            .into_iter()
+            .find(|(_, label)| label == "alpha")
+            .expect("first row not rendered")
+            .0
+            .center();
         columns_menu_frame(
             &ctx,
             &columns,
@@ -1305,6 +1367,22 @@ mod tests {
         count
     }
 
+    /// Paths and circles stroked in `color` (the eye icon uses both).
+    fn count_strokes(output: &egui::FullOutput, color: egui::Color32) -> usize {
+        let mut count = 0;
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut |shape| match shape {
+                egui::Shape::Path(path) if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == color) =>
+                {
+                    count += 1;
+                }
+                egui::Shape::Circle(circle) if circle.stroke.color == color => count += 1,
+                _ => {}
+            });
+        }
+        count
+    }
+
     fn rects(output: &egui::FullOutput) -> Vec<egui::Rect> {
         let mut out = Vec::new();
         for clipped in &output.shapes {
@@ -1333,44 +1411,69 @@ mod tests {
         ring
     }
 
-    fn divider_y(output: &egui::FullOutput) -> Option<f32> {
+    fn divider_ys(output: &egui::FullOutput) -> Vec<f32> {
         let color = theme::color(GRUVBOX_DARK.border_subtle);
-        let mut y = None;
+        let mut out = Vec::new();
         for clipped in &output.shapes {
             walk_shapes(&clipped.shape, &mut |shape| {
                 if let egui::Shape::LineSegment { points, stroke } = shape
                     && stroke.color == color
                     && (points[0].y - points[1].y).abs() < 0.1
                 {
-                    y = Some(points[0].y);
+                    out.push(points[0].y);
                 }
             });
         }
-        y
+        out
     }
 
     #[test]
-    fn list_padding_sits_inside_the_scroll_content() {
+    fn sections_share_one_vertical_rhythm() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
         let names = vec!["alpha".to_string(), "beta".to_string()];
         let columns = TableColumns::all_visible(names.len());
         let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
-        let first_top = text_rects(&output)
-            .into_iter()
-            .find(|(_, label)| label == "alpha")
-            .expect("first row not rendered")
-            .0
-            .top();
+        let texts = text_rects(&output);
+        let center = |label: &str| {
+            texts.iter().find(|(_, text)| text == label).map_or_else(
+                || panic!("{label} not rendered"),
+                |(rect, _)| rect.center().y,
+            )
+        };
+        let header = ctx.fonts_mut(|fonts| fonts.row_height(&theme::tag_font()));
+        let gap_to_row = header * 0.5 + MENU_SECTION_GAP + MENU_ROW_HEIGHT * 0.5;
+
+        let columns = center("Columns");
         assert!(
-            first_top >= MENU_LIST_PAD_Y - 0.5,
-            "the first row must sit below the inner top padding"
+            (columns - (MENU_SECTION_GAP + header * 0.5)).abs() < 0.5,
+            "the first header must not stick to the top edge"
         );
-        let expected = MENU_LIST_PAD_Y + names.len() as f32 * MENU_ROW_HEIGHT + MENU_LIST_PAD_Y;
-        let divider = divider_y(&output).expect("footer divider not drawn");
         assert!(
-            (divider - expected).abs() < 0.5,
-            "bottom padding must be inside the scroll content before the divider"
+            (center("alpha") - columns - gap_to_row).abs() < 0.5,
+            "the gap above and below a header must match"
+        );
+        assert!(
+            (center("Numbers") - center("Rows") - gap_to_row).abs() < 0.5,
+            "the Rows section follows the same rhythm"
+        );
+
+        let dividers = divider_ys(&output);
+        assert_eq!(dividers.len(), 2, "one divider per section edge");
+        let list_bottom = MENU_SECTION_GAP
+            + header
+            + MENU_SECTION_GAP
+            + names.len() as f32 * MENU_ROW_HEIGHT
+            + MENU_LIST_PAD_Y;
+        assert!(
+            (dividers[0] - list_bottom).abs() < 0.5,
+            "the column list keeps its bottom padding before the divider"
+        );
+        let rows_bottom =
+            MENU_SECTION_GAP + header + MENU_SECTION_GAP + MENU_ROW_HEIGHT + MENU_LIST_PAD_Y;
+        assert!(
+            (dividers[1] - dividers[0] - rows_bottom).abs() < 0.5,
+            "the Rows section keeps the same bottom padding"
         );
     }
 
@@ -1380,13 +1483,15 @@ mod tests {
         crate::theme::apply(&ctx);
         let names = vec!["alpha".to_string()];
         let columns = TableColumns::all_visible(names.len());
-        columns_menu_frame(&ctx, &columns, &names, vec![]);
-        let (output, _) = columns_menu_frame(
-            &ctx,
-            &columns,
-            &names,
-            vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
-        );
+        let (layout, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let pos = text_rects(&layout)
+            .into_iter()
+            .find(|(_, label)| label == "alpha")
+            .expect("first row not rendered")
+            .0
+            .center();
+        let (output, _) =
+            columns_menu_frame(&ctx, &columns, &names, vec![egui::Event::PointerMoved(pos)]);
         let expected_width = MENU_CONTENT_WIDTH - 2.0 * MENU_ROW_GUTTER_X;
         assert!(
             rects(&output).iter().any(|rect| {
@@ -1432,7 +1537,7 @@ mod tests {
         };
         let mut content_width = 0.0;
         let mut output = ctx.run_ui(raw, |ui| {
-            columns_menu(ui, &columns, &names);
+            columns_menu(ui, &columns, &names, false);
             content_width = ui.min_rect().width();
         });
         output.textures_delta.clear();
@@ -1476,7 +1581,13 @@ mod tests {
         crate::theme::apply(&ctx);
         let names = vec!["alpha".to_string(), "beta".to_string()];
         let columns = TableColumns::all_visible(names.len());
-        let pos = egui::pos2(100.0, 10.0);
+        let (layout, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
+        let pos = text_rects(&layout)
+            .into_iter()
+            .find(|(_, label)| label == "alpha")
+            .expect("first row not rendered")
+            .0
+            .center();
         columns_menu_frame(&ctx, &columns, &names, vec![]);
         columns_menu_frame(
             &ctx,
@@ -1512,6 +1623,93 @@ mod tests {
     }
 
     #[test]
+    fn row_numbers_toggle_has_its_own_menu_row() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (output, _) = columns_menu_frame_numbers(&ctx, &columns, &names, false, vec![]);
+        let text = rendered_text(&output);
+        for expected in ["Columns", "Rows", "Numbers"] {
+            assert!(text.contains(expected), "{expected} missing: {text:?}");
+        }
+        let pos = text_rects(&output)
+            .into_iter()
+            .find(|(_, label)| label == "Numbers")
+            .expect("row-number row not rendered")
+            .0
+            .center();
+        columns_menu_frame_numbers(
+            &ctx,
+            &columns,
+            &names,
+            false,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        let (_, action) =
+            columns_menu_frame_numbers(&ctx, &columns, &names, false, vec![pointer(pos, false)]);
+        assert_eq!(action, Some(TableAction::ToggleNumbers));
+    }
+
+    #[test]
+    fn row_numbers_check_follows_the_flag() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = vec!["alpha".to_string()];
+        let columns = TableColumns::all_visible(names.len());
+        let (off, _) = columns_menu_frame_numbers(&ctx, &columns, &names, false, vec![]);
+        let (on, _) = columns_menu_frame_numbers(&ctx, &columns, &names, true, vec![]);
+        let focus = theme::color(GRUVBOX_DARK.focus);
+        assert_eq!(count_segments(&off, focus), 2, "only the alpha check");
+        assert_eq!(
+            count_segments(&on, focus),
+            4,
+            "the gutter adds one two-segment check"
+        );
+    }
+
+    #[test]
+    fn row_numbers_toggle_does_not_touch_the_eye_colour() {
+        // The eye tracks `TableColumns` only; the gutter lives in the core.
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let data = two_column_table();
+        let mut columns = TableColumns::all_visible(data.columns.len());
+        columns.hide(1);
+        let warn = theme::color(GRUVBOX_DARK.warn);
+        let render = |numbers: bool| {
+            let mut filter = TableFilter::default();
+            let mut state = TableState::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                show(
+                    ui,
+                    &data,
+                    0,
+                    &mut filter,
+                    &columns,
+                    &mut state,
+                    TableView {
+                        numbers,
+                        ..TableView::default()
+                    },
+                );
+            });
+            output.textures_delta.clear();
+            count_strokes(&output, warn)
+        };
+        let off = render(false);
+        assert!(off > 0, "a hidden column paints the eye with `warn`");
+        assert_eq!(render(true), off, "the gutter must not recolour the eye");
+    }
+
+    #[test]
     fn show_all_click_returns_show_all() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
@@ -1541,12 +1739,14 @@ mod tests {
         let names = vec!["alpha".to_string(), "beta".to_string()];
         let columns = TableColumns::all_visible(names.len());
         let (plain, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
-        let (hovered, _) = columns_menu_frame(
-            &ctx,
-            &columns,
-            &names,
-            vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
-        );
+        let pos = text_rects(&plain)
+            .into_iter()
+            .find(|(_, label)| label == "alpha")
+            .expect("first row not rendered")
+            .0
+            .center();
+        let (hovered, _) =
+            columns_menu_frame(&ctx, &columns, &names, vec![egui::Event::PointerMoved(pos)]);
         assert_eq!(text_rects(&plain), text_rects(&hovered));
     }
 
@@ -1558,7 +1758,7 @@ mod tests {
         let columns = TableColumns::all_visible(names.len());
         let (output, _) = columns_menu_frame(&ctx, &columns, &names, vec![]);
         let text = rendered_text(&output);
-        for expected in ["alpha", "beta", "Show all"] {
+        for expected in ["Columns", "Rows", "Numbers", "alpha", "beta", "Show all"] {
             assert!(text.contains(expected), "{expected} missing: {text:?}");
         }
         assert!(
