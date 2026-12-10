@@ -71,7 +71,7 @@ Numeric references are 1-based in every command. This replaces the earlier 0-bas
 
 ### Chart & series presentation (design note for 2.5.4)
 
-Status: design note for task 2.5.4. The command is not in `CATALOG` or the Stage 1 catalog yet; after implementation, `CATALOG` (18 → 19 entries) and the §3 catalog rows are updated together, with a new **Chart & Series** category.
+Status: implemented in `vvv-core`. `chart` (alias `c`) is in `CATALOG` (19 entries) under the **Chart & Series** category, and §3 below is synced with it. Chart rendering consumes this core state in the follow-up wire-through; the egui settings panel remains out of scope.
 
 **Objects.** Presentation has two scopes, served by one command:
 
@@ -141,7 +141,7 @@ Out of scope for 2.5.4: the egui settings panel, theme editor, OHLC chrome, and 
 
 ## 3. Command Catalog
 
-The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup) and Stage 2 parsing profiles.
+The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup), Stage 2 parsing profiles, and chart/series presentation.
 
 Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands that take named options have an **Options** block below the table with one row per `key=value`: allowed values, default, and meaning, plus short examples. `help` prints the one-sentence description; `help <command>` also prints the option summary, aliases, and category. The `vvv-core` catalog and this section are kept in sync.
 
@@ -213,6 +213,51 @@ Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_C
 ```text
 vline 42 label=Breakout
 zone 100 200 label="Entry zone"
+```
+
+### Chart & Series
+
+| Command | Alias | Syntax                                 | Description                                  |
+| :------ | :---- | :------------------------------------- | :------------------------------------------- |
+| `chart` | `c`   | `chart [series=<ref>] [key=value ...]` | Set chart-level and per-series presentation. |
+
+**Options — `chart`**
+
+Chart-level keys apply to every axis of the focused chart. Series-level keys target one loaded series; `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded. Chart- and series-level keys may be combined in one command when `series=` is present. All values are validated before any state changes.
+
+Chart-level options:
+
+| Option      | Values                                        | Default | Meaning                                                |
+| :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
+| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on every axis.                        |
+| `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
+| `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
+
+`auto` restores the derived behavior; `true`/`false` force the setting on every axis. The chart style is view state, so `open` does not reset it.
+
+Series-level options:
+
+| Option       | Values                                 | Default     | Meaning                                                         |
+| :----------- | :------------------------------------- | :---------- | :-------------------------------------------------------------- |
+| `series`     | unique series name or 1-based index    | sole series | Target of the series-level keys.                                |
+| `mark`       | `line`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `histogram` draws bars until 2.5.5 adds binning.     |
+| `color`      | `#rrggbb`; empty clears                | palette     | Explicit series color; empty returns to the positional palette. |
+| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width in logical pixels.                                 |
+| `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash pattern of line-like marks.                                |
+| `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                      |
+| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Logarithmic value axis on this series' side.                    |
+| `stack`      | name; empty clears                     | overlay     | Stack group; series sharing a name stack together.              |
+| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                |
+
+`series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
+
+```text
+chart grid=false axis-line=false
+chart axis=auto
+chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
+chart series=2 y-axis=left log=true
+chart series=volume visible=false
+chart series=close color=
 ```
 
 ### Introspection & Control

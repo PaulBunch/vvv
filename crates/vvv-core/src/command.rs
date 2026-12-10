@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
 use crate::{
-    Anchor, Annotation, AxisKind, CoreState, Dataset, KeyKind, NamedSeries, TableColumns, Viewport,
+    Anchor, Annotation, AxisKind, Color, CoreState, Dataset, KeyKind, LineStyle, MarkKind,
+    NamedSeries, Presentation, TableColumns, Viewport, YAxis,
 };
 
 /// Catalog grouping shown by `help`.
@@ -25,6 +26,8 @@ pub enum Category {
     Viewport,
     /// Logical-coordinate annotations.
     Annotations,
+    /// Chart-level and per-series presentation.
+    ChartSeries,
     /// Introspection and application control.
     Control,
 }
@@ -37,6 +40,7 @@ impl Category {
             Self::DataSession => "Data & Session",
             Self::Viewport => "Viewport & Navigation",
             Self::Annotations => "Logical Annotations",
+            Self::ChartSeries => "Chart & Series",
             Self::Control => "Introspection & Control",
         }
     }
@@ -60,7 +64,7 @@ pub struct CommandSpec {
 }
 
 /// The Stage 1 command catalog.
-pub const CATALOG: [CommandSpec; 18] = [
+pub const CATALOG: [CommandSpec; 19] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -176,6 +180,19 @@ pub const CATALOG: [CommandSpec; 18] = [
         category: Category::Annotations,
     },
     CommandSpec {
+        name: "chart",
+        aliases: &["c"],
+        syntax: "chart [series=<ref>] [key=value ...]",
+        summary: concat!(
+            "Set chart-level and per-series presentation.\n",
+            "Chart options: axis=<bool|auto>, axis-line=<bool|auto>, grid=<bool|auto>. ",
+            "Series options: series=<name|n>, mark=<line|scatter|bars|histogram>, ",
+            "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
+            "y-axis=<left|right>, log=<bool>, stack=<name|empty>, visible=<bool>.",
+        ),
+        category: Category::ChartSeries,
+    },
+    CommandSpec {
         name: "status",
         aliases: &["info"],
         syntax: "status",
@@ -227,10 +244,11 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
     })
 }
 
-const CATEGORY_ORDER: [Category; 4] = [
+const CATEGORY_ORDER: [Category; 5] = [
     Category::DataSession,
     Category::Viewport,
     Category::Annotations,
+    Category::ChartSeries,
     Category::Control,
 ];
 
@@ -610,6 +628,7 @@ impl CoreState {
             "hline" => self.command_hline(command),
             "zone" => self.command_zone(command),
             "clear-annotations" => self.command_clear_annotations(),
+            "chart" => self.command_chart(command),
             "status" => Ok(self.command_status()),
             "table" => self.command_table(command),
             "help" => self.command_help(command),
@@ -1082,6 +1101,227 @@ impl CoreState {
         Ok(CommandOutput::new(message.join(", ")))
     }
 
+    /// Sets chart-level and per-series presentation from `key=value` options.
+    ///
+    /// Every value, the target series and the resulting log axis are validated
+    /// before any state changes, so a bad command leaves the chart untouched.
+    fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        const HINT: &str =
+            "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
+        const SERIES_KEYS: &str =
+            "mark, color, line-width, line-style, y-axis, log, stack, visible";
+        if !command.positional.is_empty() {
+            return Err(CommandError::execution(format!(
+                "chart: unexpected argument(s) `{}`; {HINT}",
+                command.positional.join(" ")
+            )));
+        }
+        if command.options.is_empty() {
+            return Err(CommandError::execution(format!(
+                "chart: expected at least one option; {HINT}"
+            )));
+        }
+
+        let mut axis: Option<Option<bool>> = None;
+        let mut axis_line: Option<Option<bool>> = None;
+        let mut grid: Option<Option<bool>> = None;
+        let mut series_ref: Option<String> = None;
+        let mut mark: Option<MarkKind> = None;
+        let mut color: Option<Option<Color>> = None;
+        let mut line_width: Option<f32> = None;
+        let mut line_style: Option<LineStyle> = None;
+        let mut y_axis: Option<YAxis> = None;
+        let mut log: Option<bool> = None;
+        let mut stack: Option<Option<String>> = None;
+        let mut visible: Option<bool> = None;
+
+        for (key, value) in &command.options {
+            match key.as_str() {
+                "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
+                "axis-line" => {
+                    axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
+                }
+                "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
+                "series" => {
+                    if value.is_empty() {
+                        return Err(CommandError::execution(
+                            "chart: series= needs a name or a 1-based series number",
+                        ));
+                    }
+                    series_ref = Some(value.clone());
+                }
+                "mark" => {
+                    mark = Some(MarkKind::from_token(value).ok_or_else(|| {
+                        CommandError::execution(format!(
+                            "chart: unknown mark `{value}`; expected line, scatter, bars or histogram"
+                        ))
+                    })?);
+                }
+                "color" => {
+                    color = Some(if value.is_empty() {
+                        None
+                    } else {
+                        Some(Color::from_token(value).ok_or_else(|| {
+                            CommandError::execution(format!(
+                                "chart: unknown color `{value}`; expected #rrggbb"
+                            ))
+                        })?)
+                    });
+                }
+                "line-width" => line_width = Some(parse_line_width(value)?),
+                "line-style" => {
+                    line_style = Some(LineStyle::from_token(value).ok_or_else(|| {
+                        CommandError::execution(format!(
+                            "chart: unknown line-style `{value}`; expected solid, dashed or dotted"
+                        ))
+                    })?);
+                }
+                "y-axis" => {
+                    y_axis = Some(YAxis::from_token(value).ok_or_else(|| {
+                        CommandError::execution(format!(
+                            "chart: unknown y-axis `{value}`; expected left or right"
+                        ))
+                    })?);
+                }
+                "log" => log = Some(parse_option_bool("chart", "log", value)?),
+                "stack" => stack = Some((!value.is_empty()).then(|| value.clone())),
+                "visible" => visible = Some(parse_option_bool("chart", "visible", value)?),
+                other => {
+                    return Err(CommandError::execution(format!(
+                        "chart: unknown option `{other}`; {HINT}"
+                    )));
+                }
+            }
+        }
+
+        let has_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
+        let has_series_keys = mark.is_some()
+            || color.is_some()
+            || line_width.is_some()
+            || line_style.is_some()
+            || y_axis.is_some()
+            || log.is_some()
+            || stack.is_some()
+            || visible.is_some();
+
+        if series_ref.is_some() && !has_series_keys {
+            return Err(CommandError::execution(format!(
+                "chart: series= needs at least one series option ({SERIES_KEYS})"
+            )));
+        }
+
+        let mut style = self.chart_style;
+        let mut chart_items = Vec::new();
+        if let Some(value) = axis {
+            style.axis_visible = value;
+            chart_items.push(format!("axis {}", tri_state_label(style.axis_visible)));
+        }
+        if let Some(value) = axis_line {
+            style.axis_line_visible = value;
+            chart_items.push(format!(
+                "axis-line {}",
+                tri_state_label(style.axis_line_visible)
+            ));
+        }
+        if let Some(value) = grid {
+            style.grid = value;
+            chart_items.push(format!("grid {}", tri_state_label(style.grid)));
+        }
+
+        let mut series_apply: Option<(usize, Presentation, String)> = None;
+        if has_series_keys {
+            let dataset = self
+                .data
+                .as_ref()
+                .ok_or_else(|| CommandError::execution("chart: no dataset; open a file first"))?;
+            let target = match &series_ref {
+                Some(reference) => resolve_series_ref(dataset, reference)?,
+                None if dataset.series.len() == 1 => 0,
+                None => {
+                    let names: Vec<&str> = dataset
+                        .series
+                        .iter()
+                        .map(|named| named.name.as_str())
+                        .collect();
+                    return Err(CommandError::execution(format!(
+                        "chart: dataset has {} series; add series=<name|number> ({})",
+                        dataset.series.len(),
+                        names.join(", ")
+                    )));
+                }
+            };
+
+            let mut presentation = dataset.series[target].presentation.clone();
+            let mut series_items = Vec::new();
+            if let Some(value) = mark {
+                presentation.mark = value;
+                series_items.push(format!("mark {}", presentation.mark));
+            }
+            if color.is_some() {
+                presentation.color = color.flatten();
+                series_items.push(match presentation.color {
+                    Some(value) => format!("color {}", value.to_token()),
+                    None => "color palette".to_string(),
+                });
+            }
+            if let Some(value) = line_width {
+                presentation.line_width = value;
+                series_items.push(format!("line-width {value}"));
+            }
+            if let Some(value) = line_style {
+                presentation.line_style = value;
+                series_items.push(format!("line-style {}", presentation.line_style));
+            }
+            if let Some(value) = y_axis {
+                presentation.y_axis = value;
+                series_items.push(format!("y-axis {}", presentation.y_axis));
+            }
+            if let Some(value) = log {
+                presentation.log = value;
+                series_items.push(format!("log {}", presentation.log));
+            }
+            if stack.is_some() {
+                presentation.stack = stack.flatten();
+                series_items.push(match &presentation.stack {
+                    Some(value) => format!("stack {value}"),
+                    None => "stack cleared".to_string(),
+                });
+            }
+            if let Some(value) = visible {
+                presentation.visible = value;
+                series_items.push(format!("visible {}", presentation.visible));
+            }
+
+            if presentation.log {
+                validate_log_conflict(dataset, target, &presentation)?;
+            }
+
+            let name = dataset.series[target].name.clone();
+            series_apply = Some((
+                target,
+                presentation,
+                format!("series {name}: {}", series_items.join(", ")),
+            ));
+        }
+
+        let mut parts = Vec::new();
+        if has_chart_keys {
+            parts.push(format!("chart {}", chart_items.join(", ")));
+        }
+        if let Some((target, presentation, message)) = series_apply {
+            if !self.set_series_presentation(target, presentation) {
+                return Err(CommandError::execution(
+                    "chart: series disappeared before it could be updated",
+                ));
+            }
+            parts.push(message);
+        }
+        if has_chart_keys {
+            self.set_chart_style(style);
+        }
+        Ok(CommandOutput::new(parts.join("; ")))
+    }
+
     fn anchor_x(&self, x: f64) -> Anchor {
         match self.domain_key() {
             Some(KeyKind::Timestamp) => Anchor::Timestamp(x as i64),
@@ -1214,6 +1454,100 @@ fn parse_option_bool(command: &str, key: &str, value: &str) -> Result<bool, Comm
     }
 }
 
+/// Tri-state chart option: `auto` is `None`, otherwise the boolean synonyms.
+fn parse_option_tristate(
+    command: &str,
+    key: &str,
+    value: &str,
+) -> Result<Option<bool>, CommandError> {
+    match value.to_ascii_lowercase().as_str() {
+        "auto" => Ok(None),
+        "true" | "1" | "yes" => Ok(Some(true)),
+        "false" | "0" | "no" => Ok(Some(false)),
+        _ => Err(CommandError::execution(format!(
+            "{command}: {key} must be true, false or auto, got `{value}`"
+        ))),
+    }
+}
+
+fn parse_line_width(value: &str) -> Result<f32, CommandError> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "chart: line-width must be a finite number > 0, got `{value}`"
+            ))
+        })
+}
+
+fn tri_state_label(value: Option<bool>) -> &'static str {
+    match value {
+        None => "auto",
+        Some(true) => "on",
+        Some(false) => "off",
+    }
+}
+
+/// Series target: an exact unique name wins, otherwise a 1-based series number.
+fn resolve_series_ref(dataset: &Dataset, reference: &str) -> Result<usize, CommandError> {
+    let mut matches = dataset
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, named)| named.name == reference);
+    match (matches.next(), matches.next()) {
+        (Some((index, _)), None) => return Ok(index),
+        (Some(_), Some(_)) => {
+            return Err(CommandError::execution(format!(
+                "chart: ambiguous series `{reference}`; use a 1-based series number"
+            )));
+        }
+        (None, _) => {}
+    }
+    if let Ok(number) = reference.parse::<usize>() {
+        if (1..=dataset.series.len()).contains(&number) {
+            return Ok(number - 1);
+        }
+        return Err(CommandError::execution(format!(
+            "chart: series number `{reference}` is out of range 1..={}",
+            dataset.series.len()
+        )));
+    }
+    Err(CommandError::execution(format!(
+        "chart: unknown series `{reference}`; use a name or a 1-based series number"
+    )))
+}
+
+/// Rejects a log axis whose visible series on `prospective.y_axis` have
+/// non-positive values, naming the first offending series.
+fn validate_log_conflict(
+    dataset: &Dataset,
+    target: usize,
+    prospective: &Presentation,
+) -> Result<(), CommandError> {
+    let side = prospective.y_axis;
+    for (index, named) in dataset.series.iter().enumerate() {
+        let presentation = if index == target {
+            prospective
+        } else {
+            &named.presentation
+        };
+        if !presentation.visible || presentation.y_axis != side {
+            continue;
+        }
+        if named.series.points().iter().any(|point| point.y <= 0.0) {
+            return Err(CommandError::execution(format!(
+                "chart: log axis on the {} side needs positive values; series `{}` has non-positive Y",
+                side.as_str(),
+                named.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn parse_option_char(key: &str, value: &str) -> Result<Option<char>, CommandError> {
     let mut chars = value.chars();
     match (chars.next(), chars.next()) {
@@ -1288,6 +1622,7 @@ fn fitted(range: Viewport) -> Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ChartStyle, Point, Series};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -2210,6 +2545,295 @@ mod tests {
 
     fn temp_file(name: &str, extension: &str) -> PathBuf {
         std::env::temp_dir().join(format!("vvv-{name}-{}.{extension}", std::process::id()))
+    }
+
+    fn open_chart_dataset(
+        name: &str,
+        body: &str,
+        y: &str,
+    ) -> Result<CoreState, Box<dyn std::error::Error>> {
+        let dataset = temp_file(name, "csv");
+        std::fs::write(&dataset, body)?;
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {} x=x y={y}",
+            quote(&dataset.to_string_lossy())
+        ))?;
+        let _ = std::fs::remove_file(&dataset);
+        Ok(state)
+    }
+
+    fn series_presentation(state: &CoreState, index: usize) -> &Presentation {
+        state
+            .data()
+            .and_then(|data| data.series.get(index))
+            .map(|named| &named.presentation)
+            .expect("missing series presentation")
+    }
+
+    #[test]
+    fn chart_command_sets_tristate_chart_keys() -> TestResult {
+        let mut state = CoreState::new();
+        let output = state.execute("chart axis=false axis-line=auto grid=1")?;
+        assert!(output.message.contains("axis off"));
+        assert!(output.message.contains("grid on"));
+        assert_eq!(
+            state.chart_style(),
+            ChartStyle {
+                axis_visible: Some(false),
+                axis_line_visible: None,
+                grid: Some(true),
+            }
+        );
+        assert_eq!(state.presentation_revision(), 1);
+
+        state.execute("chart axis=yes axis-line=0 grid=auto")?;
+        assert_eq!(
+            state.chart_style(),
+            ChartStyle {
+                axis_visible: Some(true),
+                axis_line_visible: Some(false),
+                grid: None,
+            }
+        );
+        assert_eq!(state.presentation_revision(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_addresses_series_by_name_and_index() -> TestResult {
+        let mut state = open_chart_dataset("chart-address", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        state.execute("chart series=a mark=bars")?;
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Bars);
+        assert_eq!(series_presentation(&state, 1).mark, MarkKind::Line);
+
+        state.execute("chart series=2 line-style=dashed")?;
+        assert_eq!(series_presentation(&state, 1).line_style, LineStyle::Dashed);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_rejects_bad_series_references() -> TestResult {
+        let mut state = open_chart_dataset("chart-bad-ref", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        for (line, expected) in [
+            ("chart series=nope mark=bars", "unknown series"),
+            ("chart series=9 mark=bars", "out of range"),
+            ("chart series= mark=bars", "needs a name"),
+        ] {
+            let error = state.execute(line).unwrap_err();
+            assert!(error.to_string().contains(expected), "`{line}`: {error}");
+        }
+
+        let mut ambiguous = CoreState::new();
+        ambiguous.data = Some(Dataset::new(
+            "dup",
+            vec![
+                NamedSeries::new(
+                    "dup",
+                    Series::new(
+                        vec![Point { x: 1.0, y: 1.0 }],
+                        AxisKind::ContinuousNumeric,
+                        KeyKind::Number,
+                    ),
+                ),
+                NamedSeries::new(
+                    "dup",
+                    Series::new(
+                        vec![Point { x: 1.0, y: 2.0 }],
+                        AxisKind::ContinuousNumeric,
+                        KeyKind::Number,
+                    ),
+                ),
+            ],
+        ));
+        let error = ambiguous.execute("chart series=dup mark=bars").unwrap_err();
+        assert!(error.to_string().contains("ambiguous series"));
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_resolves_omitted_series() -> TestResult {
+        let mut single = open_chart_dataset("chart-single", "x,close\n1,10\n2,20\n", "close")?;
+        single.execute("chart mark=scatter")?;
+        assert_eq!(series_presentation(&single, 0).mark, MarkKind::Scatter);
+
+        let mut many = open_chart_dataset("chart-many", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        let error = many.execute("chart mark=scatter").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("dataset has 2 series"), "{message}");
+        assert!(message.contains("a, b"), "{message}");
+
+        let mut empty = CoreState::new();
+        let error = empty.execute("chart mark=scatter").unwrap_err();
+        assert!(error.to_string().contains("no dataset"));
+
+        let error = many.execute("chart series=a").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("needs at least one series option")
+        );
+        let error = many.execute("chart axis=false series=a").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("needs at least one series option")
+        );
+        assert_eq!(many.chart_style(), ChartStyle::default());
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_applies_every_series_key_and_clears_color_and_stack() -> TestResult {
+        let mut state = open_chart_dataset("chart-all-keys", "x,close\n1,10\n2,20\n", "close")?;
+        state.execute(
+            "chart mark=bars color=#112233 line-width=1.5 line-style=dotted y-axis=left log=true stack=vol visible=false",
+        )?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.mark, MarkKind::Bars);
+        assert_eq!(presentation.color, Some(Color::hex(0x112233)));
+        assert_eq!(presentation.line_width, 1.5);
+        assert_eq!(presentation.line_style, LineStyle::Dotted);
+        assert_eq!(presentation.y_axis, YAxis::Left);
+        assert!(presentation.log);
+        assert_eq!(presentation.stack.as_deref(), Some("vol"));
+        assert!(!presentation.visible);
+
+        state.execute("chart color= stack=")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, None);
+        assert_eq!(presentation.stack, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_is_atomic_on_invalid_values() -> TestResult {
+        let mut state = open_chart_dataset("chart-atomic", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        let style = state.chart_style();
+        let revision = state.presentation_revision();
+        let first = series_presentation(&state, 0).clone();
+        let second = series_presentation(&state, 1).clone();
+
+        for line in [
+            "chart",
+            "chart grid=false extra",
+            "chart mark=stars",
+            "chart color=red",
+            "chart line-width=0",
+            "chart line-width=nan",
+            "chart line-style=wavy",
+            "chart y-axis=top",
+            "chart grid=maybe",
+            "chart axis=false mark=stars",
+            "chart series=nope mark=bars",
+            "chart series=9 mark=bars",
+            "chart series=a",
+            "chart series=a grid=false",
+        ] {
+            assert!(
+                state.execute(line).is_err(),
+                "expected an error for `{line}`"
+            );
+            assert_eq!(state.chart_style(), style, "style changed after `{line}`");
+            assert_eq!(
+                state.presentation_revision(),
+                revision,
+                "revision changed after `{line}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &first,
+                "series a changed after `{line}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 1),
+                &second,
+                "series b changed after `{line}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_log_conflict_names_the_series() -> TestResult {
+        let mut state = open_chart_dataset("chart-log", "x,a,b\n1,10,0\n2,20,5\n", "a,b")?;
+        let error = state.execute("chart series=a log=true").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("log axis"), "{message}");
+        assert!(message.contains("`b`"), "{message}");
+        assert!(!series_presentation(&state, 0).log);
+
+        let mut single = open_chart_dataset("chart-log-self", "x,a\n1,0\n2,5\n", "a")?;
+        let error = single.execute("chart log=true").unwrap_err();
+        assert!(error.to_string().contains("`a`"), "{error}");
+
+        let mut hidden = open_chart_dataset("chart-log-hidden", "x,a,b\n1,10,0\n2,20,5\n", "a,b")?;
+        hidden.execute("chart series=b visible=false")?;
+        hidden.execute("chart series=a log=true")?;
+        assert!(series_presentation(&hidden, 0).log);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_combines_chart_and_series_keys() -> TestResult {
+        let mut state = open_chart_dataset("chart-combined", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        let output = state.execute("chart grid=false series=a mark=scatter")?;
+        assert!(output.message.contains("chart grid off"));
+        assert!(output.message.contains("series a: mark scatter"));
+        assert_eq!(state.chart_style().grid, Some(false));
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Scatter);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_is_case_insensitive_and_has_alias() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("CHART GRID=FALSE AXIS-LINE=YES")?;
+        assert_eq!(state.chart_style().grid, Some(false));
+        assert_eq!(state.chart_style().axis_line_visible, Some(true));
+
+        state.execute("c AXIS=AUTO")?;
+        assert_eq!(state.chart_style().axis_visible, None);
+        Ok(())
+    }
+
+    #[test]
+    fn help_chart_lists_the_command_and_category() -> TestResult {
+        let mut state = CoreState::new();
+        let detail = state.execute("help chart")?;
+        assert!(
+            detail
+                .message
+                .starts_with("chart [series=<ref>] [key=value ...]")
+        );
+        for key in [
+            "axis=<bool|auto>",
+            "axis-line=<bool|auto>",
+            "grid=<bool|auto>",
+            "series=<name|n>",
+            "mark=<line|scatter|bars|histogram>",
+            "color=<#rrggbb|empty>",
+            "line-width=<n>",
+            "line-style=<solid|dashed|dotted>",
+            "y-axis=<left|right>",
+            "log=<bool>",
+            "stack=<name|empty>",
+            "visible=<bool>",
+        ] {
+            assert!(
+                detail.message.contains(key),
+                "help chart missing `{key}`:\n{}",
+                detail.message
+            );
+        }
+        assert!(detail.message.contains("aliases: c"));
+        assert!(detail.message.contains("category: Chart & Series"));
+
+        let catalog = state.execute("help")?;
+        assert!(catalog.message.contains("\n\nChart & Series\n"));
+        assert!(catalog.message.contains("chart [series=<ref>]"));
+        assert_eq!(CATALOG.len(), 19);
+        Ok(())
     }
 
     #[test]
