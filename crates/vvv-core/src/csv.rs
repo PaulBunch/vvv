@@ -648,22 +648,48 @@ fn infer_kind(raw: Option<&str>, datetime: &DateTimeOptions) -> AxisKind {
     AxisKind::Categorical
 }
 
+/// Resolves one column reference shared by `open` options and `table hide=`.
+///
+/// An exact, unique header name wins; otherwise a whole number is a 1-based
+/// column number. A name shared by several columns is rejected as ambiguous so
+/// a reference never silently picks one of them.
+pub fn resolve_column_ref(
+    reference: &str,
+    headers: Option<&[String]>,
+    ncols: usize,
+) -> Result<usize, String> {
+    if let Some(headers) = headers {
+        let mut matches = headers
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| name.as_str() == reference);
+        match (matches.next(), matches.next()) {
+            (Some((index, _)), None) => return Ok(index),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "ambiguous column `{reference}`; use a 1-based column number"
+                ));
+            }
+            (None, _) => {}
+        }
+    }
+    if let Ok(number) = reference.parse::<usize>() {
+        if (1..=ncols).contains(&number) {
+            return Ok(number - 1);
+        }
+        return Err(format!(
+            "column number `{reference}` is out of range 1..={ncols}"
+        ));
+    }
+    Err(format!("unknown column `{reference}`"))
+}
+
 fn resolve_column(
     reference: &str,
     headers: Option<&[String]>,
     ncols: usize,
 ) -> Result<usize, CsvError> {
-    if let Some(headers) = headers
-        && let Some(index) = headers.iter().position(|name| name == reference)
-    {
-        return Ok(index);
-    }
-    if let Ok(index) = reference.parse::<usize>()
-        && index < ncols
-    {
-        return Ok(index);
-    }
-    Err(CsvError::Profile(format!("unknown column `{reference}`")))
+    resolve_column_ref(reference, headers, ncols).map_err(CsvError::Profile)
 }
 
 fn resolve_y(
@@ -1223,7 +1249,7 @@ mod tests {
                 header: false,
                 ..FormatOptions::default()
             },
-            ..numeric_profile("0", "1")
+            ..numeric_profile("1", "2")
         };
         let result = parse_with_profile("1;2\n3;4\n", &profile)?;
         assert_eq!(
@@ -1558,6 +1584,34 @@ mod tests {
     }
 
     #[test]
+    fn resolve_column_ref_prefers_unique_names_then_one_based_numbers() {
+        let headers = ["a".to_string(), "col".to_string(), "col".to_string()];
+        assert_eq!(resolve_column_ref("a", Some(&headers), 3), Ok(0));
+        assert_eq!(resolve_column_ref("1", Some(&headers), 3), Ok(0));
+        assert_eq!(resolve_column_ref("3", Some(&headers), 3), Ok(2));
+        assert_eq!(resolve_column_ref("2", None, 3), Ok(1));
+        assert_eq!(
+            resolve_column_ref("0", Some(&headers), 3),
+            Err("column number `0` is out of range 1..=3".to_string())
+        );
+        assert_eq!(
+            resolve_column_ref("4", Some(&headers), 3),
+            Err("column number `4` is out of range 1..=3".to_string())
+        );
+        assert_eq!(
+            resolve_column_ref("col", Some(&headers), 3),
+            Err("ambiguous column `col`; use a 1-based column number".to_string())
+        );
+        assert_eq!(
+            resolve_column_ref("missing", Some(&headers), 3),
+            Err("unknown column `missing`".to_string())
+        );
+
+        let hash = ["#1".to_string(), "y".to_string()];
+        assert_eq!(resolve_column_ref("#1", Some(&hash), 2), Ok(0));
+    }
+
+    #[test]
     fn profile_rejects_y_on_the_x_column() {
         let profile = ParsingProfile {
             x: ColumnRef {
@@ -1644,7 +1698,7 @@ mod tests {
                 header: false,
                 ..FormatOptions::default()
             },
-            ..numeric_profile("0", "1")
+            ..numeric_profile("1", "2")
         };
         let result = parse_with_profile("0,1\n1,3\n", &profile)?;
         assert_eq!(result.table.columns, vec!["column_1", "column_2"]);

@@ -168,7 +168,7 @@ pub const CATALOG: [CommandSpec; 18] = [
         name: "table",
         aliases: &["t"],
         syntax: "table [numbers=<bool>] [pad=<n>] [hide=<columns>]",
-        summary: "Toggle the data-table side panel; `numbers=`, `pad=`, `hide=` (names or `#n`; empty shows all).",
+        summary: "Toggle the data-table side panel; `numbers=`, `pad=`, `hide=` (names or 1-based numbers; empty shows all).",
         category: Category::Control,
     },
     CommandSpec {
@@ -1148,7 +1148,7 @@ fn split_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Data-table `hide=` value: exact column names or 1-based `#n` indices.
+/// Data-table `hide=` value: exact column names or 1-based column numbers.
 fn resolve_hidden_columns(columns: &[String], value: &str) -> Result<Vec<usize>, CommandError> {
     let mut hidden = Vec::new();
     for token in value
@@ -1156,25 +1156,8 @@ fn resolve_hidden_columns(columns: &[String], value: &str) -> Result<Vec<usize>,
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
-        let index = if let Some(number) = token.strip_prefix('#') {
-            let number = number.parse::<usize>().map_err(|_| {
-                CommandError::execution(format!("table: `{token}` is not a column number"))
-            })?;
-            if !(1..=columns.len()).contains(&number) {
-                return Err(CommandError::execution(format!(
-                    "table: column number {token} is out of range 1..={}",
-                    columns.len()
-                )));
-            }
-            number - 1
-        } else {
-            columns
-                .iter()
-                .position(|column| column == token)
-                .ok_or_else(|| {
-                    CommandError::execution(format!("table: unknown column `{token}`"))
-                })?
-        };
+        let index = crate::csv::resolve_column_ref(token, Some(columns), columns.len())
+            .map_err(|message| CommandError::execution(format!("table: {message}")))?;
         hidden.push(index);
     }
     hidden.sort_unstable();
@@ -1875,7 +1858,7 @@ mod tests {
         assert_eq!(by_name.message, "hidden y");
         assert_eq!(state.table_columns().visible(), [true, false]);
 
-        let by_index = state.execute("table hide=#1")?;
+        let by_index = state.execute("table hide=1")?;
         assert_eq!(by_index.message, "hidden x");
         assert_eq!(
             state.table_columns().visible(),
@@ -1883,7 +1866,7 @@ mod tests {
             "a new hide= value replaces the hidden set"
         );
 
-        let both = state.execute("table hide=#1,y")?;
+        let both = state.execute("table hide=1,y")?;
         assert_eq!(both.message, "hidden x,y");
         assert_eq!(state.table_columns().visible(), [false, false]);
 
@@ -1899,9 +1882,9 @@ mod tests {
         state.execute(&open_command(&fixture("simple.csv")))?;
         for (line, needle) in [
             ("table hide=z", "unknown column `z`"),
-            ("table hide=#0", "out of range 1..=2"),
-            ("table hide=#3", "out of range 1..=2"),
-            ("table hide=#x", "not a column number"),
+            ("table hide=#x", "unknown column `#x`"),
+            ("table hide=0", "out of range 1..=2"),
+            ("table hide=3", "out of range 1..=2"),
         ] {
             let error = state.execute(line).expect_err(line);
             assert!(
@@ -1914,6 +1897,84 @@ mod tests {
             [true, true],
             "invalid values change nothing"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn table_hide_accepts_a_literal_hash_name() -> TestResult {
+        let dataset = temp_file("hash-name", "csv");
+        std::fs::write(&dataset, "x,#1\n1,2\n3,4\n")?;
+        let mut state = CoreState::new();
+        state.execute(&open_command(&dataset))?;
+
+        let output = state.execute("table hide=#1")?;
+        assert_eq!(output.message, "hidden #1");
+        assert_eq!(state.table_columns().visible(), [true, false]);
+
+        let _ = std::fs::remove_file(&dataset);
+        Ok(())
+    }
+
+    #[test]
+    fn table_hide_rejects_ambiguous_duplicate_names() -> TestResult {
+        let dataset = temp_file("duplicate-names", "csv");
+        std::fs::write(&dataset, "a,col,col\n1,2,3\n")?;
+        let mut state = CoreState::new();
+        state.execute(&open_command(&dataset))?;
+
+        let error = state
+            .execute("table hide=col")
+            .expect_err("a shared name is ambiguous");
+        assert!(
+            matches!(&error, CommandError::Execution(message)
+                if message.contains("ambiguous column `col`")),
+            "{error}"
+        );
+
+        let hidden = state.execute("table hide=2")?;
+        assert_eq!(hidden.message, "hidden col");
+        assert_eq!(state.table_columns().visible(), [true, false, true]);
+
+        let _ = std::fs::remove_file(&dataset);
+        Ok(())
+    }
+
+    #[test]
+    fn open_resolves_column_refs_by_name_or_one_based_index() -> TestResult {
+        let dataset = temp_file("column-refs", "csv");
+        std::fs::write(&dataset, "date,a,b\n1,10,100\n2,20,200\n")?;
+        let path = quote(&dataset.to_string_lossy());
+        let mut state = CoreState::new();
+
+        state.execute(&format!("open {path} x=1 y=3"))?;
+        assert_eq!(state.series_count(), 1);
+        assert_eq!(
+            state
+                .data()
+                .map(|data| data.series_names().collect::<Vec<_>>()),
+            Some(vec!["b"])
+        );
+
+        state.execute(&format!("open {path} x=date y=a,b"))?;
+        assert_eq!(state.series_count(), 2);
+
+        for (options, needle) in [
+            ("x=1 y=0", "out of range 1..=3"),
+            ("x=1 y=9", "out of range 1..=3"),
+            ("x=1 y=missing", "unknown column `missing`"),
+            ("x=1 y=1", "same column"),
+            ("x=1 y=2,2", "duplicate y column"),
+        ] {
+            let error = state
+                .execute(&format!("open {path} {options}"))
+                .expect_err(options);
+            assert!(
+                matches!(&error, CommandError::Execution(message) if message.contains(needle)),
+                "{options}: {error}"
+            );
+        }
+
+        let _ = std::fs::remove_file(&dataset);
         Ok(())
     }
 

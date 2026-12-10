@@ -74,7 +74,18 @@ The catalog covers the minimal prototype scenario (loading a series, navigating 
 | `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                                                   |
 | `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                                                                |
 
-**Parsing profile on `open`.** `open` accepts the same `key=value` options as the profile schema: `delimiter`, `comment`, `trim`, `header`, `datetime-column`, `datetime-format`, `zone`, `epoch`, `x`, `x-kind`, `y`, `exclude`, `number-locale`, `on-error`. Boolean values are `true`/`false` (`1`/`0`, `yes`/`no`); `y`/`exclude` are comma-separated column names; unknown options, zones, epoch units, axis kinds and `on-error` values are rejected. `open <path> profile=<name>` applies a saved profile and cannot be combined with inline options. Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows).
+**Parsing profile on `open`.** `open` accepts the same `key=value` options as the profile schema: `delimiter`, `comment`, `trim`, `header`, `datetime-column`, `datetime-format`, `zone`, `epoch`, `x`, `x-kind`, `y`, `exclude`, `number-locale`, `on-error`. Boolean values are `true`/`false` (`1`/`0`, `yes`/`no`); `y`/`exclude` are comma-separated column references; unknown options, zones, epoch units, axis kinds and `on-error` values are rejected. `open <path> profile=<name>` applies a saved profile and cannot be combined with inline options. Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows).
+
+### Column references
+
+`open` options (`x`, `y`, `exclude`, `datetime-column`) and `table hide=` share one column-reference rule:
+
+- An exact column name that matches one column selects that column.
+- A whole number is a **1-based** column number (`1` is the first column).
+- A name shared by two or more columns is ambiguous and rejected; use the column number instead.
+- `#` has no special meaning, so a column literally named `#1` is selected by `hide=#1`.
+
+Numeric references are 1-based in every command. This replaces the earlier 0-based `open x=<n>` / `y=<n>` behaviour and the temporary `table hide=#n` form.
 
 ### Viewport & Navigation
 
@@ -103,7 +114,7 @@ The catalog covers the minimal prototype scenario (loading a series, navigating 
 | `help`   | `?`    | `help [command]` | List available commands or show detailed syntax for a single command.                      |
 | `quit`   | `q`    | `quit`           | Exit the application (or terminate `stdin` batch execution).                               |
 
-**Table options.** Bare `table` toggles the panel. `numbers=<bool>` shows or hides the 1-based original row numbers; `pad=<n>` sets the number of blank character cells between columns (integer ≥ `1`, default `2`). `hide=<columns>` replaces the hidden-column set with a comma-separated list of exact column names or 1-based `#n` numbers (`table hide=time,volume`, `table hide=#2`); `hide=` (empty) shows every column again. The list names the exceptions, is declarative (it replaces the previous set, including columns hidden by a header click or the column menu) and requires an opened dataset. Options can be combined (`table numbers=true pad=3 hide=open`) and imply the panel is shown. Legacy positional forms (`table numbers`, `table pad 2`) are rejected in favour of `key=value`.
+**Table options.** Bare `table` toggles the panel. `numbers=<bool>` shows or hides the 1-based original row numbers; `pad=<n>` sets the number of blank character cells between columns (integer ≥ `1`, default `2`). `hide=<columns>` replaces the hidden-column set with a comma-separated list of column references—exact names or 1-based numbers (`table hide=time,volume`, `table hide=2`); `hide=` (empty) shows every column again. The list names the exceptions, is declarative (it replaces the previous set, including columns hidden by a header click or the column menu) and requires an opened dataset. Options can be combined (`table numbers=true pad=3 hide=open`) and imply the panel is shown. Legacy positional forms (`table numbers`, `table pad 2`) are rejected in favour of `key=value`.
 
 ### Output Conventions
 
