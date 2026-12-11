@@ -264,20 +264,36 @@ impl<'de> Deserialize<'de> for YAxis {
     }
 }
 
+/// Axis chrome for one axis (X or a Y side).
+///
+/// Each field is `None` when the axis keeps its derived behavior (`auto`);
+/// `Some` forces one aspect on that axis. The chart layer maps the X style
+/// onto the horizontal axis and [`ChartStyle::left`]/[`ChartStyle::right`]
+/// onto the two value axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AxisStyle {
+    /// Ticks and labels; `None` keeps the per-axis default.
+    pub visible: Option<bool>,
+    /// Axis line, independent of ticks, labels and grid; `None` keeps the line
+    /// hidden.
+    pub line_visible: Option<bool>,
+    /// Grid lines; `None` follows the axis kind on X and is on for Y.
+    pub grid: Option<bool>,
+}
+
 /// Chart-level presentation shared by every series in a view.
 ///
-/// Each field is `None` when the chart keeps its derived behavior (`auto`);
-/// `Some` forces one aspect on every axis. Series keep their own
-/// [`Presentation`]; this struct only covers view-level axis chrome.
+/// Each axis carries its own [`AxisStyle`], so `chart axes=` can target one
+/// side without touching the others. Series keep their own [`Presentation`];
+/// this struct only covers view-level axis chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChartStyle {
-    /// Ticks and labels on every axis; `None` keeps per-axis defaults.
-    pub axis_visible: Option<bool>,
-    /// Axis line on every axis, independent of ticks, labels and grid;
-    /// `None` keeps the line hidden.
-    pub axis_line_visible: Option<bool>,
-    /// Grid lines on every axis; `None` follows the axis kind.
-    pub grid: Option<bool>,
+    /// Horizontal (X) axis chrome.
+    pub x: AxisStyle,
+    /// Left value axis chrome.
+    pub left: AxisStyle,
+    /// Right value axis chrome.
+    pub right: AxisStyle,
 }
 
 /// How one series is drawn.
@@ -342,9 +358,13 @@ mod tests {
     #[test]
     fn chart_style_defaults_to_auto() {
         let style = ChartStyle::default();
-        assert_eq!(style.axis_visible, None);
-        assert_eq!(style.axis_line_visible, None);
-        assert_eq!(style.grid, None);
+        let auto = AxisStyle::default();
+        assert_eq!(style.x, auto);
+        assert_eq!(style.left, auto);
+        assert_eq!(style.right, auto);
+        assert_eq!(auto.visible, None);
+        assert_eq!(auto.line_visible, None);
+        assert_eq!(auto.grid, None);
     }
 
     #[test]

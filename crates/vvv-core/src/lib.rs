@@ -17,7 +17,7 @@ pub use command::{
     catalog, find, parse,
 };
 pub use presentation::{
-    ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
+    AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
 };
 pub use table::{TableColumns, TableData};
 
@@ -703,10 +703,15 @@ mod tests {
     #[test]
     fn set_chart_style_bumps_the_presentation_revision() {
         let mut state = CoreState::new();
-        let style = ChartStyle {
-            axis_visible: Some(false),
-            axis_line_visible: Some(true),
+        let side = AxisStyle {
+            visible: Some(false),
+            line_visible: Some(true),
             grid: Some(false),
+        };
+        let style = ChartStyle {
+            x: side,
+            left: side,
+            right: side,
         };
         state.set_chart_style(style);
         assert_eq!(state.chart_style(), style);

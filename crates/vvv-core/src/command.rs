@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
 use crate::{
-    Anchor, Annotation, AxisKind, Color, CoreState, Dataset, KeyKind, LineStyle, MarkKind,
-    NamedSeries, Presentation, TableColumns, Viewport, YAxis,
+    Anchor, Annotation, AxisKind, AxisStyle, ChartStyle, Color, CoreState, Dataset, KeyKind,
+    LineStyle, MarkKind, NamedSeries, Presentation, TableColumns, Viewport, YAxis,
 };
 
 /// Catalog grouping shown by `help`.
@@ -182,11 +182,11 @@ pub const CATALOG: [CommandSpec; 19] = [
     CommandSpec {
         name: "chart",
         aliases: &["c"],
-        syntax: "chart [series=<ref>] [key=value ...]",
+        syntax: "chart [axes=<selector>] [series=<ref>] [key=value ...]",
         summary: concat!(
             "Set chart-level and per-series presentation.\n",
-            "Chart options: axis=<bool|auto>, axis-line=<bool|auto>, grid=<bool|auto>. ",
-            "Series options: series=<name|n>, mark=<line|scatter|bars|histogram>, ",
+            "Chart options: axes=<all|x|left|right|y>, axis=<bool|auto>, axis-line=<bool|auto>, ",
+            "grid=<bool|auto>. Series options: series=<name|n>, mark=<line|scatter|bars|histogram>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
             "y-axis=<left|right>, log=<bool>, stack=<name|empty>, visible=<bool>.",
         ),
@@ -1122,6 +1122,7 @@ impl CoreState {
             )));
         }
 
+        let mut axes: Option<AxesSelector> = None;
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
@@ -1137,6 +1138,13 @@ impl CoreState {
 
         for (key, value) in &command.options {
             match key.as_str() {
+                "axes" => {
+                    axes = Some(AxesSelector::from_token(value).ok_or_else(|| {
+                        CommandError::execution(format!(
+                            "chart: unknown axes `{value}`; expected all, x, left, right or y"
+                        ))
+                    })?);
+                }
                 "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
                 "axis-line" => {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
@@ -1209,23 +1217,35 @@ impl CoreState {
                 "chart: series= needs at least one series option ({SERIES_KEYS})"
             )));
         }
-
-        let mut style = self.chart_style;
-        let mut chart_items = Vec::new();
-        if let Some(value) = axis {
-            style.axis_visible = value;
-            chart_items.push(format!("axis {}", tri_state_label(style.axis_visible)));
-        }
-        if let Some(value) = axis_line {
-            style.axis_line_visible = value;
-            chart_items.push(format!(
-                "axis-line {}",
-                tri_state_label(style.axis_line_visible)
+        if axes.is_some() && !has_chart_keys {
+            return Err(CommandError::execution(
+                "chart: axes= needs at least one chart option (axis, axis-line, grid)",
             ));
         }
+
+        let selector = axes.unwrap_or(AxesSelector::All);
+        let mut style = self.chart_style;
+        let mut chart_items = Vec::new();
+        if axes.is_some() {
+            chart_items.push(format!("axes {}", selector.token()));
+        }
+        if let Some(value) = axis {
+            for axis_style in selector.axis_styles(&mut style) {
+                axis_style.visible = value;
+            }
+            chart_items.push(format!("axis {}", tri_state_label(value)));
+        }
+        if let Some(value) = axis_line {
+            for axis_style in selector.axis_styles(&mut style) {
+                axis_style.line_visible = value;
+            }
+            chart_items.push(format!("axis-line {}", tri_state_label(value)));
+        }
         if let Some(value) = grid {
-            style.grid = value;
-            chart_items.push(format!("grid {}", tri_state_label(style.grid)));
+            for axis_style in selector.grid_styles(&mut style) {
+                axis_style.grid = value;
+            }
+            chart_items.push(format!("grid {}", tri_state_label(value)));
         }
 
         let mut series_apply: Option<(usize, Presentation, String)> = None;
@@ -1490,6 +1510,67 @@ fn tri_state_label(value: Option<bool>) -> &'static str {
     }
 }
 
+/// Axis selector for the `axes=` chart option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AxesSelector {
+    /// All axes (`x`, `left`, `right`).
+    All,
+    /// Horizontal X axis.
+    X,
+    /// Left value axis.
+    Left,
+    /// Right value axis.
+    Right,
+    /// Both value axes.
+    Y,
+}
+
+impl AxesSelector {
+    fn from_token(token: &str) -> Option<Self> {
+        match token.to_ascii_lowercase().as_str() {
+            "all" => Some(Self::All),
+            "x" => Some(Self::X),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "y" => Some(Self::Y),
+            _ => None,
+        }
+    }
+
+    const fn token(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::X => "x",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Y => "y",
+        }
+    }
+
+    /// Axes that `axis` and `axis-line` apply to.
+    fn axis_styles(self, style: &mut ChartStyle) -> Vec<&mut AxisStyle> {
+        match self {
+            Self::X => vec![&mut style.x],
+            Self::Left => vec![&mut style.left],
+            Self::Right => vec![&mut style.right],
+            Self::Y => vec![&mut style.left, &mut style.right],
+            Self::All => vec![&mut style.x, &mut style.left, &mut style.right],
+        }
+    }
+
+    /// Axes that `grid` applies to.
+    ///
+    /// The vendor draws one horizontal grid per plane from a single Y axis, so
+    /// any Y selector drives both Y sides; `x` touches only the vertical grid.
+    fn grid_styles(self, style: &mut ChartStyle) -> Vec<&mut AxisStyle> {
+        match self {
+            Self::X => vec![&mut style.x],
+            Self::Left | Self::Right | Self::Y => vec![&mut style.left, &mut style.right],
+            Self::All => vec![&mut style.x, &mut style.left, &mut style.right],
+        }
+    }
+}
+
 /// Series target: an exact unique name wins, otherwise a 1-based series number.
 fn resolve_series_ref(dataset: &Dataset, reference: &str) -> Result<usize, CommandError> {
     let mut matches = dataset
@@ -1622,7 +1703,7 @@ fn fitted(range: Viewport) -> Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ChartStyle, Point, Series};
+    use crate::{AxisStyle, ChartStyle, Point, Series};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -2571,31 +2652,35 @@ mod tests {
             .expect("missing series presentation")
     }
 
+    /// A [`ChartStyle`] with the same axis chrome on `x`, `left` and `right`.
+    fn all_axes(
+        visible: Option<bool>,
+        line_visible: Option<bool>,
+        grid: Option<bool>,
+    ) -> ChartStyle {
+        let side = AxisStyle {
+            visible,
+            line_visible,
+            grid,
+        };
+        ChartStyle {
+            x: side,
+            left: side,
+            right: side,
+        }
+    }
+
     #[test]
     fn chart_command_sets_tristate_chart_keys() -> TestResult {
         let mut state = CoreState::new();
         let output = state.execute("chart axis=false axis-line=auto grid=1")?;
         assert!(output.message.contains("axis off"));
         assert!(output.message.contains("grid on"));
-        assert_eq!(
-            state.chart_style(),
-            ChartStyle {
-                axis_visible: Some(false),
-                axis_line_visible: None,
-                grid: Some(true),
-            }
-        );
+        assert_eq!(state.chart_style(), all_axes(Some(false), None, Some(true)));
         assert_eq!(state.presentation_revision(), 1);
 
         state.execute("chart axis=yes axis-line=0 grid=auto")?;
-        assert_eq!(
-            state.chart_style(),
-            ChartStyle {
-                axis_visible: Some(true),
-                axis_line_visible: Some(false),
-                grid: None,
-            }
-        );
+        assert_eq!(state.chart_style(), all_axes(Some(true), Some(false), None));
         assert_eq!(state.presentation_revision(), 2);
         Ok(())
     }
@@ -2780,7 +2865,9 @@ mod tests {
         let output = state.execute("chart grid=false series=a mark=scatter")?;
         assert!(output.message.contains("chart grid off"));
         assert!(output.message.contains("series a: mark scatter"));
-        assert_eq!(state.chart_style().grid, Some(false));
+        assert_eq!(state.chart_style().x.grid, Some(false));
+        assert_eq!(state.chart_style().left.grid, Some(false));
+        assert_eq!(state.chart_style().right.grid, Some(false));
         assert_eq!(series_presentation(&state, 0).mark, MarkKind::Scatter);
         Ok(())
     }
@@ -2789,11 +2876,140 @@ mod tests {
     fn chart_command_is_case_insensitive_and_has_alias() -> TestResult {
         let mut state = CoreState::new();
         state.execute("CHART GRID=FALSE AXIS-LINE=YES")?;
-        assert_eq!(state.chart_style().grid, Some(false));
-        assert_eq!(state.chart_style().axis_line_visible, Some(true));
+        assert_eq!(state.chart_style().x.grid, Some(false));
+        assert_eq!(state.chart_style().left.grid, Some(false));
+        assert_eq!(state.chart_style().right.grid, Some(false));
+        assert_eq!(state.chart_style().x.line_visible, Some(true));
 
         state.execute("c AXIS=AUTO")?;
-        assert_eq!(state.chart_style().axis_visible, None);
+        assert_eq!(state.chart_style().x.visible, None);
+        assert_eq!(state.chart_style().left.visible, None);
+        assert_eq!(state.chart_style().right.visible, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_axes_selector_targets_axis_keys() -> TestResult {
+        let mut state = CoreState::new();
+
+        // x targets only the horizontal axis.
+        state.execute("chart axes=x axis=false axis-line=true")?;
+        let style = state.chart_style();
+        assert_eq!(style.x.visible, Some(false));
+        assert_eq!(style.x.line_visible, Some(true));
+        assert_eq!(style.left, AxisStyle::default());
+        assert_eq!(style.right, AxisStyle::default());
+
+        // left / right target only their own Y side.
+        state.execute("chart axes=left axis=false")?;
+        assert_eq!(state.chart_style().left.visible, Some(false));
+        assert_eq!(
+            state.chart_style().x,
+            AxisStyle {
+                visible: Some(false),
+                line_visible: Some(true),
+                grid: None,
+            },
+            "axes=left must not touch X"
+        );
+        assert_eq!(state.chart_style().right, AxisStyle::default());
+        state.execute("chart axes=right axis=false")?;
+        assert_eq!(state.chart_style().right.visible, Some(false));
+        assert_eq!(state.chart_style().left.visible, Some(false));
+
+        // y targets both Y sides, all targets every axis.
+        let mut both = CoreState::new();
+        both.execute("chart axes=y axis-line=true")?;
+        assert_eq!(both.chart_style().x, AxisStyle::default());
+        assert_eq!(both.chart_style().left.line_visible, Some(true));
+        assert_eq!(both.chart_style().right.line_visible, Some(true));
+
+        let mut all = CoreState::new();
+        all.execute("chart axes=all axis=false")?;
+        assert_eq!(all.chart_style(), all_axes(Some(false), None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_default_axes_selector_is_all() -> TestResult {
+        let mut explicit = CoreState::new();
+        explicit.execute("chart axes=all grid=false")?;
+        let mut omitted = CoreState::new();
+        omitted.execute("chart grid=false")?;
+        assert_eq!(omitted.chart_style(), explicit.chart_style());
+        assert_eq!(omitted.chart_style(), all_axes(None, None, Some(false)));
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_grid_y_selector_drives_both_y_axes() -> TestResult {
+        let mut x_only = CoreState::new();
+        x_only.execute("chart axes=x grid=false")?;
+        assert_eq!(x_only.chart_style().x.grid, Some(false));
+        assert_eq!(x_only.chart_style().left.grid, None);
+        assert_eq!(x_only.chart_style().right.grid, None);
+
+        for selector in ["y", "left", "right"] {
+            let mut state = CoreState::new();
+            state.execute(&format!("chart axes={selector} grid=false"))?;
+            let style = state.chart_style();
+            assert_eq!(style.x.grid, None, "axes={selector} touched X");
+            assert_eq!(style.left.grid, Some(false), "axes={selector} left");
+            assert_eq!(style.right.grid, Some(false), "axes={selector} right");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_rejects_bad_axes_usage() -> TestResult {
+        let mut state = open_chart_dataset("chart-axes-bad", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        let style = state.chart_style();
+        let revision = state.presentation_revision();
+
+        let error = state.execute("chart axes=top grid=false").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("unknown axes"), "{message}");
+        assert!(message.contains("all, x, left, right or y"), "{message}");
+
+        // axes without a chart key is rejected, including series-only usage.
+        let error = state.execute("chart axes=x").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("needs at least one chart option"),
+            "{error}"
+        );
+        let error = state
+            .execute("chart axes=x series=a mark=bars")
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("needs at least one chart option"),
+            "{error}"
+        );
+
+        assert_eq!(
+            state.chart_style(),
+            style,
+            "style changed after a rejected axes command"
+        );
+        assert_eq!(state.presentation_revision(), revision);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_combines_axes_chart_and_series_keys() -> TestResult {
+        let mut state =
+            open_chart_dataset("chart-axes-combined", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+        let output = state.execute("chart axes=left axis=false series=a mark=scatter")?;
+        assert!(output.message.contains("axes left"));
+        assert!(output.message.contains("axis off"));
+        assert!(output.message.contains("series a: mark scatter"));
+        assert_eq!(state.chart_style().left.visible, Some(false));
+        assert_eq!(state.chart_style().x.visible, None);
+        assert_eq!(state.chart_style().right.visible, None);
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Scatter);
         Ok(())
     }
 
@@ -2804,9 +3020,10 @@ mod tests {
         assert!(
             detail
                 .message
-                .starts_with("chart [series=<ref>] [key=value ...]")
+                .starts_with("chart [axes=<selector>] [series=<ref>] [key=value ...]")
         );
         for key in [
+            "axes=<all|x|left|right|y>",
             "axis=<bool|auto>",
             "axis-line=<bool|auto>",
             "grid=<bool|auto>",
@@ -2831,7 +3048,7 @@ mod tests {
 
         let catalog = state.execute("help")?;
         assert!(catalog.message.contains("\n\nChart & Series\n"));
-        assert!(catalog.message.contains("chart [series=<ref>]"));
+        assert!(catalog.message.contains("chart [axes=<selector>]"));
         assert_eq!(CATALOG.len(), 19);
         Ok(())
     }
