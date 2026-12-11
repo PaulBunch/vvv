@@ -352,6 +352,7 @@ Acceptance: switching theme updates the shell and chart from one source; no hard
 Depends on: 2.3.
 
 - Assign different X columns to different Y series within one table (continuous-numeric / continuous-datetime / `xy`); keep the shared-X fast path for the common case.
+- Vendor prerequisite for per-axis X selectors: `ferrochart_plot::AxisId` currently exposes only `X`, `Left` and `Right`, with one horizontal axis. If distinct X columns need visible top/bottom axes, first extend the vendored `Plot` with a second horizontal axis (new `AxisId`, layout, hit-testing, grid/axis options); then extend `chart axes=` with `top`/`bottom` (decide what is meant by `x`: whether it remains the primary horizontal axis, or if it refers to both the bottom and top axes—by analogy with `y`) and map each series' X to its axis. Do not emulate extra X axes on a time axis.
 - Tests: two Y series reading X from different columns; mixed numeric/datetime X.
 
 Acceptance: within one CSV, series can use distinct X columns on continuous/`xy` axes.
