@@ -147,15 +147,15 @@ zone 100 200 label="Entry zone"
 
 ### Chart & Series
 
-| Command | Alias | Syntax                                 | Description                                  |
-| :------ | :---- | :------------------------------------- | :------------------------------------------- |
-| `chart` | `c`   | `chart [series=<ref>] [key=value ...]` | Set chart-level and per-series presentation. |
+| Command | Alias | Syntax                                                   | Description                                  |
+| :------ | :---- | :------------------------------------------------------- | :------------------------------------------- |
+| `chart` | `c`   | `chart [axes=<selector>] [series=<ref>] [key=value ...]` | Set chart-level and per-series presentation. |
 
 **Options — `chart`**
 
 `chart` takes no positional arguments: every presentation setting is `key=value`. The keys have two scopes:
 
-- **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome on every axis;
+- **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome, scoped by the `axes=` selector;
 - **series-level** (`mark`, `color`, `line-width`, `line-style`, `y-axis`, `log`, `stack`, `visible`) change how one loaded series is drawn.
 
 Series-level keys target one loaded series. `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded; series-level keys require an opened dataset. Chart- and series-level keys may be combined in one command when `series=` is present and at least one series-level key is given. All values are validated before any state changes.
@@ -164,11 +164,16 @@ Chart-level options:
 
 | Option      | Values                                        | Default | Meaning                                                |
 | :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
-| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on every axis.                        |
+| `axes`      | `all`, `x`, `left`, `right`, `y`              | `all`   | Axis selector for the chart-level keys that follow.    |
+| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on the selected axes.                 |
 | `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
-| `grid`      | same                                          | `auto`  | Grid lines on every axis.                              |
+| `grid`      | same                                          | `auto`  | Grid lines on the selected axes.                       |
 
-`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on every axis, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels. The chart style is view state, so `open` does not reset it.
+`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-2.md](tasks/stage-2.md) §2.15). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
+
+`auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on the selected axes, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels.
+
+`grid` follows the vendor plot's single horizontal grid: `axes=x` toggles only the vertical grid, while `axes=left`, `axes=right` and `axes=y` all set the shared horizontal grid, so they target both value axes. `axes=all` sets both directions. The chart style is view state, so `open` does not reset it; every command validates all values, including `axes=`, before any state changes.
 
 Series-level options:
 
@@ -188,6 +193,10 @@ Series-level options:
 
 ```text
 chart grid=false axis-line=false
+chart axes=x grid=false
+chart axes=left axis-line=true
+chart axes=y axis=false
+chart axes=all grid=auto
 chart axis=auto
 chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
 chart series=2 y-axis=left log=true
