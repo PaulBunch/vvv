@@ -327,6 +327,10 @@ pub struct Presentation {
     pub stack: Option<String>,
     /// Whether the series is drawn.
     pub visible: bool,
+    /// Number of equal X-value bins for a `histogram` mark.
+    pub bins: usize,
+    /// Fraction of a slot a bar fills; `None` keeps the vendor default.
+    pub band: Option<f32>,
 }
 
 impl Default for Presentation {
@@ -346,6 +350,8 @@ impl Default for Presentation {
             log: false,
             stack: None,
             visible: true,
+            bins: 20,
+            band: None,
         }
     }
 }
@@ -371,6 +377,8 @@ mod tests {
         assert!(!presentation.log);
         assert_eq!(presentation.stack, None);
         assert!(presentation.visible);
+        assert_eq!(presentation.bins, 20);
+        assert_eq!(presentation.band, None);
     }
 
     #[test]
@@ -442,12 +450,22 @@ mod tests {
             log: true,
             stack: Some("volume".to_string()),
             visible: false,
+            bins: 40,
+            band: Some(0.6),
         };
         let json = serde_json::to_value(&presentation)?;
         assert_eq!(json["mark"], json!("scatter"));
         assert_eq!(json["color"], json!("#8ec07c"));
         assert_eq!(json["line_style"], json!("dashed"));
         assert_eq!(json["y_axis"], json!("right"));
+        assert_eq!(json["bins"], json!(40));
+        assert!(
+            json["band"]
+                .as_f64()
+                .is_some_and(|band| (band - 0.6).abs() < 1e-6),
+            "band token: {}",
+            json["band"]
+        );
 
         let parsed: Presentation = serde_json::from_value(json)?;
         assert_eq!(parsed, presentation);
