@@ -187,6 +187,7 @@ Series-level options:
 | `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.     |
 | `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.             |
 | `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                       |
+| `base`       | finite number                                  | `0`         | Base line `area`/`bars` grow from; ignored by other marks.             |
 | `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.        |
 | `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                             |
 | `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                           |
@@ -195,9 +196,9 @@ Series-level options:
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
-`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` (drawn as bars until 2.5.5 adds binning) and `area`.
+`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` (drawn as bars until 2.5.5 adds binning) and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
 
-`area` fills between the series and a base line of `0` (the vendor `base_value`; a future key can expose it), with the fill opacity set by `fill-alpha` (default `0.30`, mirroring binjr's area default). `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border color/width is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
+`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`), with the fill opacity set by `fill-alpha` (default `0.30`, mirroring binjr's area default). `base` also sets where `bars` start; it is ignored by `line` and `scatter`. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border color/width is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
 
 ```text
 chart grid=false axis-line=false
@@ -209,6 +210,7 @@ chart axes=all grid=auto
 chart axis=auto
 chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
 chart series=close mark=area fill-alpha=0.4
+chart series=close mark=area base=10
 chart series=close mark=line step=true
 chart series=1,2 mark=bars visible=false
 chart series=2 y-axis=left log=true
