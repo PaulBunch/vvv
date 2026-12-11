@@ -3,6 +3,7 @@
 
 //! First-party chart layer bridging `vvv-core` and the rendering engine.
 
+pub mod derived;
 pub mod plot_view;
 pub mod render;
 pub mod theme;

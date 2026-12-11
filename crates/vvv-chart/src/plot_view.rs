@@ -17,7 +17,7 @@ use ferrochart_plot::{
 };
 use vvv_core::{
     Anchor, Annotation, AxisKind, AxisStyle, ChartStyle, Color, Dataset, KeyKind, LineStyle,
-    MarkKind, Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
+    MarkKind, NamedSeries, Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
 };
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
@@ -25,6 +25,8 @@ use vvv_core::{
 pub struct PlotView {
     plot: Plot,
     marks: Vec<MarkId>,
+    /// Core mark kind per mark; the vendor kind cannot tell bars from histogram.
+    mark_kinds: Vec<MarkKind>,
     rules: Vec<RuleId>,
     categories: Vec<String>,
     data_revision: Option<u64>,
@@ -57,6 +59,7 @@ impl PlotView {
                 ..PlotOptions::default()
             }),
             marks: Vec::new(),
+            mark_kinds: Vec::new(),
             rules: Vec::new(),
             categories: Vec::new(),
             data_revision: None,
@@ -161,14 +164,21 @@ impl PlotView {
 
         let stacks = stack_ids(dataset);
         for (index, (named, stack)) in dataset.series.iter().zip(&stacks).enumerate() {
-            let kind = plot_mark_kind(named.presentation.mark);
+            let core_mark = named.presentation.mark;
+            let kind = plot_mark_kind(core_mark);
             let options = mark_options(&named.presentation, index, *stack);
+            let core_mark_changed = self.mark_kinds.get(index).copied() != Some(core_mark);
+            // Bars and Histogram share the vendor kind, and bins live in the
+            // presentation revision, so both need the derived data rebuilt.
+            let rebuild_data = data_changed
+                || core_mark_changed
+                || (core_mark == MarkKind::Histogram && presentation_changed);
             match self.marks.get(index).copied() {
                 Some(id) if self.plot.mark_kind(id) == Some(kind) => {
                     self.plot.set_mark_options(id, options)?;
-                    if data_changed {
+                    if rebuild_data {
                         self.plot
-                            .set_data(id, mark_data(&named.series, self.x_scale))?;
+                            .set_data(id, series_mark_data(named, self.x_scale)?)?;
                     }
                 }
                 Some(id) => {
@@ -178,14 +188,19 @@ impl PlotView {
                     let new_id = self.plot.add_mark(kind, options)?;
                     self.marks[index] = new_id;
                     self.plot
-                        .set_data(new_id, mark_data(&named.series, self.x_scale))?;
+                        .set_data(new_id, series_mark_data(named, self.x_scale)?)?;
                 }
                 None => {
                     let id = self.plot.add_mark(kind, options)?;
                     self.marks.push(id);
                     self.plot
-                        .set_data(id, mark_data(&named.series, self.x_scale))?;
+                        .set_data(id, series_mark_data(named, self.x_scale)?)?;
                 }
+            }
+            if index < self.mark_kinds.len() {
+                self.mark_kinds[index] = core_mark;
+            } else {
+                self.mark_kinds.push(core_mark);
             }
         }
         while self.marks.len() > dataset.series.len() {
@@ -193,6 +208,7 @@ impl PlotView {
                 let _ = self.plot.remove_mark(id);
             }
         }
+        self.mark_kinds.truncate(dataset.series.len());
 
         self.data_revision = Some(data_revision);
         self.presentation_revision = Some(presentation_revision);
@@ -352,6 +368,7 @@ impl PlotView {
         for id in self.marks.drain(..) {
             let _ = self.plot.remove_mark(id);
         }
+        self.mark_kinds.clear();
         if self.data_revision.take().is_some() {
             let _ = self.plot.set_axis(AxisId::X, AxisOptions::default());
             self.x_scale = 1.0;
@@ -401,7 +418,7 @@ fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
         MarkKind::Area => PlotMarkKind::Area,
         MarkKind::Scatter => PlotMarkKind::Scatter,
         MarkKind::Bars => PlotMarkKind::Bars,
-        // Binning lands in 2.5.5; until then draw the raw values as bars.
+        // Histogram bins in `derived`; both marks draw as vendor bars.
         MarkKind::Histogram => PlotMarkKind::Bars,
     }
 }
@@ -454,6 +471,16 @@ fn resolved_color(presentation: &Presentation, index: usize) -> Color {
         .unwrap_or(SERIES_PALETTE[index % SERIES_PALETTE.len()])
 }
 
+/// Derived or raw mark data for one series presentation.
+fn series_mark_data(named: &NamedSeries, x_scale: f64) -> Result<MarkData, Error> {
+    match named.presentation.mark {
+        MarkKind::Histogram => {
+            crate::derived::histogram(&named.series, named.presentation.bins, x_scale)
+        }
+        _ => Ok(mark_data(&named.series, x_scale)),
+    }
+}
+
 /// Vendor mark data for one core series.
 fn mark_data(series: &Series, x_scale: f64) -> MarkData {
     let x = series
@@ -483,6 +510,13 @@ fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -
         base_value: presentation.base,
         step_line: presentation.step,
         stack,
+        band: presentation
+            .band
+            .unwrap_or(if presentation.mark == MarkKind::Histogram {
+                1.0
+            } else {
+                f32::NAN
+            }),
         visible: presentation.visible,
         ..MarkOptions::default()
     }
@@ -694,6 +728,136 @@ mod tests {
         assert!((options.fill_alpha - 0.4).abs() < f32::EPSILON);
         assert_eq!(options.base_value, 100.0);
         assert!(options.step_line);
+        Ok(())
+    }
+
+    #[test]
+    fn histogram_mark_plots_bin_counts_on_the_x_axis() -> TestResult {
+        let series = Series::new(
+            vec![
+                Point { x: 0.0, y: 10.0 },
+                Point { x: 1.0, y: 20.0 },
+                Point { x: 2.0, y: 30.0 },
+                Point { x: 3.0, y: 40.0 },
+            ],
+            AxisKind::ContinuousNumeric,
+            KeyKind::Number,
+        );
+        let mut named = NamedSeries::new("a", series);
+        named.presentation.mark = MarkKind::Histogram;
+        named.presentation.bins = 2;
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 1)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        assert_eq!(view.plot().mark_kind(id), Some(PlotMarkKind::Bars));
+        let data = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(data.x, [0.75, 2.25], "bin centers");
+        assert_eq!(data.y, [2.0, 2.0], "bin counts");
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.band, 1.0, "histogram bins touch");
+        Ok(())
+    }
+
+    #[test]
+    fn histogram_rebuilds_when_bins_change_without_new_data() -> TestResult {
+        let series = numeric_series();
+        let mut named = NamedSeries::new("a", series.clone());
+        named.presentation.mark = MarkKind::Histogram;
+        named.presentation.bins = 2;
+        let data = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let data_x = view.plot().mark_data(id).ok_or("no data")?.x.clone();
+        assert_eq!(data_x.len(), 2);
+
+        let mut updated = data.clone();
+        updated.series[0].presentation.bins = 5;
+        assert!(view.set_data_styled(&updated, 1, 2, ChartStyle::default())?);
+        let after = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(after.x.len(), 5);
+        assert_eq!(after.y.iter().sum::<f64>(), series.points().len() as f64);
+        Ok(())
+    }
+
+    #[test]
+    fn histogram_of_an_empty_series_is_empty() -> TestResult {
+        let mut named = NamedSeries::new(
+            "a",
+            Series::new(Vec::new(), AxisKind::ContinuousNumeric, KeyKind::Number),
+        );
+        named.presentation.mark = MarkKind::Histogram;
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 1)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let data = view.plot().mark_data(id).ok_or("no data")?;
+        assert!(data.x.is_empty());
+        assert!(data.y.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn bars_and_histogram_switch_data_without_a_new_dataset() -> TestResult {
+        let series = numeric_series();
+        let mut named = NamedSeries::new("a", series.clone());
+        named.presentation.mark = MarkKind::Bars;
+        let bars = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        view.set_data_styled(&bars, 1, 1, ChartStyle::default())?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        assert_eq!(
+            view.plot().mark_data(id).map(|data| data.x.len()),
+            Some(series.points().len())
+        );
+
+        let mut histogram = bars.clone();
+        histogram.series[0].presentation.mark = MarkKind::Histogram;
+        histogram.series[0].presentation.bins = 4;
+        assert!(view.set_data_styled(&histogram, 1, 2, ChartStyle::default())?);
+        assert_eq!(view.marks.first().copied(), Some(id), "vendor Bars reused");
+        assert_eq!(view.plot().mark_data(id).map(|data| data.x.len()), Some(4));
+
+        assert!(view.set_data_styled(&bars, 1, 3, ChartStyle::default())?);
+        assert_eq!(
+            view.plot().mark_data(id).map(|data| data.x.len()),
+            Some(series.points().len())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn histogram_and_bars_apply_band() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Histogram;
+        let data = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.band, 1.0);
+
+        let mut custom = data.clone();
+        custom.series[0].presentation.band = Some(0.4);
+        view.set_data_styled(&custom, 1, 2, ChartStyle::default())?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.band, 0.4);
+
+        let mut bars = Dataset::new("bars", vec![NamedSeries::new("a", numeric_series())]);
+        bars.series[0].presentation.band = Some(0.6);
+        view.set_data_styled(&bars, 2, 1, ChartStyle::default())?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.band, 0.6);
+
+        let default_bars = Dataset::new("default", vec![NamedSeries::new("a", numeric_series())]);
+        view.set_data_styled(&default_bars, 3, 1, ChartStyle::default())?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert!(options.band.is_nan(), "bars keep the vendor default gap");
         Ok(())
     }
 
