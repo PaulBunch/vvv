@@ -1584,7 +1584,9 @@ mod tests {
         let before = render_core(&core, &mut renderer)?;
 
         apply_line(&mut core, &mut status, "chart grid=false");
-        assert_eq!(core.chart_style().grid, Some(false));
+        assert_eq!(core.chart_style().x.grid, Some(false));
+        assert_eq!(core.chart_style().left.grid, Some(false));
+        assert_eq!(core.chart_style().right.grid, Some(false));
         assert_eq!(
             core.data_generation(),
             data_generation,
@@ -1593,6 +1595,28 @@ mod tests {
 
         let after = render_core(&core, &mut renderer)?;
         assert_ne!(before, after, "grid=false must change the rendered frame");
+        Ok(())
+    }
+
+    #[test]
+    fn chart_axes_x_grid_command_redraws_without_a_new_dataset() -> Result<(), String> {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+        open_series_fixture(&mut core, &mut status);
+        let data_generation = core.data_generation();
+        let mut renderer = ChartRenderer::cpu();
+        let before = render_core(&core, &mut renderer)?;
+
+        apply_line(&mut core, &mut status, "chart axes=x grid=false");
+        assert_eq!(core.chart_style().x.grid, Some(false));
+        assert_eq!(core.chart_style().right.grid, None);
+        assert_eq!(core.data_generation(), data_generation);
+
+        let after = render_core(&core, &mut renderer)?;
+        assert_ne!(
+            before, after,
+            "axes=x grid=false must change the rendered frame"
+        );
         Ok(())
     }
 

@@ -16,8 +16,8 @@ use ferrochart_plot::{
     PlotOptions, RuleId, RuleLabelPlace, RuleOptions,
 };
 use vvv_core::{
-    Anchor, Annotation, AxisKind, ChartStyle, Color, Dataset, KeyKind, LineStyle, MarkKind,
-    Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
+    Anchor, Annotation, AxisKind, AxisStyle, ChartStyle, Color, Dataset, KeyKind, LineStyle,
+    MarkKind, Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
 };
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
@@ -136,14 +136,14 @@ impl PlotView {
         }
 
         self.plot
-            .set_axis(AxisId::X, axis_options(&first.series, style))?;
+            .set_axis(AxisId::X, axis_options(&first.series, style.x))?;
         self.plot.set_axis(
             AxisId::Left,
-            y_axis_options(log_left, uses_axis(dataset, YAxis::Left), style),
+            y_axis_options(log_left, uses_axis(dataset, YAxis::Left), style.left),
         )?;
         self.plot.set_axis(
             AxisId::Right,
-            y_axis_options(log_right, uses_axis(dataset, YAxis::Right), style),
+            y_axis_options(log_right, uses_axis(dataset, YAxis::Right), style.right),
         )?;
 
         if data_changed {
@@ -380,14 +380,14 @@ impl PlotView {
     }
 }
 
-fn axis_options(series: &Series, style: ChartStyle) -> AxisOptions {
+fn axis_options(series: &Series, style: AxisStyle) -> AxisOptions {
     let mut options = match (series.axis_kind(), series.domain_key()) {
         (_, KeyKind::Timestamp) => AxisOptions::date(),
         (AxisKind::Categorical, _) => AxisOptions::category(),
         _ => AxisOptions::linear(),
     };
-    options.visible = style.axis_visible.unwrap_or(options.visible);
-    options.line_visible = style.axis_line_visible.unwrap_or(false);
+    options.visible = style.visible.unwrap_or(options.visible);
+    options.line_visible = style.line_visible.unwrap_or(false);
     options.grid = style
         .grid
         .unwrap_or(series.axis_kind() != AxisKind::Categorical);
@@ -406,14 +406,14 @@ fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
 }
 
 /// Value-axis options for one side.
-fn y_axis_options(log: bool, used: bool, style: ChartStyle) -> AxisOptions {
+fn y_axis_options(log: bool, used: bool, style: AxisStyle) -> AxisOptions {
     let mut options = if log {
         AxisOptions::log()
     } else {
         AxisOptions::linear()
     };
-    options.visible = style.axis_visible.unwrap_or(used);
-    options.line_visible = style.axis_line_visible.unwrap_or(false);
+    options.visible = style.visible.unwrap_or(used);
+    options.line_visible = style.line_visible.unwrap_or(false);
     options.grid = style.grid.unwrap_or(true);
     options
 }
@@ -675,10 +675,15 @@ mod tests {
 
     #[test]
     fn chart_style_maps_axis_flags() -> TestResult {
-        let style = ChartStyle {
-            axis_visible: Some(false),
-            axis_line_visible: Some(true),
+        let side = AxisStyle {
+            visible: Some(false),
+            line_visible: Some(true),
             grid: Some(false),
+        };
+        let style = ChartStyle {
+            x: side,
+            left: side,
+            right: side,
         };
         let mut view = PlotView::new();
         assert!(view.set_data_styled(&dataset(&numeric_series()), 1, 1, style)?);
@@ -688,6 +693,49 @@ mod tests {
             assert!(axis.line_visible, "{id:?} line");
             assert!(!axis.grid, "{id:?} grid");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn chart_style_targets_each_axis_independently() -> TestResult {
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+
+        // X-only chrome leaves both Y sides at their defaults.
+        let style = ChartStyle {
+            x: AxisStyle {
+                visible: Some(false),
+                line_visible: Some(true),
+                grid: Some(false),
+            },
+            ..ChartStyle::default()
+        };
+        view.set_data_styled(&data, 1, 1, style)?;
+        let x = view.plot().axis(AxisId::X);
+        assert!(!x.visible, "X labels");
+        assert!(x.line_visible, "X line");
+        assert!(!x.grid, "X grid");
+        let right = view.plot().axis(AxisId::Right);
+        assert!(right.visible, "Y labels keep their default");
+        assert!(!right.line_visible, "Y line keeps its default");
+        assert!(right.grid, "Y grid keeps its default");
+
+        // A grid flag on both Y sides follows the shared horizontal grid.
+        let style = ChartStyle {
+            left: AxisStyle {
+                grid: Some(false),
+                ..AxisStyle::default()
+            },
+            right: AxisStyle {
+                grid: Some(false),
+                ..AxisStyle::default()
+            },
+            ..ChartStyle::default()
+        };
+        view.set_data_styled(&data, 1, 2, style)?;
+        assert!(!view.plot().axis(AxisId::Left).grid, "left grid");
+        assert!(!view.plot().axis(AxisId::Right).grid, "right grid");
+        assert!(view.plot().axis(AxisId::X).grid, "X grid keeps its default");
         Ok(())
     }
 
@@ -734,8 +782,18 @@ mod tests {
         assert!(view.plot().axis(AxisId::Right).visible);
 
         let style = ChartStyle {
-            axis_visible: Some(true),
-            ..ChartStyle::default()
+            x: AxisStyle {
+                visible: Some(true),
+                ..AxisStyle::default()
+            },
+            left: AxisStyle {
+                visible: Some(true),
+                ..AxisStyle::default()
+            },
+            right: AxisStyle {
+                visible: Some(true),
+                ..AxisStyle::default()
+            },
         };
         view.set_data_styled(&data, 1, 2, style)?;
         let left = view.plot().axis(AxisId::Left);
@@ -755,9 +813,14 @@ mod tests {
             assert!(!axis.line_visible, "{id:?} line is hidden by default");
         }
 
+        let side = AxisStyle {
+            line_visible: Some(true),
+            ..AxisStyle::default()
+        };
         let style = ChartStyle {
-            axis_line_visible: Some(true),
-            ..ChartStyle::default()
+            x: side,
+            left: side,
+            right: side,
         };
         view.set_data_styled(&data, 1, 2, style)?;
         for id in [AxisId::X, AxisId::Right] {
