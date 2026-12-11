@@ -204,8 +204,11 @@ Check (2026-12-11): `chart` (alias `c`) is in `CATALOG` and §3, with no positio
 
 Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot::compute`.
 
-- Add `crates/vvv-chart/src/derived.rs`: `histogram(series, bins)` → a `Bars` mark from `compute::histogram` + `Bins::Count`. Route `MarkKind::Histogram` in the `set_data` mapping added in 2.5.2 to this helper.
-- Tests: histogram bin edges/counts for a known sample; bin-count option respected; empty series → empty mark.
+- Semantics: bin the series' **X values** (continuous numeric or date), not Y; bars at the bin centers `(edge[k] + edge[k+1]) / 2` scaled by the plot's `x_scale`, height = counts. This keeps the shared X axis, viewport and annotations. Y-binning (value distributions), categorical X and time-of-day/day-of-week bucketing are out of scope until a concrete need appears.
+- `Presentation.bins: usize` (default `20`, `1..=1_000_000`) as the `bins=<n>` series key; only `Bins::Count` (no `Width`/auto).
+- Add `crates/vvv-chart/src/derived.rs`: `histogram(series, bins, x_scale)` → `MarkData` from `compute::histogram`. Route `MarkKind::Histogram` in the `set_data` mapping added in 2.5.2 to this helper. Histogram marks use `band = 1.0` so bins touch; expose the vendor gap as `band=<0..=1>` (unset keeps vendor defaults: bars `0.8`).
+- Rebuild derived data when the dataset changes, when `bins` changes, and when the core `MarkKind` switches `Bars` ↔ `Histogram` (both map to vendor `Bars`, so the vendor kind alone is not enough).
+- Tests: bin edges/counts for a known sample; bin count respected; empty series → empty mark; a `bins` change rebuilds on a presentation-only revision.
 
 Acceptance (whole 2.5): the same series can be presented in the supported forms without reloading or losing annotations, and presentation, axis and grid are reachable from the unified command surface (a GUI panel is not part of 2.5 acceptance).
 
