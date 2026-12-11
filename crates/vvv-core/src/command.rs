@@ -189,7 +189,7 @@ pub const CATALOG: [CommandSpec; 19] = [
             "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
             "mark=<line|scatter|bars|histogram>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
-            "y-axis=<left|right>, log=<bool>, stack=<name|empty>, visible=<bool>.",
+            "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars), visible=<bool>.",
         ),
         category: Category::ChartSeries,
     },

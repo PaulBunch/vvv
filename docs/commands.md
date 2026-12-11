@@ -162,12 +162,12 @@ Series-level keys target one loaded series. `series=` is an exact unique series 
 
 Chart-level options:
 
-| Option      | Values                                        | Default | Meaning                                                |
-| :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
-| `axes`      | `all`, `x`, `left`, `right`, `y`              | `all`   | Axis selector for the chart-level keys that follow.    |
-| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on the selected axes.                 |
-| `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
-| `grid`      | same                                          | `auto`  | Grid lines on the selected axes.                       |
+| Option      | Values                                                 | Default | Meaning                                                |
+| :---------- | :----------------------------------------------------- | :------ | :----------------------------------------------------- |
+| `axes`      | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`   | Axis selector for the chart-level keys that follow.    |
+| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`)          | `auto`  | Ticks and labels on the selected axes.                 |
+| `axis-line` | same                                                   | `auto`  | Axis line only, independent of ticks, labels and grid. |
+| `grid`      | same                                                   | `auto`  | Grid lines on the selected axes.                       |
 
 `axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-2.md](tasks/stage-2.md) §2.15). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
 
@@ -175,31 +175,38 @@ Chart-level options:
 
 `grid` follows the vendor plot's single horizontal grid: `axes=x` toggles only the vertical grid, while `axes=left`, `axes=right` and `axes=y` all set the shared horizontal grid, so they target both value axes. `axes=all` sets both directions. The chart style is view state, so `open` does not reset it; every command validates all values, including `axes=`, before any state changes.
 
+**Multi-target selectors.** A comma-separated `axes=` or `series=` list applies the same `key=value` options to each listed target: `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. Because any Y selector drives the shared horizontal `grid`, `axes=x,right grid=false` clears the vertical grid and both Y grids. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`. Different values for different targets need separate commands (`chart series=1 mark=bars; chart series=2 mark=line`), not different blocks in one line; the list has no `all` shorthand and an unknown, out-of-range, or empty item rejects the whole command before any state changes.
+
 Series-level options:
 
 | Option       | Values                                 | Default     | Meaning                                                         |
 | :----------- | :------------------------------------- | :---------- | :-------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index    | sole series | Target of the series-level keys.                                |
+| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.             |
 | `mark`       | `line`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `histogram` draws bars until 2.5.5 adds binning.     |
 | `color`      | `#rrggbb`; empty clears                | palette     | Explicit series color; empty returns to the positional palette. |
 | `line-width` | finite number `> 0`                    | `2.0`       | Stroke width in logical pixels.                                 |
 | `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash pattern of line-like marks.                                |
 | `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                      |
 | `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Logarithmic value axis on this series' side.                    |
-| `stack`      | name; empty clears                     | overlay     | Stack group; series sharing a name stack together.              |
+| `stack`      | name; empty clears                     | overlay     | Bar/area stack group; only bars add up today.                   |
 | `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                |
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
+
+`stack` is applied by the bar renderer: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars` and `histogram` (drawn as bars until 2.5.5 adds binning).
 
 ```text
 chart grid=false axis-line=false
 chart axes=x grid=false
 chart axes=left axis-line=true
+chart axes=x,right axis-line=true
 chart axes=y axis=false
 chart axes=all grid=auto
 chart axis=auto
 chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
+chart series=1,2 mark=bars visible=false
 chart series=2 y-axis=left log=true
+chart series=1,2 mark=bars stack=total
 chart series=volume visible=false
 chart series=close color=
 ```
