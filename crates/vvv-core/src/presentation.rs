@@ -314,6 +314,8 @@ pub struct Presentation {
     pub line_style: LineStyle,
     /// Fill opacity of area marks, 0 to 1.
     pub fill_alpha: f32,
+    /// Base line that `area` and `bars` grow from (the vendor `base_value`).
+    pub base: f64,
     /// Draw line and area edges as steps (horizontal to the next x, then
     /// vertical) instead of straight segments.
     pub step: bool,
@@ -336,6 +338,7 @@ impl Default for Presentation {
             line_style: LineStyle::Solid,
             // binjr's default area opacity.
             fill_alpha: 0.30,
+            base: 0.0,
             step: false,
             // The plot's primary value axis is the right one; `Left` is the
             // secondary axis for task 2.7.
@@ -362,6 +365,7 @@ mod tests {
         assert_eq!(presentation.line_width, 2.0);
         assert_eq!(presentation.line_style, LineStyle::Solid);
         assert_eq!(presentation.fill_alpha, 0.30);
+        assert_eq!(presentation.base, 0.0);
         assert!(!presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Right);
         assert!(!presentation.log);
@@ -432,6 +436,7 @@ mod tests {
             line_width: 1.5,
             line_style: LineStyle::Dashed,
             fill_alpha: 0.5,
+            base: 100.0,
             step: true,
             y_axis: YAxis::Right,
             log: true,

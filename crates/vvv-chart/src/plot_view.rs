@@ -480,6 +480,7 @@ fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -
             LineStyle::Dotted => LineDash::Dotted,
         },
         fill_alpha: presentation.fill_alpha,
+        base_value: presentation.base,
         step_line: presentation.step,
         stack,
         visible: presentation.visible,
@@ -681,6 +682,7 @@ mod tests {
         let mut named = NamedSeries::new("a", numeric_series());
         named.presentation.mark = MarkKind::Area;
         named.presentation.fill_alpha = 0.4;
+        named.presentation.base = 100.0;
         named.presentation.step = true;
         let dataset = Dataset::new("test", vec![named]);
 
@@ -690,6 +692,7 @@ mod tests {
         assert_eq!(view.plot().mark_kind(id), Some(PlotMarkKind::Area));
         let options = view.plot().mark_options(id).ok_or("no options")?;
         assert!((options.fill_alpha - 0.4).abs() < f32::EPSILON);
+        assert_eq!(options.base_value, 100.0);
         assert!(options.step_line);
         Ok(())
     }

@@ -189,7 +189,7 @@ pub const CATALOG: [CommandSpec; 19] = [
             "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
             "mark=<line|area|scatter|bars|histogram>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
-            "fill-alpha=<0..1>, step=<bool>, ",
+            "fill-alpha=<0..1>, base=<n>, step=<bool>, ",
             "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars/area), visible=<bool>.",
         ),
         category: Category::ChartSeries,
@@ -1110,8 +1110,7 @@ impl CoreState {
     fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
-        const SERIES_KEYS: &str =
-            "mark, color, line-width, line-style, fill-alpha, step, y-axis, log, stack, visible";
+        const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible";
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -1134,6 +1133,7 @@ impl CoreState {
         let mut line_width: Option<f32> = None;
         let mut line_style: Option<LineStyle> = None;
         let mut fill_alpha: Option<f32> = None;
+        let mut base: Option<f64> = None;
         let mut step: Option<bool> = None;
         let mut y_axis: Option<YAxis> = None;
         let mut log: Option<bool> = None;
@@ -1184,6 +1184,7 @@ impl CoreState {
                     })?);
                 }
                 "fill-alpha" => fill_alpha = Some(parse_fill_alpha(value)?),
+                "base" => base = Some(parse_finite_number("chart", "base", value)?),
                 "step" => step = Some(parse_option_bool("chart", "step", value)?),
                 "y-axis" => {
                     y_axis = Some(YAxis::from_token(value).ok_or_else(|| {
@@ -1209,6 +1210,7 @@ impl CoreState {
             || line_width.is_some()
             || line_style.is_some()
             || fill_alpha.is_some()
+            || base.is_some()
             || step.is_some()
             || y_axis.is_some()
             || log.is_some()
@@ -1323,6 +1325,10 @@ impl CoreState {
                     presentation.fill_alpha = value;
                     series_items.push(format!("fill-alpha {value}"));
                 }
+                if let Some(value) = base {
+                    presentation.base = value;
+                    series_items.push(format!("base {value}"));
+                }
                 if let Some(value) = step {
                     presentation.step = value;
                     series_items.push(format!("step {}", presentation.step));
@@ -1337,10 +1343,18 @@ impl CoreState {
                 }
                 if stack_set {
                     presentation.stack = stack_value.clone();
-                    series_items.push(match &presentation.stack {
-                        Some(value) => format!("stack {value}"),
-                        None => "stack cleared".to_string(),
-                    });
+                    match &presentation.stack {
+                        Some(value) => {
+                            let note = match presentation.mark {
+                                MarkKind::Bars | MarkKind::Area | MarkKind::Histogram => "",
+                                MarkKind::Line | MarkKind::Scatter => {
+                                    " (inactive until mark=bars|area)"
+                                }
+                            };
+                            series_items.push(format!("stack {value}{note}"));
+                        }
+                        None => series_items.push("stack cleared".to_string()),
+                    }
                 }
                 if let Some(value) = visible {
                     presentation.visible = value;
@@ -1546,6 +1560,19 @@ fn parse_fill_alpha(value: &str) -> Result<f32, CommandError> {
         .ok_or_else(|| {
             CommandError::execution(format!(
                 "chart: fill-alpha must be a finite number in 0..=1, got `{value}`"
+            ))
+        })
+}
+
+/// A finite number option.
+fn parse_finite_number(command: &str, key: &str, value: &str) -> Result<f64, CommandError> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "{command}: {key} must be a finite number, got `{value}`"
             ))
         })
 }
@@ -2784,6 +2811,38 @@ mod tests {
     }
 
     #[test]
+    fn chart_command_reports_inactive_stack_for_line_and_scatter() -> TestResult {
+        let mut state =
+            open_chart_dataset("chart-stack-note", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+
+        let output = state.execute("chart series=a stack=total")?;
+        assert!(
+            output
+                .message
+                .contains("stack total (inactive until mark=bars|area)"),
+            "{}",
+            output.message
+        );
+        assert_eq!(
+            series_presentation(&state, 0).stack.as_deref(),
+            Some("total")
+        );
+
+        // The same key on a stacking mark has no warning.
+        state.execute("chart series=a mark=bars")?;
+        let output = state.execute("chart series=a stack=total")?;
+        assert!(!output.message.contains("inactive"), "{}", output.message);
+
+        // Clearing the stack never warns.
+        let output = state.execute("chart series=b stack=total")?;
+        assert!(output.message.contains("inactive"));
+        let output = state.execute("chart series=b stack=")?;
+        assert!(output.message.contains("stack cleared"));
+        assert_eq!(series_presentation(&state, 1).stack, None);
+        Ok(())
+    }
+
+    #[test]
     fn chart_command_rejects_bad_series_references() -> TestResult {
         let mut state = open_chart_dataset("chart-bad-ref", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
         for (line, expected) in [
@@ -2858,7 +2917,7 @@ mod tests {
     fn chart_command_applies_every_series_key_and_clears_color_and_stack() -> TestResult {
         let mut state = open_chart_dataset("chart-all-keys", "x,close\n1,10\n2,20\n", "close")?;
         state.execute(
-            "chart mark=bars color=#112233 line-width=1.5 line-style=dotted fill-alpha=0.4 step=true y-axis=left log=true stack=vol visible=false",
+            "chart mark=bars color=#112233 line-width=1.5 line-style=dotted fill-alpha=0.4 base=100 step=true y-axis=left log=true stack=vol visible=false",
         )?;
         let presentation = series_presentation(&state, 0);
         assert_eq!(presentation.mark, MarkKind::Bars);
@@ -2866,6 +2925,7 @@ mod tests {
         assert_eq!(presentation.line_width, 1.5);
         assert_eq!(presentation.line_style, LineStyle::Dotted);
         assert_eq!(presentation.fill_alpha, 0.4);
+        assert_eq!(presentation.base, 100.0);
         assert!(presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Left);
         assert!(presentation.log);
@@ -2898,6 +2958,8 @@ mod tests {
             "chart fill-alpha=1.5",
             "chart fill-alpha=-0.1",
             "chart fill-alpha=nan",
+            "chart base=nan",
+            "chart base=inf",
             "chart step=maybe",
             "chart y-axis=top",
             "chart grid=maybe",
@@ -3215,6 +3277,7 @@ mod tests {
             "line-width=<n>",
             "line-style=<solid|dashed|dotted>",
             "fill-alpha=<0..1>",
+            "base=<n>",
             "step=<bool>",
             "y-axis=<left|right>",
             "log=<bool>",
