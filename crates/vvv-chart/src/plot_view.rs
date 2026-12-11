@@ -398,6 +398,7 @@ fn axis_options(series: &Series, style: AxisStyle) -> AxisOptions {
 fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
     match kind {
         MarkKind::Line => PlotMarkKind::Line,
+        MarkKind::Area => PlotMarkKind::Area,
         MarkKind::Scatter => PlotMarkKind::Scatter,
         MarkKind::Bars => PlotMarkKind::Bars,
         // Binning lands in 2.5.5; until then draw the raw values as bars.
@@ -478,6 +479,8 @@ fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -
             LineStyle::Dashed => LineDash::Dashed,
             LineStyle::Dotted => LineDash::Dotted,
         },
+        fill_alpha: presentation.fill_alpha,
+        step_line: presentation.step,
         stack,
         visible: presentation.visible,
         ..MarkOptions::default()
@@ -670,6 +673,24 @@ mod tests {
         assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
         assert_eq!(view.marks.first().copied(), Some(id));
         assert_eq!(view.plot().mark_data(id).map(|data| data.y.len()), Some(64));
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_maps_area_fill_and_step() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Area;
+        named.presentation.fill_alpha = 0.4;
+        named.presentation.step = true;
+        let dataset = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&dataset, 1)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        assert_eq!(view.plot().mark_kind(id), Some(PlotMarkKind::Area));
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert!((options.fill_alpha - 0.4).abs() < f32::EPSILON);
+        assert!(options.step_line);
         Ok(())
     }
 

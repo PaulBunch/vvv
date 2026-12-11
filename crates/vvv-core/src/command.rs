@@ -187,9 +187,10 @@ pub const CATALOG: [CommandSpec; 19] = [
             "Set chart-level and per-series presentation.\n",
             "Chart options: axes=<all|x|left|right|y> (comma-separated), axis=<bool|auto>, ",
             "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
-            "mark=<line|scatter|bars|histogram>, ",
+            "mark=<line|area|scatter|bars|histogram>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
-            "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars), visible=<bool>.",
+            "fill-alpha=<0..1>, step=<bool>, ",
+            "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars/area), visible=<bool>.",
         ),
         category: Category::ChartSeries,
     },
@@ -1110,7 +1111,7 @@ impl CoreState {
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
         const SERIES_KEYS: &str =
-            "mark, color, line-width, line-style, y-axis, log, stack, visible";
+            "mark, color, line-width, line-style, fill-alpha, step, y-axis, log, stack, visible";
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -1132,6 +1133,8 @@ impl CoreState {
         let mut color: Option<Option<Color>> = None;
         let mut line_width: Option<f32> = None;
         let mut line_style: Option<LineStyle> = None;
+        let mut fill_alpha: Option<f32> = None;
+        let mut step: Option<bool> = None;
         let mut y_axis: Option<YAxis> = None;
         let mut log: Option<bool> = None;
         let mut stack: Option<Option<String>> = None;
@@ -1157,7 +1160,7 @@ impl CoreState {
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown mark `{value}`; expected line, scatter, bars or histogram"
+                            "chart: unknown mark `{value}`; expected line, area, scatter, bars or histogram"
                         ))
                     })?);
                 }
@@ -1180,6 +1183,8 @@ impl CoreState {
                         ))
                     })?);
                 }
+                "fill-alpha" => fill_alpha = Some(parse_fill_alpha(value)?),
+                "step" => step = Some(parse_option_bool("chart", "step", value)?),
                 "y-axis" => {
                     y_axis = Some(YAxis::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
@@ -1203,6 +1208,8 @@ impl CoreState {
             || color.is_some()
             || line_width.is_some()
             || line_style.is_some()
+            || fill_alpha.is_some()
+            || step.is_some()
             || y_axis.is_some()
             || log.is_some()
             || stack.is_some()
@@ -1311,6 +1318,14 @@ impl CoreState {
                 if let Some(value) = line_style {
                     presentation.line_style = value;
                     series_items.push(format!("line-style {}", presentation.line_style));
+                }
+                if let Some(value) = fill_alpha {
+                    presentation.fill_alpha = value;
+                    series_items.push(format!("fill-alpha {value}"));
+                }
+                if let Some(value) = step {
+                    presentation.step = value;
+                    series_items.push(format!("step {}", presentation.step));
                 }
                 if let Some(value) = y_axis {
                     presentation.y_axis = value;
@@ -1518,6 +1533,19 @@ fn parse_line_width(value: &str) -> Result<f32, CommandError> {
         .ok_or_else(|| {
             CommandError::execution(format!(
                 "chart: line-width must be a finite number > 0, got `{value}`"
+            ))
+        })
+}
+
+/// Area fill opacity: a finite number in `0..=1`.
+fn parse_fill_alpha(value: &str) -> Result<f32, CommandError> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|alpha| alpha.is_finite() && (0.0..=1.0).contains(alpha))
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "chart: fill-alpha must be a finite number in 0..=1, got `{value}`"
             ))
         })
 }
@@ -2748,6 +2776,14 @@ mod tests {
     }
 
     #[test]
+    fn chart_command_selects_area_mark() -> TestResult {
+        let mut state = open_chart_dataset("chart-area", "x,a\n1,10\n2,20\n", "a")?;
+        state.execute("chart mark=area")?;
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Area);
+        Ok(())
+    }
+
+    #[test]
     fn chart_command_rejects_bad_series_references() -> TestResult {
         let mut state = open_chart_dataset("chart-bad-ref", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
         for (line, expected) in [
@@ -2822,13 +2858,15 @@ mod tests {
     fn chart_command_applies_every_series_key_and_clears_color_and_stack() -> TestResult {
         let mut state = open_chart_dataset("chart-all-keys", "x,close\n1,10\n2,20\n", "close")?;
         state.execute(
-            "chart mark=bars color=#112233 line-width=1.5 line-style=dotted y-axis=left log=true stack=vol visible=false",
+            "chart mark=bars color=#112233 line-width=1.5 line-style=dotted fill-alpha=0.4 step=true y-axis=left log=true stack=vol visible=false",
         )?;
         let presentation = series_presentation(&state, 0);
         assert_eq!(presentation.mark, MarkKind::Bars);
         assert_eq!(presentation.color, Some(Color::hex(0x112233)));
         assert_eq!(presentation.line_width, 1.5);
         assert_eq!(presentation.line_style, LineStyle::Dotted);
+        assert_eq!(presentation.fill_alpha, 0.4);
+        assert!(presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Left);
         assert!(presentation.log);
         assert_eq!(presentation.stack.as_deref(), Some("vol"));
@@ -2857,6 +2895,10 @@ mod tests {
             "chart line-width=0",
             "chart line-width=nan",
             "chart line-style=wavy",
+            "chart fill-alpha=1.5",
+            "chart fill-alpha=-0.1",
+            "chart fill-alpha=nan",
+            "chart step=maybe",
             "chart y-axis=top",
             "chart grid=maybe",
             "chart axis=false mark=stars",
@@ -3168,10 +3210,12 @@ mod tests {
             "axis-line=<bool|auto>",
             "grid=<bool|auto>",
             "series=<name|n>",
-            "mark=<line|scatter|bars|histogram>",
+            "mark=<line|area|scatter|bars|histogram>",
             "color=<#rrggbb|empty>",
             "line-width=<n>",
             "line-style=<solid|dashed|dotted>",
+            "fill-alpha=<0..1>",
+            "step=<bool>",
             "y-axis=<left|right>",
             "log=<bool>",
             "stack=<name|empty>",

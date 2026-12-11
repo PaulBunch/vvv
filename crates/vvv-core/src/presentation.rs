@@ -107,6 +107,8 @@ impl<'de> Deserialize<'de> for Color {
 pub enum MarkKind {
     /// Connected line.
     Line,
+    /// Line filled down to the base value.
+    Area,
     /// Unconnected points.
     Scatter,
     /// Vertical bars.
@@ -121,6 +123,7 @@ impl MarkKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Line => "line",
+            Self::Area => "area",
             Self::Scatter => "scatter",
             Self::Bars => "bars",
             Self::Histogram => "histogram",
@@ -132,6 +135,7 @@ impl MarkKind {
     pub fn from_token(token: &str) -> Option<Self> {
         match token {
             "line" => Some(Self::Line),
+            "area" => Some(Self::Area),
             "scatter" => Some(Self::Scatter),
             "bars" => Some(Self::Bars),
             "histogram" => Some(Self::Histogram),
@@ -308,6 +312,11 @@ pub struct Presentation {
     pub line_width: f32,
     /// Line dash pattern.
     pub line_style: LineStyle,
+    /// Fill opacity of area marks, 0 to 1.
+    pub fill_alpha: f32,
+    /// Draw line and area edges as steps (horizontal to the next x, then
+    /// vertical) instead of straight segments.
+    pub step: bool,
     /// Vertical axis the series is measured against.
     pub y_axis: YAxis,
     /// Use a logarithmic value axis.
@@ -325,6 +334,9 @@ impl Default for Presentation {
             color: None,
             line_width: 2.0,
             line_style: LineStyle::Solid,
+            // binjr's default area opacity.
+            fill_alpha: 0.30,
+            step: false,
             // The plot's primary value axis is the right one; `Left` is the
             // secondary axis for task 2.7.
             y_axis: YAxis::Right,
@@ -349,6 +361,8 @@ mod tests {
         assert_eq!(presentation.color, None);
         assert_eq!(presentation.line_width, 2.0);
         assert_eq!(presentation.line_style, LineStyle::Solid);
+        assert_eq!(presentation.fill_alpha, 0.30);
+        assert!(!presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Right);
         assert!(!presentation.log);
         assert_eq!(presentation.stack, None);
@@ -371,6 +385,7 @@ mod tests {
     fn mark_kind_round_trips_through_its_token() {
         for kind in [
             MarkKind::Line,
+            MarkKind::Area,
             MarkKind::Scatter,
             MarkKind::Bars,
             MarkKind::Histogram,
@@ -416,6 +431,8 @@ mod tests {
             color: Some(Color::hex(0x8EC07C)),
             line_width: 1.5,
             line_style: LineStyle::Dashed,
+            fill_alpha: 0.5,
+            step: true,
             y_axis: YAxis::Right,
             log: true,
             stack: Some("volume".to_string()),
