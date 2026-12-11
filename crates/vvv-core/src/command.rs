@@ -185,8 +185,9 @@ pub const CATALOG: [CommandSpec; 19] = [
         syntax: "chart [axes=<selector>] [series=<ref>] [key=value ...]",
         summary: concat!(
             "Set chart-level and per-series presentation.\n",
-            "Chart options: axes=<all|x|left|right|y>, axis=<bool|auto>, axis-line=<bool|auto>, ",
-            "grid=<bool|auto>. Series options: series=<name|n>, mark=<line|scatter|bars|histogram>, ",
+            "Chart options: axes=<all|x|left|right|y> (comma-separated), axis=<bool|auto>, ",
+            "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
+            "mark=<line|scatter|bars|histogram>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
             "y-axis=<left|right>, log=<bool>, stack=<name|empty>, visible=<bool>.",
         ),
@@ -1122,11 +1123,11 @@ impl CoreState {
             )));
         }
 
-        let mut axes: Option<AxesSelector> = None;
+        let mut axes: Option<Vec<AxesSelector>> = None;
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
-        let mut series_ref: Option<String> = None;
+        let mut series_ref: Option<Vec<String>> = None;
         let mut mark: Option<MarkKind> = None;
         let mut color: Option<Option<Color>> = None;
         let mut line_width: Option<f32> = None;
@@ -1138,25 +1139,20 @@ impl CoreState {
 
         for (key, value) in &command.options {
             match key.as_str() {
-                "axes" => {
-                    axes = Some(AxesSelector::from_token(value).ok_or_else(|| {
-                        CommandError::execution(format!(
-                            "chart: unknown axes `{value}`; expected all, x, left, right or y"
-                        ))
-                    })?);
-                }
+                "axes" => axes = Some(parse_axes_targets(value)?),
                 "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
                 "axis-line" => {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
                 }
                 "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
                 "series" => {
-                    if value.is_empty() {
+                    let refs = split_list(value);
+                    if refs.is_empty() {
                         return Err(CommandError::execution(
                             "chart: series= needs a name or a 1-based series number",
                         ));
                     }
-                    series_ref = Some(value.clone());
+                    series_ref = Some(refs);
                 }
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
@@ -1223,40 +1219,56 @@ impl CoreState {
             ));
         }
 
-        let selector = axes.unwrap_or(AxesSelector::All);
+        let selectors = axes.clone().unwrap_or_else(|| vec![AxesSelector::All]);
         let mut style = self.chart_style;
         let mut chart_items = Vec::new();
         if axes.is_some() {
-            chart_items.push(format!("axes {}", selector.token()));
+            let tokens: Vec<&str> = selectors.iter().map(|selector| selector.token()).collect();
+            chart_items.push(format!("axes {}", tokens.join(",")));
         }
         if let Some(value) = axis {
-            for axis_style in selector.axis_styles(&mut style) {
-                axis_style.visible = value;
+            for selector in &selectors {
+                for axis_style in (*selector).axis_styles(&mut style) {
+                    axis_style.visible = value;
+                }
             }
             chart_items.push(format!("axis {}", tri_state_label(value)));
         }
         if let Some(value) = axis_line {
-            for axis_style in selector.axis_styles(&mut style) {
-                axis_style.line_visible = value;
+            for selector in &selectors {
+                for axis_style in (*selector).axis_styles(&mut style) {
+                    axis_style.line_visible = value;
+                }
             }
             chart_items.push(format!("axis-line {}", tri_state_label(value)));
         }
         if let Some(value) = grid {
-            for axis_style in selector.grid_styles(&mut style) {
-                axis_style.grid = value;
+            for selector in &selectors {
+                for axis_style in (*selector).grid_styles(&mut style) {
+                    axis_style.grid = value;
+                }
             }
             chart_items.push(format!("grid {}", tri_state_label(value)));
         }
 
-        let mut series_apply: Option<(usize, Presentation, String)> = None;
+        let mut series_apply: Vec<(usize, Presentation, String)> = Vec::new();
         if has_series_keys {
             let dataset = self
                 .data
                 .as_ref()
                 .ok_or_else(|| CommandError::execution("chart: no dataset; open a file first"))?;
-            let target = match &series_ref {
-                Some(reference) => resolve_series_ref(dataset, reference)?,
-                None if dataset.series.len() == 1 => 0,
+            let mut targets = match &series_ref {
+                Some(refs) => {
+                    let mut indices = Vec::with_capacity(refs.len());
+                    for reference in refs {
+                        let index = resolve_series_ref(dataset, reference)?;
+                        if !indices.contains(&index) {
+                            indices.push(index);
+                        }
+                    }
+                    indices
+                }
+                None if dataset.series.len() == 1 => vec![0],
                 None => {
                     let names: Vec<&str> = dataset
                         .series
@@ -1270,65 +1282,73 @@ impl CoreState {
                     )));
                 }
             };
+            targets.sort_unstable();
 
-            let mut presentation = dataset.series[target].presentation.clone();
-            let mut series_items = Vec::new();
-            if let Some(value) = mark {
-                presentation.mark = value;
-                series_items.push(format!("mark {}", presentation.mark));
-            }
-            if color.is_some() {
-                presentation.color = color.flatten();
-                series_items.push(match presentation.color {
-                    Some(value) => format!("color {}", value.to_token()),
-                    None => "color palette".to_string(),
-                });
-            }
-            if let Some(value) = line_width {
-                presentation.line_width = value;
-                series_items.push(format!("line-width {value}"));
-            }
-            if let Some(value) = line_style {
-                presentation.line_style = value;
-                series_items.push(format!("line-style {}", presentation.line_style));
-            }
-            if let Some(value) = y_axis {
-                presentation.y_axis = value;
-                series_items.push(format!("y-axis {}", presentation.y_axis));
-            }
-            if let Some(value) = log {
-                presentation.log = value;
-                series_items.push(format!("log {}", presentation.log));
-            }
-            if stack.is_some() {
-                presentation.stack = stack.flatten();
-                series_items.push(match &presentation.stack {
-                    Some(value) => format!("stack {value}"),
-                    None => "stack cleared".to_string(),
-                });
-            }
-            if let Some(value) = visible {
-                presentation.visible = value;
-                series_items.push(format!("visible {}", presentation.visible));
+            // A comma-separated `series=` applies the same series keys to each
+            // listed target. `stack` is the only non-Copy value; own it once.
+            let stack_set = stack.is_some();
+            let stack_value = stack.flatten();
+
+            let mut updates = Vec::with_capacity(targets.len());
+            for target in targets {
+                let mut presentation = dataset.series[target].presentation.clone();
+                let mut series_items = Vec::new();
+                if let Some(value) = mark {
+                    presentation.mark = value;
+                    series_items.push(format!("mark {}", presentation.mark));
+                }
+                if color.is_some() {
+                    presentation.color = color.flatten();
+                    series_items.push(match presentation.color {
+                        Some(value) => format!("color {}", value.to_token()),
+                        None => "color palette".to_string(),
+                    });
+                }
+                if let Some(value) = line_width {
+                    presentation.line_width = value;
+                    series_items.push(format!("line-width {value}"));
+                }
+                if let Some(value) = line_style {
+                    presentation.line_style = value;
+                    series_items.push(format!("line-style {}", presentation.line_style));
+                }
+                if let Some(value) = y_axis {
+                    presentation.y_axis = value;
+                    series_items.push(format!("y-axis {}", presentation.y_axis));
+                }
+                if let Some(value) = log {
+                    presentation.log = value;
+                    series_items.push(format!("log {}", presentation.log));
+                }
+                if stack_set {
+                    presentation.stack = stack_value.clone();
+                    series_items.push(match &presentation.stack {
+                        Some(value) => format!("stack {value}"),
+                        None => "stack cleared".to_string(),
+                    });
+                }
+                if let Some(value) = visible {
+                    presentation.visible = value;
+                    series_items.push(format!("visible {}", presentation.visible));
+                }
+
+                let name = dataset.series[target].name.clone();
+                updates.push((
+                    target,
+                    presentation,
+                    format!("series {name}: {}", series_items.join(", ")),
+                ));
             }
 
-            if presentation.log {
-                validate_log_conflict(dataset, target, &presentation)?;
-            }
-
-            let name = dataset.series[target].name.clone();
-            series_apply = Some((
-                target,
-                presentation,
-                format!("series {name}: {}", series_items.join(", ")),
-            ));
+            validate_log_conflicts(dataset, &updates)?;
+            series_apply = updates;
         }
 
         let mut parts = Vec::new();
         if has_chart_keys {
             parts.push(format!("chart {}", chart_items.join(", ")));
         }
-        if let Some((target, presentation, message)) = series_apply {
+        for (target, presentation, message) in series_apply {
             if !self.set_series_presentation(target, presentation) {
                 return Err(CommandError::execution(
                     "chart: series disappeared before it could be updated",
@@ -1571,6 +1591,29 @@ impl AxesSelector {
     }
 }
 
+/// Parses a comma-separated `axes=` value into selectors.
+///
+/// Each item is `all`, `x`, `left`, `right` or `y`; duplicates are allowed
+/// because applying the same value twice is idempotent.
+fn parse_axes_targets(value: &str) -> Result<Vec<AxesSelector>, CommandError> {
+    let tokens = split_list(value);
+    if tokens.is_empty() {
+        return Err(CommandError::execution(
+            "chart: axes= needs at least one of all, x, left, right or y",
+        ));
+    }
+    tokens
+        .iter()
+        .map(|token| {
+            AxesSelector::from_token(token).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "chart: unknown axes `{token}`; expected all, x, left, right or y"
+                ))
+            })
+        })
+        .collect()
+}
+
 /// Series target: an exact unique name wins, otherwise a 1-based series number.
 fn resolve_series_ref(dataset: &Dataset, reference: &str) -> Result<usize, CommandError> {
     let mut matches = dataset
@@ -1601,29 +1644,36 @@ fn resolve_series_ref(dataset: &Dataset, reference: &str) -> Result<usize, Comma
     )))
 }
 
-/// Rejects a log axis whose visible series on `prospective.y_axis` have
+/// Rejects a log axis whose visible series on the prospective side have
 /// non-positive values, naming the first offending series.
-fn validate_log_conflict(
+///
+/// `updates` is the set of pending presentations, so multi-target commands
+/// validate the final axis against every series that will share it.
+fn validate_log_conflicts(
     dataset: &Dataset,
-    target: usize,
-    prospective: &Presentation,
+    updates: &[(usize, Presentation, String)],
 ) -> Result<(), CommandError> {
-    let side = prospective.y_axis;
-    for (index, named) in dataset.series.iter().enumerate() {
-        let presentation = if index == target {
-            prospective
-        } else {
-            &named.presentation
-        };
-        if !presentation.visible || presentation.y_axis != side {
+    for (_, prospective, _) in updates {
+        if !prospective.log {
             continue;
         }
-        if named.series.points().iter().any(|point| point.y <= 0.0) {
-            return Err(CommandError::execution(format!(
-                "chart: log axis on the {} side needs positive values; series `{}` has non-positive Y",
-                side.as_str(),
-                named.name
-            )));
+        let side = prospective.y_axis;
+        for (index, named) in dataset.series.iter().enumerate() {
+            let presentation = updates
+                .iter()
+                .find(|(target, _, _)| *target == index)
+                .map(|(_, pending, _)| pending)
+                .unwrap_or(&named.presentation);
+            if !presentation.visible || presentation.y_axis != side {
+                continue;
+            }
+            if named.series.points().iter().any(|point| point.y <= 0.0) {
+                return Err(CommandError::execution(format!(
+                    "chart: log axis on the {} side needs positive values; series `{}` has non-positive Y",
+                    side.as_str(),
+                    named.name
+                )));
+            }
         }
     }
     Ok(())
@@ -3010,6 +3060,96 @@ mod tests {
         assert_eq!(state.chart_style().x.visible, None);
         assert_eq!(state.chart_style().right.visible, None);
         assert_eq!(series_presentation(&state, 0).mark, MarkKind::Scatter);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_axes_list_targets_each_listed_axis() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("chart axes=x,right grid=false axis-line=true")?;
+        let style = state.chart_style();
+        // Any Y selector drives both Y sides for the shared horizontal grid.
+        assert_eq!(style.x.grid, Some(false));
+        assert_eq!(style.right.grid, Some(false));
+        assert_eq!(style.left.grid, Some(false));
+        assert_eq!(style.x.line_visible, Some(true));
+        assert_eq!(style.right.line_visible, Some(true));
+        assert_eq!(style.left.line_visible, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_series_list_applies_the_same_keys() -> TestResult {
+        let mut state = open_chart_dataset(
+            "chart-series-list",
+            "x,a,b,c\n1,10,100,1000\n2,20,200,2000\n",
+            "a,b,c",
+        )?;
+        let output = state.execute("chart series=1,3 mark=bars visible=false")?;
+        assert!(
+            output
+                .message
+                .contains("series a: mark bars, visible false")
+        );
+        assert!(
+            output
+                .message
+                .contains("series c: mark bars, visible false")
+        );
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Bars);
+        assert_eq!(series_presentation(&state, 1).mark, MarkKind::Line);
+        assert_eq!(series_presentation(&state, 2).mark, MarkKind::Bars);
+        assert!(!series_presentation(&state, 0).visible);
+        assert!(series_presentation(&state, 1).visible);
+        assert!(!series_presentation(&state, 2).visible);
+
+        // Names work too, and list order does not change the targets.
+        state.execute("chart series=c,a line-style=dashed")?;
+        assert_eq!(series_presentation(&state, 0).line_style, LineStyle::Dashed);
+        assert_eq!(series_presentation(&state, 1).line_style, LineStyle::Solid);
+        assert_eq!(series_presentation(&state, 2).line_style, LineStyle::Dashed);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_rejects_bad_series_lists_atomically() -> TestResult {
+        let mut state = open_chart_dataset(
+            "chart-series-list-bad",
+            "x,a,b\n1,10,100\n2,20,200\n",
+            "a,b",
+        )?;
+        let style = state.chart_style();
+        let revision = state.presentation_revision();
+        let first = series_presentation(&state, 0).clone();
+        let second = series_presentation(&state, 1).clone();
+
+        for line in [
+            "chart series=, mark=bars",
+            "chart series=1,nope mark=bars",
+            "chart series=0 mark=bars",
+            "chart series=all mark=bars",
+        ] {
+            assert!(
+                state.execute(line).is_err(),
+                "expected an error for `{line}`"
+            );
+            assert_eq!(state.chart_style(), style, "style changed after `{line}`");
+            assert_eq!(
+                state.presentation_revision(),
+                revision,
+                "revision changed after `{line}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &first,
+                "a changed after `{line}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 1),
+                &second,
+                "b changed after `{line}`"
+            );
+        }
         Ok(())
     }
 
