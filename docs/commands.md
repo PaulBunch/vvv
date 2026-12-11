@@ -156,7 +156,7 @@ zone 100 200 label="Entry zone"
 `chart` takes no positional arguments: every presentation setting is `key=value`. The keys have two scopes:
 
 - **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome, scoped by the `axes=` selector;
-- **series-level** (`mark`, `color`, `line-width`, `line-style`, `y-axis`, `log`, `stack`, `visible`) change how one loaded series is drawn.
+- **series-level** (`mark`, `color`, `line-width`, `line-style`, `y-axis`, `log`, `stack`, `visible`, `bins`, `band`) change how one loaded series is drawn.
 
 Series-level keys target one loaded series. `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded; series-level keys require an opened dataset. Chart- and series-level keys may be combined in one command when `series=` is present and at least one series-level key is given. All values are validated before any state changes.
 
@@ -182,7 +182,7 @@ Series-level options:
 | Option       | Values                                         | Default     | Meaning                                                                |
 | :----------- | :--------------------------------------------- | :---------- | :--------------------------------------------------------------------- |
 | `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                            |
-| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` draws bars until 2.5.5. |
+| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` bins the X values.      |
 | `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.        |
 | `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.     |
 | `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.             |
@@ -193,10 +193,14 @@ Series-level options:
 | `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                           |
 | `stack`      | name; empty clears                             | overlay     | Bars/area stack group; same name and mark kind add up.                 |
 | `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                       |
+| `bins`       | integer `1..=1000000`                          | `20`        | Equal X-value bins for `histogram`; ignored by other marks.            |
+| `band`       | finite number `0 < band <= 1`                  | vendor      | Bar slot fraction; `histogram` defaults to `1.0`, `bars` to `0.8`.     |
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
-`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` (drawn as bars until 2.5.5 adds binning) and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
+`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
+
+`histogram` bins the series' X values, not Y: it splits the X range into `bins` equal intervals and plots one bar per interval at the bin center, with the count of points as its height. The counts use the series' value axis, so `y-axis`, `log`, `stack` and `base` apply as for `bars`; pan, zoom and annotations stay on the shared X axis. `bins` and `band` are stored on every series but only affect `histogram` and `bars`; an invalid `bins` or `band` rejects the whole command before any state changes.
 
 `area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`), with the fill opacity set by `fill-alpha` (default `0.30`, mirroring binjr's area default). `base` also sets where `bars` start; it is ignored by `line` and `scatter`. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border color/width is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
 
@@ -215,6 +219,8 @@ chart series=close mark=line step=true
 chart series=1,2 mark=bars visible=false
 chart series=2 y-axis=left log=true
 chart series=1,2 mark=bars stack=total
+chart series=close mark=histogram bins=40
+chart series=close mark=histogram bins=30 band=0.9
 chart series=volume visible=false
 chart series=close color=
 ```
