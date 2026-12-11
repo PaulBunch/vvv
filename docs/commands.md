@@ -179,21 +179,25 @@ Chart-level options:
 
 Series-level options:
 
-| Option       | Values                                 | Default     | Meaning                                                         |
-| :----------- | :------------------------------------- | :---------- | :-------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.             |
-| `mark`       | `line`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `histogram` draws bars until 2.5.5 adds binning.     |
-| `color`      | `#rrggbb`; empty clears                | palette     | Explicit series color; empty returns to the positional palette. |
-| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width in logical pixels.                                 |
-| `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash pattern of line-like marks.                                |
-| `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                      |
-| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Logarithmic value axis on this series' side.                    |
-| `stack`      | name; empty clears                     | overlay     | Bar/area stack group; only bars add up today.                   |
-| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                |
+| Option       | Values                                         | Default     | Meaning                                                                |
+| :----------- | :--------------------------------------------- | :---------- | :--------------------------------------------------------------------- |
+| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                            |
+| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` draws bars until 2.5.5. |
+| `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.        |
+| `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.     |
+| `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.             |
+| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                       |
+| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.        |
+| `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                             |
+| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                           |
+| `stack`      | name; empty clears                             | overlay     | Bars/area stack group; same name and mark kind add up.                 |
+| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                       |
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
-`stack` is applied by the bar renderer: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars` and `histogram` (drawn as bars until 2.5.5 adds binning).
+`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` (drawn as bars until 2.5.5 adds binning) and `area`.
+
+`area` fills between the series and a base line of `0` (the vendor `base_value`; a future key can expose it), with the fill opacity set by `fill-alpha` (default `0.30`, mirroring binjr's area default). `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border color/width is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
 
 ```text
 chart grid=false axis-line=false
@@ -204,6 +208,8 @@ chart axes=y axis=false
 chart axes=all grid=auto
 chart axis=auto
 chart series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
+chart series=close mark=area fill-alpha=0.4
+chart series=close mark=line step=true
 chart series=1,2 mark=bars visible=false
 chart series=2 y-axis=left log=true
 chart series=1,2 mark=bars stack=total
