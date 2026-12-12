@@ -9,8 +9,8 @@ skills-lock.json
 
 # --- Project temporary & dev files ---
 changes.diff
-/trash/
-/docs/temp.md
+/tmp/
+/docs/tmp.md
 
 # --- Rust ---
 /target
