@@ -97,6 +97,23 @@ fn exec_runs_commands_in_order() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn exec_opens_ohlc_dataset_and_reports_bars() -> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("ohlc.csv");
+    let open = format!(
+        "{} ohlc=open,high,low,close volume=volume",
+        open_command(&path)
+    );
+    let output = vvv().args(["exec", open.as_str(), "status"]).output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains(&format!("opened {}", path.display())));
+    assert!(stdout.contains("series: ohlc"));
+    assert!(stdout.contains("points: 6"));
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
 fn stdin_batch_skips_comments_and_stops_at_quit() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("series.csv");
     let script = format!(

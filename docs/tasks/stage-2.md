@@ -227,6 +227,8 @@ Depends on: 2.2.
 - Reuse the same `vvv-core` dataset/session model as line charts; no separate candlestick dataset type in the UI.
 - Tests: OHLC validation (low/high bounds, ascending time), render frame non-empty, volume series attached to the candle series.
 
+Check (2026-12-12): `open ohlc=<four cols> volume=<col>` parses OHLCV into `OhlcBars`, validating low/high bounds and ascending time under `on-error` (`abort`/`ignore`), and saved profiles round-trip the OHLC mapping. `ChartView` draws candles and the attached volume through `ferrochart-core::Chart` (no first-party glyph) with one `Chart` per `ChartRenderer`, created once and updated only on a dataset change. `ChartRenderer` switches Plot/Chart on `Dataset::has_bars`; X navigation and read-back work, Y is auto, while `chart`, value-axis `range`/`zoom`/`pan`/`view` and annotations are rejected with descriptive errors. A narrow vendor patch makes `WgpuRenderer::invalidate_cache` handle engine switches. New core/parser/commands/chart/UI/CLI tests; `check`, `test`, `clippy` and `fmt` green.
+
 Acceptance: a CSV with OHLC columns renders candles and volume without first-party glyph code.
 
 ## 2.7 Multiple series, panels, multiple Y axes and sync
