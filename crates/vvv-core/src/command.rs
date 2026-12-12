@@ -139,7 +139,7 @@ pub const CATALOG: [CommandSpec; 19] = [
         name: "reset",
         aliases: &[],
         syntax: "reset",
-        summary: "Reset viewport bounds to fit the active series (`auto-fit`).",
+        summary: "Reset viewport bounds to fit the visible series as drawn (`auto-fit`).",
         category: Category::Viewport,
     },
     CommandSpec {
@@ -684,6 +684,7 @@ impl CoreState {
         self.data_generation = self.data_generation.wrapping_add(1);
         self.touch_presentation();
         self.viewport = fitted(range);
+        self.y_auto = true;
         self.touch_viewport();
         self.annotations.clear();
         self.touch_annotations();
@@ -805,6 +806,8 @@ impl CoreState {
         let path = PathBuf::from(required_arg(command, 0, "<path>")?);
         crate::session::load(self, &path)
             .map_err(|error| CommandError::execution(format!("load-session: {error}")))?;
+        // A restored Y range is explicit until the next `reset`.
+        self.y_auto = false;
         self.session_path = Some(path.clone());
         Ok(CommandOutput::with_effects(
             format!("loaded session {}", path.display()),
@@ -871,6 +874,9 @@ impl CoreState {
         self.viewport.x_max += dx;
         self.viewport.y_min += dy;
         self.viewport.y_max += dy;
+        if dy != 0.0 {
+            self.y_auto = false;
+        }
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!("panned by dx={dx} dy={dy}"),
@@ -882,7 +888,12 @@ impl CoreState {
     }
 
     fn command_reset(&mut self) -> Result<CommandOutput, CommandError> {
-        self.viewport = self.data_range().map_or_else(Viewport::default, fitted);
+        self.viewport = self
+            .data
+            .as_ref()
+            .and_then(Dataset::display_bounds)
+            .map_or_else(Viewport::default, fitted);
+        self.y_auto = true;
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
             "viewport reset".to_string(),
@@ -1997,9 +2008,60 @@ mod tests {
         assert!((state.viewport().x_max - 22.5).abs() < 1e-9);
         assert_eq!(state.viewport().y_min, -3.0);
         assert_eq!(state.viewport().y_max, -2.0);
+        assert!(!state.y_auto(), "a Y pan pins the value axes");
 
         state.execute("reset")?;
         assert_eq!(state.viewport(), Viewport::default());
+        assert!(state.y_auto(), "reset restores auto Y");
+        Ok(())
+    }
+
+    #[test]
+    fn reset_fits_the_drawn_presentation() -> TestResult {
+        let mut bars = open_chart_dataset("reset-bars", "x,a\n0,10\n1,20\n", "a")?;
+        bars.execute("chart mark=bars base=100")?;
+        let expected = bars
+            .data()
+            .and_then(Dataset::display_bounds)
+            .ok_or("bars bounds")?;
+        assert_eq!((expected.y_min, expected.y_max), (10.0, 100.0));
+        bars.execute("reset")?;
+        assert_eq!(bars.viewport(), fitted(expected));
+
+        let mut histogram =
+            open_chart_dataset("reset-histogram", "x,a\n0,10\n1,20\n2,30\n3,40\n", "a")?;
+        histogram.execute("chart mark=histogram bins=2")?;
+        let expected = histogram
+            .data()
+            .and_then(Dataset::display_bounds)
+            .ok_or("histogram bounds")?;
+        assert_eq!((expected.y_min, expected.y_max), (0.0, 2.0));
+        histogram.execute("reset")?;
+        assert_eq!(histogram.viewport(), fitted(expected));
+
+        let mut stacked = open_chart_dataset("reset-stack", "x,a,b\n0,10,5\n1,20,15\n", "a,b")?;
+        stacked.execute("chart series=1,2 mark=bars stack=total")?;
+        let expected = stacked
+            .data()
+            .and_then(Dataset::display_bounds)
+            .ok_or("stack bounds")?;
+        assert_eq!((expected.y_min, expected.y_max), (0.0, 35.0));
+        stacked.execute("reset")?;
+        assert_eq!(stacked.viewport(), fitted(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn reset_ignores_hidden_series() -> TestResult {
+        let mut state = open_chart_dataset("reset-hidden", "x,a,b\n0,1,-1000\n1,2,1000\n", "a,b")?;
+        state.execute("chart series=b visible=false")?;
+        let expected = state
+            .data()
+            .and_then(Dataset::display_bounds)
+            .ok_or("bounds")?;
+        assert_eq!((expected.y_min, expected.y_max), (1.0, 2.0));
+        state.execute("reset")?;
+        assert_eq!(state.viewport(), fitted(expected));
         Ok(())
     }
 
@@ -2274,6 +2336,7 @@ mod tests {
                 y_max: 2.0,
             }
         );
+        assert!(!state.y_auto(), "a session restores an explicit Y range");
         assert_eq!(
             state.annotations(),
             [Annotation::VerticalLine {

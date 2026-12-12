@@ -6,6 +6,8 @@
 pub mod command;
 pub mod csv;
 pub mod datetime;
+mod display;
+pub mod histogram;
 pub mod presentation;
 pub mod profile;
 pub mod profile_store;
@@ -396,6 +398,7 @@ pub struct CoreState {
     pub(crate) table: TableData,
     pub(crate) columns: TableColumns,
     pub(crate) viewport: Viewport,
+    pub(crate) y_auto: bool,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
@@ -420,6 +423,7 @@ impl Default for CoreState {
             table: TableData::default(),
             columns: TableColumns::default(),
             viewport: Viewport::default(),
+            y_auto: true,
             annotations: Vec::new(),
             generation: 0,
             data_generation: 0,
@@ -583,6 +587,17 @@ impl CoreState {
     /// plot) or `generation` (the texture already shows this view).
     pub fn record_engine_viewport(&mut self, viewport: Viewport) {
         self.viewport = viewport;
+    }
+
+    /// Whether the value axes follow their drawn data instead of a fixed Y.
+    #[must_use]
+    pub fn y_auto(&self) -> bool {
+        self.y_auto
+    }
+
+    /// Mirrors the engine's right-axis auto/manual state into the core.
+    pub fn set_y_auto(&mut self, auto: bool) {
+        self.y_auto = auto;
     }
 
     /// Monotonic counter bumped after every successfully executed command.
