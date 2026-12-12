@@ -1522,7 +1522,7 @@ impl CoreState {
                             let note = match presentation.mark {
                                 MarkKind::Bars | MarkKind::Area | MarkKind::Histogram => "",
                                 MarkKind::Line | MarkKind::Scatter => {
-                                    " (inactive until mark=bars|area)"
+                                    " (inactive until mark=bars|area|histogram)"
                                 }
                             };
                             series_items.push(format!("stack {value}{note}"));
@@ -1541,6 +1541,24 @@ impl CoreState {
                 if let Some(value) = band {
                     presentation.band = Some(value);
                     series_items.push(format!("band {value}"));
+                }
+
+                // Stacked bars/areas always grow from 0, so a non-zero base is
+                // silently ineffective; say so only when this command touches
+                // `base` or `stack`, and only for marks that actually stack.
+                let stacking_mark = matches!(
+                    presentation.mark,
+                    MarkKind::Bars | MarkKind::Area | MarkKind::Histogram
+                );
+                if (base.is_some() || stack_set)
+                    && stacking_mark
+                    && presentation.stack.is_some()
+                    && presentation.base != 0.0
+                {
+                    series_items.push(format!(
+                        "base {} ignored while stacked (stacks start at 0)",
+                        presentation.base
+                    ));
                 }
 
                 let name = dataset.series[target].name.clone();
@@ -3285,7 +3303,7 @@ mod tests {
         assert!(
             output
                 .message
-                .contains("stack total (inactive until mark=bars|area)"),
+                .contains("stack total (inactive until mark=bars|area|histogram)"),
             "{}",
             output.message
         );
@@ -3305,6 +3323,37 @@ mod tests {
         let output = state.execute("chart series=b stack=")?;
         assert!(output.message.contains("stack cleared"));
         assert_eq!(series_presentation(&state, 1).stack, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_warns_when_base_is_ignored_while_stacked() -> TestResult {
+        let mut state = open_chart_dataset("chart-stack-base", "x,a\n1,10\n2,20\n", "a")?;
+
+        let output = state.execute("chart mark=bars stack=total base=100")?;
+        assert!(
+            output.message.contains("base 100 ignored while stacked"),
+            "{}",
+            output.message
+        );
+        assert_eq!(
+            series_presentation(&state, 0).stack.as_deref(),
+            Some("total")
+        );
+        assert_eq!(series_presentation(&state, 0).base, 100.0);
+
+        // Setting base on an already-stacked series warns too.
+        let output = state.execute("chart base=50")?;
+        assert!(
+            output.message.contains("base 50 ignored while stacked"),
+            "{}",
+            output.message
+        );
+
+        // A zero base or an unstacked series does not warn.
+        let mut plain = open_chart_dataset("chart-base-plain", "x,a\n1,10\n2,20\n", "a")?;
+        let output = plain.execute("chart mark=bars base=100")?;
+        assert!(!output.message.contains("ignored"), "{}", output.message);
         Ok(())
     }
 
