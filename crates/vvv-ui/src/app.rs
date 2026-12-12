@@ -587,10 +587,17 @@ impl VvvApp {
         let now_ms = ctx.input(|input| input.time * 1000.0);
         let has_data = self.core.data().is_some_and(|data| data.point_count() > 0);
         if has_data {
-            if let Some(data) = self.core.data()
-                && self
-                    .renderer
-                    .prepare_plot(
+            if let Some(data) = self.core.data() {
+                let prepared = if data.has_bars() {
+                    self.renderer.prepare_chart(
+                        data,
+                        self.core.data_generation(),
+                        width,
+                        height,
+                        ctx.pixels_per_point(),
+                    )
+                } else {
+                    self.renderer.prepare_plot(
                         data,
                         self.core.data_generation(),
                         self.core.presentation_revision(),
@@ -598,9 +605,10 @@ impl VvvApp {
                         width,
                         height,
                     )
-                    .is_err()
-            {
-                return false;
+                };
+                if prepared.is_err() {
+                    return false;
+                }
             }
             if self
                 .renderer
@@ -1543,8 +1551,10 @@ mod tests {
 
     fn render_core(core: &CoreState, renderer: &mut ChartRenderer) -> Result<Vec<u8>, String> {
         let data = core.data().ok_or("no dataset")?;
-        renderer
-            .prepare_plot(
+        let prepared = if data.has_bars() {
+            renderer.prepare_chart(data, core.data_generation(), 320, 200, 1.0)
+        } else {
+            renderer.prepare_plot(
                 data,
                 core.data_generation(),
                 core.presentation_revision(),
@@ -1552,7 +1562,8 @@ mod tests {
                 320,
                 200,
             )
-            .map_err(|error| error.to_string())?;
+        };
+        prepared.map_err(|error| error.to_string())?;
         renderer
             .apply_core_view_state(core.view_state(), core.viewport_revision())
             .map_err(|error| error.to_string())?;
@@ -1572,6 +1583,30 @@ mod tests {
     fn open_series_fixture(core: &mut CoreState, status: &mut String) {
         let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
         apply_line(core, status, &format!("open {} x=x y=y", quote(&path)));
+    }
+
+    #[test]
+    fn ohlc_dataset_renders_candles_and_volume() -> Result<(), String> {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+        let path = format!(
+            "{}/../vvv-core/tests/fixtures/ohlc.csv",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        apply_line(
+            &mut core,
+            &mut status,
+            &format!(
+                "open {} ohlc=open,high,low,close volume=volume",
+                quote(&path)
+            ),
+        );
+        assert!(core.data().is_some_and(|data| data.has_bars()));
+
+        let mut renderer = ChartRenderer::cpu();
+        let rgba = render_core(&core, &mut renderer)?;
+        assert_eq!(rgba.len(), 320 * 200 * 4);
+        Ok(())
     }
 
     #[test]

@@ -3,10 +3,12 @@
 
 //! First-party chart layer bridging `vvv-core` and the rendering engine.
 
+pub mod chart_view;
 pub mod plot_view;
 pub mod render;
 pub mod theme;
 
+pub use chart_view::ChartView;
 pub use plot_view::PlotView;
 pub use render::{Backend, ChartRenderer};
 

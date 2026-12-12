@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `WgpuRenderer::invalidate_cache` for host-driven engine switching.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! wgpu rendering backend for FerroChart: the primary backend for desktop and
 //! the web (Vulkan, Metal, DX12, WebGPU; WebGL2 with the `webgl` feature).
 //!
@@ -865,6 +873,11 @@ impl WgpuRenderer {
             usage,
             view_formats: &[],
         })
+    }
+
+    /// Drops the cached background/main layers so the next frame redraws them.
+    pub fn invalidate_cache(&mut self) {
+        self.cache = None;
     }
 
     fn ensure_cache(&mut self, size: (u32, u32)) {

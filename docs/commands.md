@@ -241,7 +241,7 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 
 `histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md)).
 
-**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars, but candle and volume rendering is not wired yet. On such a dataset `chart` presentation settings, value-axis `range`/`zoom` (`axis=left|right`), `pan` with `dy` or `axis=`, `view axis=left|right`, and `vline`/`hline`/`zone` are rejected with a descriptive error; X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working.
+**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume. On such a dataset `chart` presentation settings, value-axis `range`/`zoom` (`axis=left|right`), `pan` with `dy` or `axis=`, `view axis=left|right`, and `vline`/`hline`/`zone` are rejected with a descriptive error; X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working.
 
 ```text
 chart grid=false axis-line=false

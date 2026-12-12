@@ -28,6 +28,8 @@ The third adds `AxisOptions::line_visible`, which draws or hides the axis line i
 
 The fourth adds a read-only `Plot::axis_auto(AxisId)`, exposing the existing `Axis::auto` state so the host can keep its own auto/manual Y mode in sync after input, `fit()` and `set_view()`; `plot.rs` carries the dual copyright header.
 
+The fifth adds `WgpuRenderer::invalidate_cache`, which drops the cached background/main layers. The host keeps one `Plot` and one `Chart` on the same renderer and switches between them; because the cache is keyed by frame layer revisions, the other engine's frame would otherwise replay stale pixels. `ferrochart-render-wgpu/src/lib.rs` carries the dual copyright header (the file had none upstream).
+
 `ferrochart-text` adds `TextEngine::set_default_font`, the font that answers `FontId(0)`, so the host can make its own font the engine default without changing `Plot`/`Chart`; its `src/lib.rs` carries the dual copyright header. The first-party Lilex font lives outside the vendor tree in `crates/vvv-chart/assets/fonts`; the bundled JetBrains subset stays in the engine as the fallback for glyphs Lilex lacks (`□ ▲ ▼`).
 
 All other library source files (`src/`) are unmodified from upstream. Keyboard navigation for time-charts stays in `ferrochart-core`; the `ferrochart-plot` implementation is a separate, minimal copy of the same semantics, so the two crates remain independent. A shared helper can be considered if the duplication becomes a problem or the changes are sent upstream.

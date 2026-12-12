@@ -33,7 +33,14 @@ use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
 use ferrochart_text::TextEngine;
 use vvv_core::{Annotation, ChartStyle, Dataset, ViewState, Viewport};
 
-use crate::PlotView;
+use crate::{ChartView, PlotView};
+
+/// Which engine the renderer draws this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveView {
+    Plot,
+    Chart,
+}
 
 /// Which renderer a [`ChartRenderer`] chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +64,9 @@ pub struct ChartRenderer {
     /// by frame revisions, and a fresh `Plot` restarts them, which replays
     /// stale pixels.
     plot: PlotView,
+    /// One `Chart` for the renderer's lifetime, created lazily for OHLC data.
+    chart: Option<Box<ChartView>>,
+    active: ActiveView,
 }
 
 impl fmt::Debug for ChartRenderer {
@@ -65,6 +75,8 @@ impl fmt::Debug for ChartRenderer {
             .field("backend", &self.backend)
             .field("shared_device", &self.device.is_some())
             .field("plot", &self.plot)
+            .field("active", &self.active)
+            .field("chart_ready", &self.chart.is_some())
             .finish()
     }
 }
@@ -90,6 +102,8 @@ impl ChartRenderer {
             backend: BackendImpl::Cpu(Box::new(CpuRenderer::with_text_engine(text_engine()))),
             device: None,
             plot: PlotView::new(),
+            chart: None,
+            active: ActiveView::Plot,
         }
     }
 
@@ -111,6 +125,8 @@ impl ChartRenderer {
                 backend: BackendImpl::Wgpu(Box::new(renderer)),
                 device: Some(device),
                 plot: PlotView::new(),
+                chart: None,
+                active: ActiveView::Plot,
             };
         }
         #[cfg(target_arch = "wasm32")]
@@ -144,6 +160,22 @@ impl ChartRenderer {
             backend: BackendImpl::Wgpu(Box::new(renderer)),
             device: Some(device),
             plot: PlotView::new(),
+            chart: None,
+            active: ActiveView::Plot,
+        }
+    }
+
+    /// Switches the active engine, dropping the GPU layer cache on a change:
+    /// the cache is keyed by frame revisions, and the other engine's frame
+    /// would otherwise replay its pixels.
+    fn set_active(&mut self, active: ActiveView) {
+        if self.active == active {
+            return;
+        }
+        self.active = active;
+        match &mut self.backend {
+            BackendImpl::Wgpu(renderer) => renderer.invalidate_cache(),
+            BackendImpl::Cpu(_) => {}
         }
     }
 
@@ -200,10 +232,43 @@ impl ChartRenderer {
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
+        self.set_active(ActiveView::Plot);
         self.plot.resize(width, height);
         self.plot
             .set_data_styled(dataset, data_revision, presentation_revision, style)
             .map_err(|_| RenderError::Backend("plot rejected the data"))?;
+        Ok(())
+    }
+
+    /// Installs OHLC candles and volume. The market chart is created once and
+    /// reused; only a new dataset revision replaces its columns.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the chart cannot be created or rejects the data.
+    pub fn prepare_chart(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        width: u32,
+        height: u32,
+        dpr: f32,
+    ) -> Result<(), RenderError> {
+        if self.chart.is_none() {
+            self.chart =
+                Some(Box::new(ChartView::new().map_err(|_| {
+                    RenderError::Backend("chart could not be created")
+                })?));
+        }
+        let chart = self
+            .chart
+            .as_mut()
+            .ok_or(RenderError::Backend("chart could not be created"))?;
+        chart.resize(width, height, dpr);
+        chart
+            .set_data(dataset, data_revision)
+            .map_err(|_| RenderError::Backend("chart rejected the data"))?;
+        self.set_active(ActiveView::Chart);
         Ok(())
     }
 
@@ -254,10 +319,20 @@ impl ChartRenderer {
         view: ViewState,
         revision: u64,
     ) -> Result<(), RenderError> {
-        self.plot
-            .apply_core_view_state(view, revision)
-            .map(|_| ())
-            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
+        match self.active {
+            ActiveView::Plot => self
+                .plot
+                .apply_core_view_state(view, revision)
+                .map(|_| ())
+                .map_err(|_| RenderError::Backend("plot rejected the viewport")),
+            ActiveView::Chart => match self.chart.as_mut() {
+                Some(chart) => chart
+                    .apply_view(view, revision)
+                    .map(|_| ())
+                    .map_err(|_| RenderError::Backend("chart rejected the viewport")),
+                None => Ok(()),
+            },
+        }
     }
 
     /// Maps the core annotations to plot rules when the annotation or data
@@ -272,15 +347,26 @@ impl ChartRenderer {
         revision: u64,
         data_revision: u64,
     ) -> Result<(), RenderError> {
+        if self.active == ActiveView::Chart {
+            // Candle-view annotations are not drawn yet; the commands already
+            // reject them for OHLC datasets.
+            return Ok(());
+        }
         self.plot
             .apply_annotations(annotations, revision, data_revision)
             .map(|_| ())
             .map_err(|_| RenderError::Backend("plot rejected an annotation"))
     }
 
-    /// Forwards a host input event to the plot.
+    /// Forwards a host input event to the active engine.
     pub fn handle_input(&mut self, event: InputEvent) -> InputResult {
-        self.plot.handle_input(event)
+        match self.active {
+            ActiveView::Plot => self.plot.handle_input(event),
+            ActiveView::Chart => match self.chart.as_mut() {
+                Some(chart) => chart.handle_input(event),
+                None => self.plot.handle_input(event),
+            },
+        }
     }
 
     /// The live viewport when interaction changed it since the last sync.
@@ -290,7 +376,13 @@ impl ChartRenderer {
 
     /// The live per-axis modes and ranges when they changed since the last sync.
     pub fn take_engine_view_state(&mut self) -> Option<ViewState> {
-        self.plot.take_engine_view_state()
+        match self.active {
+            ActiveView::Plot => self.plot.take_engine_view_state(),
+            ActiveView::Chart => self
+                .chart
+                .as_mut()
+                .and_then(|chart| chart.take_engine_view_state()),
+        }
     }
 
     /// Whether the right value axis follows its automatic range.
@@ -299,10 +391,16 @@ impl ChartRenderer {
         self.plot.y_auto()
     }
 
-    /// Whether the plot has pending redraw work (input or kinetic panning).
+    /// Whether the active engine has pending redraw work.
     #[must_use]
     pub fn needs_redraw(&self) -> bool {
-        self.plot.needs_redraw()
+        match self.active {
+            ActiveView::Plot => self.plot.needs_redraw(),
+            ActiveView::Chart => self
+                .chart
+                .as_ref()
+                .is_some_and(|chart| chart.needs_redraw()),
+        }
     }
 
     /// Builds and draws a frame. `now_ms` drives kinetic panning and must use
@@ -312,8 +410,24 @@ impl ChartRenderer {
     ///
     /// A [`RenderError`] if the backend cannot draw the frame.
     pub fn render_frame(&mut self, now_ms: f64) -> Result<(), RenderError> {
-        let plot = self.plot.plot_mut();
-        draw_plot(plot, now_ms, &mut self.backend)
+        match self.active {
+            ActiveView::Plot => {
+                let plot = self.plot.plot_mut();
+                draw_plot(plot, now_ms, &mut self.backend)
+            }
+            ActiveView::Chart => self.render_chart(now_ms),
+        }
+    }
+
+    fn render_chart(&mut self, now_ms: f64) -> Result<(), RenderError> {
+        let chart = self
+            .chart
+            .as_mut()
+            .ok_or(RenderError::Backend("no chart to draw"))?;
+        match &mut self.backend {
+            BackendImpl::Wgpu(renderer) => draw_chart(chart, now_ms, renderer.as_mut()),
+            BackendImpl::Cpu(renderer) => draw_chart(chart, now_ms, renderer.as_mut()),
+        }
     }
 
     /// Renders an empty plot (axes and background, no series) at the given
@@ -326,6 +440,7 @@ impl ChartRenderer {
     ///
     /// A [`RenderError`] if the backend cannot draw the frame.
     pub fn render_empty(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        self.set_active(ActiveView::Plot);
         self.plot.clear();
         self.plot.resize(width, height);
         self.render_frame(0.0)
@@ -410,6 +525,15 @@ fn draw<R: BackendRenderer>(
     renderer.render(plot.frame(), &ChartDataView::empty())
 }
 
+fn draw_chart<R: BackendRenderer>(
+    chart: &mut ChartView,
+    now_ms: f64,
+    renderer: &mut R,
+) -> Result<(), RenderError> {
+    chart.build_frame(now_ms, &renderer.measurer());
+    renderer.render(chart.frame(), &chart.data_view())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,7 +541,7 @@ mod tests {
     use ferrochart_core::geom::PointCss;
     use ferrochart_core::interaction::{Modifiers, WheelDelta};
     use ferrochart_plot::AxisId;
-    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, NamedSeries, Point, Series};
+    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, NamedSeries, OhlcBars, Point, Series};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -547,6 +671,39 @@ mod tests {
         renderer.apply_core_view(FULL, 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
+    }
+
+    #[test]
+    fn switches_plot_and_chart() -> TestResult {
+        let mut renderer = ChartRenderer::cpu();
+        let line = dataset(&sample_series());
+        renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
+        renderer.apply_core_view(FULL, 1)?;
+        renderer.render_frame(0.0)?;
+        assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
+
+        let bars = OhlcBars {
+            time: vec![0.0, 60.0, 120.0, 180.0],
+            open: vec![100.0, 105.0, 108.0, 110.0],
+            high: vec![110.0, 112.0, 115.0, 118.0],
+            low: vec![95.0, 100.0, 104.0, 108.0],
+            close: vec![105.0, 108.0, 110.0, 115.0],
+            volume: Some(vec![1000.0, 1200.0, 900.0, 1500.0]),
+        };
+        let ohlc = Dataset::new(
+            "ohlc",
+            vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
+        );
+        renderer.prepare_chart(&ohlc, 2, 320, 200, 1.0)?;
+        renderer.apply_core_view_state(ViewState::default(), 2)?;
+        renderer.render_frame(0.0)?;
+        assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
+
+        renderer.prepare_plot(&line, 3, 0, ChartStyle::default(), 320, 200)?;
+        renderer.apply_core_view(FULL, 3)?;
+        renderer.render_frame(0.0)?;
+        assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
+        Ok(())
     }
 
     #[test]
