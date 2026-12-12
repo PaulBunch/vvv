@@ -312,8 +312,10 @@ pub struct Presentation {
     pub line_width: f32,
     /// Line dash pattern.
     pub line_style: LineStyle,
-    /// Fill opacity of area marks, 0 to 1.
-    pub fill_alpha: f32,
+    /// Opacity of the fill for `area`, `bars`, `histogram` and `scatter`,
+    /// 0 to 1; `None` keeps the per-mark default (`0.30` for `area`, otherwise
+    /// opaque). Ignored by `line`, which has no fill.
+    pub fill_alpha: Option<f32>,
     /// Base line that `area` and `bars` grow from (the vendor `base_value`).
     pub base: f64,
     /// Draw line and area edges as steps (horizontal to the next x, then
@@ -340,8 +342,8 @@ impl Default for Presentation {
             color: None,
             line_width: 2.0,
             line_style: LineStyle::Solid,
-            // binjr's default area opacity.
-            fill_alpha: 0.30,
+            // `area` defaults to binjr's 0.30; other fills are opaque.
+            fill_alpha: None,
             base: 0.0,
             step: false,
             // The plot's primary value axis is the right one; `Left` is the
@@ -370,7 +372,7 @@ mod tests {
         assert_eq!(presentation.color, None);
         assert_eq!(presentation.line_width, 2.0);
         assert_eq!(presentation.line_style, LineStyle::Solid);
-        assert_eq!(presentation.fill_alpha, 0.30);
+        assert_eq!(presentation.fill_alpha, None);
         assert_eq!(presentation.base, 0.0);
         assert!(!presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Right);
@@ -443,7 +445,7 @@ mod tests {
             color: Some(Color::hex(0x8EC07C)),
             line_width: 1.5,
             line_style: LineStyle::Dashed,
-            fill_alpha: 0.5,
+            fill_alpha: Some(0.5),
             base: 100.0,
             step: true,
             y_axis: YAxis::Right,

@@ -580,19 +580,33 @@ fn mark_data(series: &Series, x_scale: f64) -> MarkData {
 
 /// Vendor mark options for one series presentation.
 fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -> MarkOptions {
+    let base_color = Rgba::hex(resolved_color(presentation, index).to_rgb24());
+    // One fill-opacity key for every fill mark: `area` fades through the
+    // vendor's `fill_alpha` (its edge stays opaque); bars, histograms and
+    // scatter dots carry the alpha on their color. `line` has no fill.
+    let fill_alpha = presentation.fill_alpha.unwrap_or(match presentation.mark {
+        MarkKind::Area => 0.30,
+        _ => 1.0,
+    });
+    let color = match presentation.mark {
+        MarkKind::Area | MarkKind::Line => base_color,
+        MarkKind::Scatter | MarkKind::Bars | MarkKind::Histogram => {
+            base_color.with_alpha((fill_alpha * 255.0).round() as u8)
+        }
+    };
     MarkOptions {
         y_axis: match presentation.y_axis {
             YAxis::Left => AxisId::Left,
             YAxis::Right => AxisId::Right,
         },
-        color: Some(Rgba::hex(resolved_color(presentation, index).to_rgb24())),
+        color: Some(color),
         line_width: Css(presentation.line_width),
         line_style: match presentation.line_style {
             LineStyle::Solid => LineDash::Solid,
             LineStyle::Dashed => LineDash::Dashed,
             LineStyle::Dotted => LineDash::Dotted,
         },
-        fill_alpha: presentation.fill_alpha,
+        fill_alpha,
         base_value: presentation.base,
         step_line: presentation.step,
         stack,
@@ -801,7 +815,7 @@ mod tests {
     fn presentation_maps_area_fill_and_step() -> TestResult {
         let mut named = NamedSeries::new("a", numeric_series());
         named.presentation.mark = MarkKind::Area;
-        named.presentation.fill_alpha = 0.4;
+        named.presentation.fill_alpha = Some(0.4);
         named.presentation.base = 100.0;
         named.presentation.step = true;
         let dataset = Dataset::new("test", vec![named]);
@@ -812,8 +826,47 @@ mod tests {
         assert_eq!(view.plot().mark_kind(id), Some(PlotMarkKind::Area));
         let options = view.plot().mark_options(id).ok_or("no options")?;
         assert!((options.fill_alpha - 0.4).abs() < f32::EPSILON);
+        // The area edge stays opaque; only the fill fades.
+        assert_eq!(options.color.ok_or("no color")?.a, 255);
         assert_eq!(options.base_value, 100.0);
         assert!(options.step_line);
+        Ok(())
+    }
+
+    #[test]
+    fn fill_alpha_applies_to_fill_marks_but_not_lines() -> TestResult {
+        let mut view = PlotView::new();
+
+        let mut bars = NamedSeries::new("a", numeric_series());
+        bars.presentation.mark = MarkKind::Bars;
+        bars.presentation.fill_alpha = Some(0.5);
+        view.set_data(&Dataset::new("test", vec![bars]), 1)?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.color.ok_or("no color")?.a, 128);
+
+        let mut line = NamedSeries::new("a", numeric_series());
+        line.presentation.fill_alpha = Some(0.5);
+        view.set_data(&Dataset::new("test", vec![line]), 2)?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.color.ok_or("no color")?.a, 255, "line has no fill");
+
+        // Unset: bars stay opaque, area falls back to binjr's 0.30.
+        let mut bars = NamedSeries::new("a", numeric_series());
+        bars.presentation.mark = MarkKind::Bars;
+        view.set_data(&Dataset::new("test", vec![bars]), 3)?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.color.ok_or("no color")?.a, 255);
+        assert!((options.fill_alpha - 1.0).abs() < f32::EPSILON);
+
+        let mut area = NamedSeries::new("a", numeric_series());
+        area.presentation.mark = MarkKind::Area;
+        view.set_data(&Dataset::new("test", vec![area]), 4)?;
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert!((options.fill_alpha - 0.30).abs() < f32::EPSILON);
         Ok(())
     }
 

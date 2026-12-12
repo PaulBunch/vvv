@@ -1496,7 +1496,7 @@ impl CoreState {
                     series_items.push(format!("line-style {}", presentation.line_style));
                 }
                 if let Some(value) = fill_alpha {
-                    presentation.fill_alpha = value;
+                    presentation.fill_alpha = Some(value);
                     series_items.push(format!("fill-alpha {value}"));
                 }
                 if let Some(value) = base {
@@ -3439,7 +3439,7 @@ mod tests {
         assert_eq!(presentation.color, Some(Color::hex(0x112233)));
         assert_eq!(presentation.line_width, 1.5);
         assert_eq!(presentation.line_style, LineStyle::Dotted);
-        assert_eq!(presentation.fill_alpha, 0.4);
+        assert_eq!(presentation.fill_alpha, Some(0.4));
         assert_eq!(presentation.base, 100.0);
         assert!(presentation.step);
         assert_eq!(presentation.y_axis, YAxis::Left);
