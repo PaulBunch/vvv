@@ -210,26 +210,28 @@ Chart-level options:
 
 Series-level options:
 
-| Option       | Values                                         | Default     | Meaning                                                            |
-| :----------- | :--------------------------------------------- | :---------- | :----------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                        |
-| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` bins the X values.  |
-| `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.    |
-| `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`. |
-| `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.         |
-| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                   |
-| `base`       | finite number                                  | `0`         | Base line `area`/`bars` grow from; ignored by other marks.         |
-| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.    |
-| `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                         |
-| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                       |
-| `stack`      | name; empty clears                             | overlay     | Bars/area stack group; same name and mark kind add up.             |
-| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                   |
-| `bins`       | integer `1..=1000000`                          | `20`        | Equal X-value bins for `histogram`; ignored by other marks.        |
-| `band`       | finite number `0 < band <= 1`                  | vendor      | Bar slot fraction; `histogram` defaults to `1.0`, `bars` to `0.8`. |
+| Option       | Values                                         | Default     | Meaning                                                              |
+| :----------- | :--------------------------------------------- | :---------- | :------------------------------------------------------------------- |
+| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                          |
+| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` bins the X values.    |
+| `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.      |
+| `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.   |
+| `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.           |
+| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                     |
+| `base`       | finite number                                  | `0`         | Base line `area`/`bars`/unstacked `histogram` grow from; ignored when stacked and by `line`/`scatter`. |
+| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.      |
+| `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                           |
+| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                         |
+| `stack`      | name; empty clears                             | overlay     | Bars/area/histogram stack group; same name and mark kind add from 0. |
+| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                     |
+| `bins`       | integer `1..=1000000`                          | `20`        | Equal X-value bins for `histogram`; ignored by other marks.          |
+| `band`       | finite number `0 < band <= 1`                  | vendor      | Bar slot fraction; `histogram` defaults to `1.0`, `bars` to `0.8`.   |
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
-`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
+`stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars`, `histogram` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area`/`histogram` later applies it), but the status message flags it as `inactive until mark=bars|area|histogram`.
+
+A stack always grows from `0`: `base` is ignored for stacked series (and the status message flags it when `base` or `stack` is set). A series belongs to at most one stack group at a time (setting a new name replaces the old). Stack floors follow the dataset series order, not the order in `series=`; user-defined draw and stack ordering is part of the Stage 3 layer-ordering task (see [../ROADMAP.md](../ROADMAP.md)).
 
 `histogram` bins the series' X values, not Y: it splits the X range into `bins` equal intervals and plots one bar per interval at the bin center, with the count of points as its height. The counts use the series' value axis, so `y-axis`, `log`, `stack` and `base` apply as for `bars`; pan, zoom and annotations stay on the shared X axis. `bins` and `band` are stored on every series but only affect `histogram` and `bars`; an invalid `bins` or `band` rejects the whole command before any state changes.
 

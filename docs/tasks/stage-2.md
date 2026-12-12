@@ -244,6 +244,7 @@ Acceptance: at least two synchronized views of the same dataset pan/zoom togethe
 - Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
 - Reuse the vendor crosshair toggle/style where it suffices; otherwise add a narrow `ferrochart-plot` patch.
 - Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch. Cursor mode shares the same chart-level command style as 2.5.4; implementing it is not part of 2.5.4.
+- Hit-testing and snapping must follow the **drawn** position, not the raw series values: stacked bars/areas/histograms report the running-sum layer the pointer is on (and which series that layer belongs to), and `base`/future `y_scale` offsets shift the snap target accordingly. The vendor currently reports the raw value for stacked bars, so fix this in the chart layer or with a narrow hit-test patch before wiring cursor snapping.
 - Tests: default off, each mode renders, the choice persists.
 
 Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
