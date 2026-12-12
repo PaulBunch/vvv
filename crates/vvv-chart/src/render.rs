@@ -31,7 +31,7 @@ use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
 use ferrochart_text::TextEngine;
-use vvv_core::{Annotation, ChartStyle, Dataset, Viewport};
+use vvv_core::{Annotation, ChartStyle, Dataset, ViewState, Viewport};
 
 use crate::PlotView;
 
@@ -220,7 +220,10 @@ impl ChartRenderer {
         viewport: Viewport,
         revision: u64,
     ) -> Result<(), RenderError> {
-        self.apply_core_view_auto_y(viewport, revision, false)
+        self.plot
+            .apply_core_view(viewport, revision)
+            .map(|_| ())
+            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
     }
 
     /// Applies the core viewport, letting both value axes follow the data when
@@ -237,6 +240,22 @@ impl ChartRenderer {
     ) -> Result<(), RenderError> {
         self.plot
             .apply_core_view_auto_y(viewport, revision, y_auto)
+            .map(|_| ())
+            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
+    }
+
+    /// Applies per-axis modes and ranges once per `revision`.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the plot rejects a manual range.
+    pub fn apply_core_view_state(
+        &mut self,
+        view: ViewState,
+        revision: u64,
+    ) -> Result<(), RenderError> {
+        self.plot
+            .apply_core_view_state(view, revision)
             .map(|_| ())
             .map_err(|_| RenderError::Backend("plot rejected the viewport"))
     }
@@ -267,6 +286,11 @@ impl ChartRenderer {
     /// The live viewport when interaction changed it since the last sync.
     pub fn take_engine_view(&mut self) -> Option<Viewport> {
         self.plot.take_engine_view()
+    }
+
+    /// The live per-axis modes and ranges when they changed since the last sync.
+    pub fn take_engine_view_state(&mut self) -> Option<ViewState> {
+        self.plot.take_engine_view_state()
     }
 
     /// Whether the right value axis follows its automatic range.

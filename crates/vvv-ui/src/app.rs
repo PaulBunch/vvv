@@ -604,11 +604,7 @@ impl VvvApp {
             }
             if self
                 .renderer
-                .apply_core_view_auto_y(
-                    self.core.viewport(),
-                    self.core.viewport_revision(),
-                    self.core.y_auto(),
-                )
+                .apply_core_view_state(self.core.view_state(), self.core.viewport_revision())
                 .is_err()
             {
                 return false;
@@ -647,9 +643,8 @@ impl VvvApp {
             if self.renderer.render_frame(now_ms).is_err() {
                 return false;
             }
-            self.core.set_y_auto(self.renderer.y_auto());
-            if let Some(live) = self.renderer.take_engine_view() {
-                self.core.record_engine_viewport(live);
+            if let Some(live) = self.renderer.take_engine_view_state() {
+                self.core.record_engine_view_state(live);
                 ctx.request_repaint();
             }
         } else {
@@ -1559,7 +1554,7 @@ mod tests {
             )
             .map_err(|error| error.to_string())?;
         renderer
-            .apply_core_view_auto_y(core.viewport(), core.viewport_revision(), core.y_auto())
+            .apply_core_view_state(core.view_state(), core.viewport_revision())
             .map_err(|error| error.to_string())?;
         renderer
             .apply_annotations(
@@ -1645,6 +1640,28 @@ mod tests {
 
         let after = render_core(&core, &mut renderer)?;
         assert_ne!(before, after, "mark=scatter must reach mark options");
+        Ok(())
+    }
+
+    #[test]
+    fn view_mode_command_reaches_the_renderer() -> Result<(), String> {
+        let mut core = CoreState::new();
+        let mut status = String::new();
+        open_series_fixture(&mut core, &mut status);
+        let mut renderer = ChartRenderer::cpu();
+        render_core(&core, &mut renderer)?;
+        assert!(renderer.y_auto(), "open leaves the right axis automatic");
+
+        apply_line(&mut core, &mut status, "view axis=right mode=manual");
+        assert_eq!(
+            core.axis_view(vvv_core::ViewAxis::Right).mode,
+            vvv_core::ViewMode::Manual
+        );
+
+        // Manual mode keeps the current range, so the pixels may match the
+        // auto fit; the plot's mode flag is the observable that changed.
+        render_core(&core, &mut renderer)?;
+        assert!(!renderer.y_auto(), "manual right axis must reach the plot");
         Ok(())
     }
 
@@ -2489,10 +2506,10 @@ mod tests {
     #[test]
     fn level_2_arguments_strip_the_command_name() {
         let vline = vvv_core::command::find("vline").expect("vline");
-        assert_eq!(arguments_text(vline), Some("<x> [label=<text>]"));
+        assert_eq!(arguments_text(vline), Some("<x> [label=<text>] [axis=x]"));
 
-        let reset = vvv_core::command::find("reset").expect("reset");
-        assert_eq!(arguments_text(reset), None);
+        let fit = vvv_core::command::find("fit").expect("fit");
+        assert_eq!(arguments_text(fit), Some("[axes=<id>[,<id>...]]"));
     }
 
     #[test]

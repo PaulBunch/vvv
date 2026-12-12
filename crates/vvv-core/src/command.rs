@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
 use crate::{
-    Anchor, Annotation, AxisKind, AxisStyle, ChartStyle, Color, CoreState, Dataset, KeyKind,
-    LineStyle, MarkKind, NamedSeries, Presentation, TableColumns, Viewport, YAxis,
+    Anchor, Annotation, AxisKind, AxisStyle, AxisView, ChartStyle, Color, CoreState, Dataset,
+    KeyKind, LineStyle, MarkKind, NamedSeries, Presentation, TableColumns, ViewAxis, ViewMode,
+    ViewState, Viewport, YAxis,
 };
 
 /// Catalog grouping shown by `help`.
@@ -64,7 +65,7 @@ pub struct CommandSpec {
 }
 
 /// The Stage 1 command catalog.
-pub const CATALOG: [CommandSpec; 19] = [
+pub const CATALOG: [CommandSpec; 20] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -117,58 +118,80 @@ pub const CATALOG: [CommandSpec; 19] = [
     CommandSpec {
         name: "range",
         aliases: &["r"],
-        syntax: "range <x_min> <x_max>",
-        summary: "Set the visible horizontal domain range explicitly.",
+        syntax: "range <min> <max> [axis=<id>]",
+        summary: concat!(
+            "Set the visible domain range on one axis; switches that axis to manual.\n",
+            "Options: axis=<x|left|right> (default x).",
+        ),
         category: Category::Viewport,
     },
     CommandSpec {
         name: "zoom",
         aliases: &["z"],
-        syntax: "zoom <factor>",
-        summary: "Zoom the horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out).",
+        syntax: "zoom <factor> [axis=<id>]",
+        summary: concat!(
+            "Zoom one axis around its center (`> 1.0` zooms in, `< 1.0` zooms out).\n",
+            "Options: axis=<x|left|right> (default x).",
+        ),
         category: Category::Viewport,
     },
     CommandSpec {
         name: "pan",
         aliases: &["p"],
-        syntax: "pan <dx> [dy]",
-        summary: "Shift the visible viewport by logical delta `dx` (and optional `dy`).",
+        syntax: "pan <dx> [dy] [axis=<id>]",
+        summary: concat!(
+            "Shift the visible viewport by logical delta `dx` (and optional `dy`).\n",
+            "Options: axis=<left|right>; required with `dy`, defaults to right.",
+        ),
         category: Category::Viewport,
     },
     CommandSpec {
-        name: "reset",
+        name: "fit",
         aliases: &[],
-        syntax: "reset",
-        summary: "Reset viewport bounds to fit the visible series as drawn (`auto-fit`).",
+        syntax: "fit [axes=<id>[,<id>...]]",
+        summary: concat!(
+            "Fit the selected axes to the visible series as drawn and make them automatic.\n",
+            "Options: axes=<all|x|left|right|y> (comma-separated; default all).",
+        ),
+        category: Category::Viewport,
+    },
+    CommandSpec {
+        name: "view",
+        aliases: &[],
+        syntax: "view axis=<id> mode=<auto|manual>",
+        summary: concat!(
+            "Switch one axis between automatic and manual without changing its range.\n",
+            "Options: axis=<x|left|right>, mode=<auto|manual>.",
+        ),
         category: Category::Viewport,
     },
     CommandSpec {
         name: "vline",
         aliases: &["vl"],
-        syntax: "vline <x> [label=<text>]",
+        syntax: "vline <x> [label=<text>] [axis=x]",
         summary: concat!(
             "Place a vertical marker line at logical coordinate `x`.\n",
-            "Options: label=<text> (quote text with spaces).",
+            "Options: label=<text> (quote text with spaces); axis=x (the only axis).",
         ),
         category: Category::Annotations,
     },
     CommandSpec {
         name: "hline",
         aliases: &["hl"],
-        syntax: "hline <y> [label=<text>]",
+        syntax: "hline <y> [label=<text>] [axis=left|right]",
         summary: concat!(
             "Place a horizontal marker line at logical coordinate `y`.\n",
-            "Options: label=<text> (quote text with spaces).",
+            "Options: label=<text>; axis=<left|right> (default right).",
         ),
         category: Category::Annotations,
     },
     CommandSpec {
         name: "zone",
         aliases: &["zn"],
-        syntax: "zone <x1> <x2> [label=<text>]",
+        syntax: "zone <x1> <x2> [label=<text>] [axis=x]",
         summary: concat!(
             "Highlight a logical X interval `[x1, x2]`.\n",
-            "Options: label=<text> (quote text with spaces).",
+            "Options: label=<text>; axis=x (the only axis).",
         ),
         category: Category::Annotations,
     },
@@ -499,6 +522,8 @@ pub struct StatusReport {
     pub axis: Option<AxisKind>,
     /// Current logical viewport.
     pub viewport: Viewport,
+    /// Per-axis modes and ranges for X, left and right.
+    pub view: crate::ViewState,
     /// Exact domain bounds of the loaded series, if any.
     pub data_range: Option<Viewport>,
     /// Number of user annotations.
@@ -626,7 +651,8 @@ impl CoreState {
             "range" => self.command_range(command),
             "zoom" => self.command_zoom(command),
             "pan" => self.command_pan(command),
-            "reset" => self.command_reset(),
+            "fit" => self.command_fit(command),
+            "view" => self.command_view(command),
             "vline" => self.command_vline(command),
             "hline" => self.command_hline(command),
             "zone" => self.command_zone(command),
@@ -683,8 +709,7 @@ impl CoreState {
         self.profile = profile;
         self.data_generation = self.data_generation.wrapping_add(1);
         self.touch_presentation();
-        self.viewport = fitted(range);
-        self.y_auto = true;
+        self.view = ViewState::auto_from_viewport(fitted(range));
         self.touch_viewport();
         self.annotations.clear();
         self.touch_annotations();
@@ -806,8 +831,6 @@ impl CoreState {
         let path = PathBuf::from(required_arg(command, 0, "<path>")?);
         crate::session::load(self, &path)
             .map_err(|error| CommandError::execution(format!("load-session: {error}")))?;
-        // A restored Y range is explicit until the next `reset`.
-        self.y_auto = false;
         self.session_path = Some(path.clone());
         Ok(CommandOutput::with_effects(
             format!("loaded session {}", path.display()),
@@ -820,18 +843,19 @@ impl CoreState {
     }
 
     fn command_range(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        let x_min = number_arg(command, 0, "<x_min>")?;
-        let x_max = number_arg(command, 1, "<x_max>")?;
-        if x_min >= x_max {
+        ensure_options(command, &["axis"])?;
+        let min = number_arg(command, 0, "<min>")?;
+        let max = number_arg(command, 1, "<max>")?;
+        if min >= max {
             return Err(CommandError::execution(
-                "range: <x_min> must be less than <x_max>",
+                "range: <min> must be less than <max>",
             ));
         }
-        self.viewport.x_min = x_min;
-        self.viewport.x_max = x_max;
+        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
+        *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!("range set to [{x_min}, {x_max}]"),
+            format!("range set to [{min}, {max}] on {axis}"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -840,22 +864,22 @@ impl CoreState {
     }
 
     fn command_zoom(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["axis"])?;
         let factor = number_arg(command, 0, "<factor>")?;
         if factor <= 0.0 {
             return Err(CommandError::execution(
                 "zoom: <factor> must be greater than 0",
             ));
         }
-        let center = (self.viewport.x_min + self.viewport.x_max) / 2.0;
-        let half_span = (self.viewport.x_max - self.viewport.x_min) / factor / 2.0;
-        self.viewport.x_min = center - half_span;
-        self.viewport.x_max = center + half_span;
+        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
+        let current = self.view.axis(axis);
+        let center = (current.min + current.max) / 2.0;
+        let half_span = (current.max - current.min) / factor / 2.0;
+        let (min, max) = (center - half_span, center + half_span);
+        *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!(
-                "zoom {factor} applied; range [{}, {}]",
-                self.viewport.x_min, self.viewport.x_max
-            ),
+            format!("zoom {factor} applied on {axis}; range [{min}, {max}]"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -864,22 +888,44 @@ impl CoreState {
     }
 
     fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["axis"])?;
         let dx = number_arg(command, 0, "<dx>")?;
         let dy = if command.positional.len() > 1 {
-            number_arg(command, 1, "[dy]")?
+            Some(number_arg(command, 1, "[dy]")?)
         } else {
-            0.0
+            None
         };
-        self.viewport.x_min += dx;
-        self.viewport.x_max += dx;
-        self.viewport.y_min += dy;
-        self.viewport.y_max += dy;
-        if dy != 0.0 {
-            self.y_auto = false;
+        let y_axis = match axis_option(command)? {
+            Some(ViewAxis::Left) => Some(YAxis::Left),
+            Some(ViewAxis::Right) => Some(YAxis::Right),
+            Some(ViewAxis::X) => {
+                return Err(CommandError::execution(
+                    "pan: axis=x cannot take dy; use axis=left or axis=right",
+                ));
+            }
+            None => None,
+        };
+        if command.options.contains_key("axis") && dy.is_none() {
+            return Err(CommandError::execution("pan: axis= requires a dy argument"));
+        }
+        let target = y_axis.or(dy.map(|_| YAxis::Right));
+        if dx != 0.0 {
+            let view = self.view.x;
+            self.view.x = AxisView::manual(view.min + dx, view.max + dx);
+        }
+        if let (Some(dy), Some(target)) = (dy, target)
+            && dy != 0.0
+        {
+            let axis = match target {
+                YAxis::Left => ViewAxis::Left,
+                YAxis::Right => ViewAxis::Right,
+            };
+            let view = self.view.axis(axis);
+            *self.view.axis_mut(axis) = AxisView::manual(view.min + dy, view.max + dy);
         }
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!("panned by dx={dx} dy={dy}"),
+            format!("panned by dx={dx} dy={}", dy.unwrap_or(0.0)),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -887,16 +933,84 @@ impl CoreState {
         ))
     }
 
-    fn command_reset(&mut self) -> Result<CommandOutput, CommandError> {
-        self.viewport = self
-            .data
-            .as_ref()
-            .and_then(Dataset::display_bounds)
-            .map_or_else(Viewport::default, fitted);
-        self.y_auto = true;
+    fn command_fit(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["axes"])?;
+        if !command.positional.is_empty() {
+            return Err(CommandError::execution(format!(
+                "fit: unexpected argument(s) `{}`; options are key=value",
+                command.positional.join(" ")
+            )));
+        }
+        let selectors = match command.options.get("axes") {
+            Some(value) => parse_axes_targets("fit", value)?,
+            None => vec![AxesSelector::All],
+        };
+        let mut axes: Vec<ViewAxis> = Vec::new();
+        for selector in &selectors {
+            for axis in selector.view_axes() {
+                if !axes.contains(&axis) {
+                    axes.push(axis);
+                }
+            }
+        }
+
+        let display = self.data.as_ref().map(|dataset| {
+            (
+                dataset.display_x_bounds(),
+                dataset.display_y_bounds(YAxis::Left),
+                dataset.display_y_bounds(YAxis::Right),
+            )
+        });
+        for axis in &axes {
+            let range = match (axis, &display) {
+                (_, None) => None,
+                (ViewAxis::X, Some((x, _, _))) => *x,
+                (ViewAxis::Left, Some((_, left, _))) => *left,
+                (ViewAxis::Right, Some((_, _, right))) => *right,
+            };
+            let (min, max) = range.map_or((0.0, 1.0), fit_range);
+            *self.view.axis_mut(*axis) = AxisView {
+                mode: ViewMode::Auto,
+                min,
+                max,
+            };
+        }
+        self.touch_viewport();
+        let names: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
+        Ok(CommandOutput::with_effects(
+            format!("fit {}", names.join(",")),
+            Effects {
+                viewport_dirty: true,
+                ..Effects::default()
+            },
+        ))
+    }
+
+    fn command_view(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["axis", "mode"])?;
+        if !command.positional.is_empty() {
+            return Err(CommandError::execution(
+                "view: takes no positional arguments; use axis=<id> mode=<auto|manual>",
+            ));
+        }
+        let axis_raw = command
+            .options
+            .get("axis")
+            .ok_or_else(|| CommandError::execution("view: missing axis=<x|left|right>"))?;
+        let axis = parse_single_axis("view", axis_raw)?;
+        let mode_raw = command
+            .options
+            .get("mode")
+            .ok_or_else(|| CommandError::execution("view: missing mode=<auto|manual>"))?;
+        let mode = ViewMode::from_token(mode_raw).ok_or_else(|| {
+            CommandError::execution(format!(
+                "view: unknown mode `{mode_raw}`; expected auto or manual"
+            ))
+        })?;
+        self.view.axis_mut(axis).mode = mode;
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            "viewport reset".to_string(),
+            format!("view {axis} {mode}"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -905,7 +1019,15 @@ impl CoreState {
     }
 
     fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["label", "axis"])?;
         let x = number_arg(command, 0, "<x>")?;
+        if let Some(axis) = axis_option(command)?
+            && axis != ViewAxis::X
+        {
+            return Err(CommandError::execution(
+                "vline: axis must be x; vline marks the horizontal axis",
+            ));
+        }
         self.annotations.push(Annotation::VerticalLine {
             x: self.anchor_x(x),
             label: label_option(command),
@@ -921,14 +1043,26 @@ impl CoreState {
     }
 
     fn command_hline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["label", "axis"])?;
         let y = number_arg(command, 0, "<y>")?;
+        let axis = match axis_option(command)? {
+            None => YAxis::Right,
+            Some(ViewAxis::Left) => YAxis::Left,
+            Some(ViewAxis::Right) => YAxis::Right,
+            Some(ViewAxis::X) => {
+                return Err(CommandError::execution(
+                    "hline: axis must be left or right; hline marks a value axis",
+                ));
+            }
+        };
         self.annotations.push(Annotation::HorizontalLine {
             y,
+            axis,
             label: label_option(command),
         });
         self.touch_annotations();
         Ok(CommandOutput::with_effects(
-            format!("horizontal line at {y}"),
+            format!("horizontal line at {y} on {axis}"),
             Effects {
                 annotations_dirty: true,
                 ..Effects::default()
@@ -937,10 +1071,18 @@ impl CoreState {
     }
 
     fn command_zone(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["label", "axis"])?;
         let x1 = number_arg(command, 0, "<x1>")?;
         let x2 = number_arg(command, 1, "<x2>")?;
         if x1 >= x2 {
             return Err(CommandError::execution("zone: <x1> must be less than <x2>"));
+        }
+        if let Some(axis) = axis_option(command)?
+            && axis != ViewAxis::X
+        {
+            return Err(CommandError::execution(
+                "zone: axis must be x; zone marks the horizontal axis",
+            ));
         }
         self.annotations.push(Annotation::Zone {
             x1: self.anchor_x(x1),
@@ -975,7 +1117,7 @@ impl CoreState {
             x_max,
             y_min,
             y_max,
-        } = self.viewport;
+        } = self.viewport();
         let points = self.point_count();
         let series: Vec<String> = self
             .data
@@ -994,7 +1136,8 @@ impl CoreState {
             points,
             series: series.clone(),
             axis,
-            viewport: self.viewport,
+            viewport: self.viewport(),
+            view: self.view,
             data_range,
             annotations,
         };
@@ -1011,6 +1154,19 @@ impl CoreState {
         }
         message.push_str(&format!(
             "\npoints: {points}\nannotations: {annotations}\nviewport: x [{x_min}, {x_max}] y [{y_min}, {y_max}]"
+        ));
+        let view = self.view;
+        message.push_str(&format!(
+            "\nview: x {} [{}, {}] left {} [{}, {}] right {} [{}, {}]",
+            view.x.mode,
+            view.x.min,
+            view.x.max,
+            view.left.mode,
+            view.left.min,
+            view.left.max,
+            view.right.mode,
+            view.right.min,
+            view.right.max
         ));
         CommandOutput {
             message,
@@ -1156,7 +1312,7 @@ impl CoreState {
 
         for (key, value) in &command.options {
             match key.as_str() {
-                "axes" => axes = Some(parse_axes_targets(value)?),
+                "axes" => axes = Some(parse_axes_targets("chart", value)?),
                 "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
                 "axis-line" => {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
@@ -1674,6 +1830,17 @@ impl AxesSelector {
         }
     }
 
+    /// Axes that a `fit` selector targets.
+    fn view_axes(self) -> Vec<ViewAxis> {
+        match self {
+            Self::X => vec![ViewAxis::X],
+            Self::Left => vec![ViewAxis::Left],
+            Self::Right => vec![ViewAxis::Right],
+            Self::Y => vec![ViewAxis::Left, ViewAxis::Right],
+            Self::All => vec![ViewAxis::X, ViewAxis::Left, ViewAxis::Right],
+        }
+    }
+
     /// Axes that `axis` and `axis-line` apply to.
     fn axis_styles(self, style: &mut ChartStyle) -> Vec<&mut AxisStyle> {
         match self {
@@ -1702,19 +1869,19 @@ impl AxesSelector {
 ///
 /// Each item is `all`, `x`, `left`, `right` or `y`; duplicates are allowed
 /// because applying the same value twice is idempotent.
-fn parse_axes_targets(value: &str) -> Result<Vec<AxesSelector>, CommandError> {
+fn parse_axes_targets(command: &str, value: &str) -> Result<Vec<AxesSelector>, CommandError> {
     let tokens = split_list(value);
     if tokens.is_empty() {
-        return Err(CommandError::execution(
-            "chart: axes= needs at least one of all, x, left, right or y",
-        ));
+        return Err(CommandError::execution(format!(
+            "{command}: axes= needs at least one of all, x, left, right or y"
+        )));
     }
     tokens
         .iter()
         .map(|token| {
             AxesSelector::from_token(token).ok_or_else(|| {
                 CommandError::execution(format!(
-                    "chart: unknown axes `{token}`; expected all, x, left, right or y"
+                    "{command}: unknown axes `{token}`; expected all, x, left, right or y"
                 ))
             })
         })
@@ -1827,6 +1994,42 @@ fn label_option(command: &Command) -> Option<String> {
     command.options.get("label").cloned()
 }
 
+/// Rejects any option key not in `allowed`.
+fn ensure_options(command: &Command, allowed: &[&str]) -> Result<(), CommandError> {
+    for key in command.options.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(CommandError::execution(format!(
+                "{}: unknown option `{key}`",
+                command.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Parses the optional `axis=` option into exactly one axis.
+fn axis_option(command: &Command) -> Result<Option<ViewAxis>, CommandError> {
+    command
+        .options
+        .get("axis")
+        .map(|value| parse_single_axis(&command.name, value))
+        .transpose()
+}
+
+/// One axis id: `x`, `left` or `right`; a comma list is rejected.
+fn parse_single_axis(command: &str, value: &str) -> Result<ViewAxis, CommandError> {
+    if value.contains(',') {
+        return Err(CommandError::execution(format!(
+            "{command}: axis= takes exactly one axis, got `{value}`"
+        )));
+    }
+    ViewAxis::from_token(value).ok_or_else(|| {
+        CommandError::execution(format!(
+            "{command}: unknown axis `{value}`; expected x, left or right"
+        ))
+    })
+}
+
 /// Breathing room from the data bounds to the plot edges, per side.
 const FIT_PADDING: f64 = 0.03;
 
@@ -1837,24 +2040,27 @@ fn dataset_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
+/// Expands a degenerate range and adds breathing room, per axis.
+fn fit_range(range: (f64, f64)) -> (f64, f64) {
+    let (mut min, mut max) = range;
+    if min == max {
+        min -= 0.5;
+        max += 0.5;
+    }
+    let pad = (max - min) * FIT_PADDING;
+    (min - pad, max + pad)
+}
+
 /// Expands a degenerate data range and adds breathing room on all four sides.
 fn fitted(range: Viewport) -> Viewport {
-    let mut fitted = range;
-    if fitted.x_min == fitted.x_max {
-        fitted.x_min -= 0.5;
-        fitted.x_max += 0.5;
+    let (x_min, x_max) = fit_range((range.x_min, range.x_max));
+    let (y_min, y_max) = fit_range((range.y_min, range.y_max));
+    Viewport {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
     }
-    if fitted.y_min == fitted.y_max {
-        fitted.y_min -= 0.5;
-        fitted.y_max += 0.5;
-    }
-    let x_pad = (fitted.x_max - fitted.x_min) * FIT_PADDING;
-    let y_pad = (fitted.y_max - fitted.y_min) * FIT_PADDING;
-    fitted.x_min -= x_pad;
-    fitted.x_max += x_pad;
-    fitted.y_min -= y_pad;
-    fitted.y_max += y_pad;
-    fitted
 }
 
 #[cfg(test)]
@@ -2008,60 +2214,212 @@ mod tests {
         assert!((state.viewport().x_max - 22.5).abs() < 1e-9);
         assert_eq!(state.viewport().y_min, -3.0);
         assert_eq!(state.viewport().y_max, -2.0);
-        assert!(!state.y_auto(), "a Y pan pins the value axes");
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
 
-        state.execute("reset")?;
+        state.execute("fit")?;
         assert_eq!(state.viewport(), Viewport::default());
-        assert!(state.y_auto(), "reset restores auto Y");
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
         Ok(())
     }
 
     #[test]
-    fn reset_fits_the_drawn_presentation() -> TestResult {
-        let mut bars = open_chart_dataset("reset-bars", "x,a\n0,10\n1,20\n", "a")?;
+    fn fit_fits_the_drawn_presentation() -> TestResult {
+        let mut bars = open_chart_dataset("fit-bars", "x,a\n0,10\n1,20\n", "a")?;
         bars.execute("chart mark=bars base=100")?;
         let expected = bars
             .data()
             .and_then(Dataset::display_bounds)
             .ok_or("bars bounds")?;
         assert_eq!((expected.y_min, expected.y_max), (10.0, 100.0));
-        bars.execute("reset")?;
+        bars.execute("fit")?;
         assert_eq!(bars.viewport(), fitted(expected));
 
         let mut histogram =
-            open_chart_dataset("reset-histogram", "x,a\n0,10\n1,20\n2,30\n3,40\n", "a")?;
+            open_chart_dataset("fit-histogram", "x,a\n0,10\n1,20\n2,30\n3,40\n", "a")?;
         histogram.execute("chart mark=histogram bins=2")?;
         let expected = histogram
             .data()
             .and_then(Dataset::display_bounds)
             .ok_or("histogram bounds")?;
         assert_eq!((expected.y_min, expected.y_max), (0.0, 2.0));
-        histogram.execute("reset")?;
+        histogram.execute("fit")?;
         assert_eq!(histogram.viewport(), fitted(expected));
 
-        let mut stacked = open_chart_dataset("reset-stack", "x,a,b\n0,10,5\n1,20,15\n", "a,b")?;
+        let mut stacked = open_chart_dataset("fit-stack", "x,a,b\n0,10,5\n1,20,15\n", "a,b")?;
         stacked.execute("chart series=1,2 mark=bars stack=total")?;
         let expected = stacked
             .data()
             .and_then(Dataset::display_bounds)
             .ok_or("stack bounds")?;
         assert_eq!((expected.y_min, expected.y_max), (0.0, 35.0));
-        stacked.execute("reset")?;
+        stacked.execute("fit")?;
         assert_eq!(stacked.viewport(), fitted(expected));
         Ok(())
     }
 
     #[test]
-    fn reset_ignores_hidden_series() -> TestResult {
-        let mut state = open_chart_dataset("reset-hidden", "x,a,b\n0,1,-1000\n1,2,1000\n", "a,b")?;
+    fn fit_ignores_hidden_series() -> TestResult {
+        let mut state = open_chart_dataset("fit-hidden", "x,a,b\n0,1,-1000\n1,2,1000\n", "a,b")?;
         state.execute("chart series=b visible=false")?;
         let expected = state
             .data()
             .and_then(Dataset::display_bounds)
             .ok_or("bounds")?;
         assert_eq!((expected.y_min, expected.y_max), (1.0, 2.0));
-        state.execute("reset")?;
+        state.execute("fit")?;
         assert_eq!(state.viewport(), fitted(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn fit_axes_selector_marks_only_listed_axes_auto() -> TestResult {
+        let mut state = open_chart_dataset("fit-selector", "x,a,b\n0,1,10\n1,2,20\n", "a,b")?;
+        state.execute("range 1 2")?;
+        state.execute("range 100 200 axis=left")?;
+        state.execute("range 300 400 axis=right")?;
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+
+        let output = state.execute("fit axes=left,right")?;
+        assert!(output.effects.viewport_dirty);
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+        assert!((state.axis_view(ViewAxis::Right).min - 0.43).abs() < 1e-9);
+        assert!((state.axis_view(ViewAxis::Right).max - 20.57).abs() < 1e-9);
+
+        state.execute("fit")?;
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+        Ok(())
+    }
+
+    #[test]
+    fn range_zoom_and_pan_switch_only_the_target_axis_to_manual() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("range 0 10 axis=right")?;
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+
+        state.execute("zoom 2 axis=left")?;
+        assert!((state.axis_view(ViewAxis::Left).min - 0.25).abs() < 1e-9);
+        assert!((state.axis_view(ViewAxis::Left).max - 0.75).abs() < 1e-9);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Manual);
+        // The earlier manual right range is untouched.
+        assert_eq!(state.axis_view(ViewAxis::Right).min, 0.0);
+        assert_eq!(state.axis_view(ViewAxis::Right).max, 10.0);
+
+        state.execute("range 4 8")?;
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        Ok(())
+    }
+
+    #[test]
+    fn view_switches_one_mode_without_changing_the_range() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("range 2 8")?;
+        let output = state.execute("view axis=x mode=auto")?;
+        assert!(output.effects.viewport_dirty);
+        let view = state.axis_view(ViewAxis::X);
+        assert_eq!(view.mode, ViewMode::Auto);
+        assert_eq!((view.min, view.max), (2.0, 8.0));
+
+        state.execute("view axis=x mode=manual")?;
+        let view = state.axis_view(ViewAxis::X);
+        assert_eq!(view.mode, ViewMode::Manual);
+        assert_eq!((view.min, view.max), (2.0, 8.0));
+        assert!(state.execute("view axis=x").is_err());
+        assert!(state.execute("view axis=x mode=sideways").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pan_x_does_not_change_a_y_mode() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("pan 5")?;
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+
+        state.execute("pan 5 2 axis=left")?;
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+        Ok(())
+    }
+
+    #[test]
+    fn axis_selectors_validate_arity_and_names() -> TestResult {
+        let mut state = open_chart_dataset("axis-arity", "x,a\n0,1\n1,2\n", "a")?;
+        assert!(state.execute("fit axes=left,right").is_ok());
+        assert!(state.execute("range 0 10 axis=right").is_ok());
+        assert!(state.execute("zoom 2 axis=left").is_ok());
+        assert!(state.execute("pan 1 2 axis=left").is_ok());
+
+        // Either `axis=` or `axes=`, never both.
+        assert!(state.execute("fit axis=x axes=left").is_err());
+        assert!(state.execute("range 0 1 axis=x axes=left").is_err());
+        // Unknown axes are rejected by every selector.
+        assert!(state.execute("range 0 1 axis=top").is_err());
+        assert!(state.execute("fit axes=top").is_err());
+        assert!(state.execute("view axis=bottom mode=auto").is_err());
+        // `axis=` is a single id, never a comma list.
+        assert!(state.execute("zoom 2 axis=left,right").is_err());
+        // A pan with `axis=` needs a `dy`.
+        assert!(state.execute("pan 1 axis=right").is_err());
+        assert!(state.execute("pan 1 2 axis=x").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn annotation_axis_selects_the_value_axis() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("hline 2")?;
+        state.execute("hline 3 axis=left")?;
+        state.execute("vline 1 axis=x")?;
+        state.execute("zone 4 5 axis=x")?;
+        assert_eq!(
+            state.annotations(),
+            [
+                Annotation::HorizontalLine {
+                    y: 2.0,
+                    axis: YAxis::Right,
+                    label: None,
+                },
+                Annotation::HorizontalLine {
+                    y: 3.0,
+                    axis: YAxis::Left,
+                    label: None,
+                },
+                Annotation::VerticalLine {
+                    x: Anchor::Continuous(1.0),
+                    label: None,
+                },
+                Annotation::Zone {
+                    x1: Anchor::Continuous(4.0),
+                    x2: Anchor::Continuous(5.0),
+                    label: None,
+                },
+            ]
+        );
+        assert!(state.execute("hline 1 axis=x").is_err());
+        assert!(state.execute("vline 1 axis=left").is_err());
+        assert!(state.execute("zone 1 2 axis=right").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn status_reports_per_axis_modes() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("range 1 2")?;
+        let output = state.execute("status")?;
+        assert!(output.message.contains("view: x manual"));
+        assert!(output.message.contains("left auto"));
+        assert!(output.message.contains("right auto"));
         Ok(())
     }
 
@@ -2080,6 +2438,7 @@ mod tests {
                 },
                 Annotation::HorizontalLine {
                     y: 2.0,
+                    axis: YAxis::Right,
                     label: None,
                 },
                 Annotation::Zone {
@@ -2159,7 +2518,7 @@ mod tests {
         assert_eq!(state.viewport_revision(), 3);
         state.execute("pan 1")?;
         assert_eq!(state.viewport_revision(), 4);
-        state.execute("reset")?;
+        state.execute("fit")?;
         assert_eq!(state.viewport_revision(), 5);
 
         let generation = state.generation();
@@ -2336,7 +2695,9 @@ mod tests {
                 y_max: 2.0,
             }
         );
-        assert!(!state.y_auto(), "a session restores an explicit Y range");
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
         assert_eq!(
             state.annotations(),
             [Annotation::VerticalLine {
@@ -2416,20 +2777,21 @@ mod tests {
         let range = output
             .message
             .lines()
-            .find(|line| line.trim_start().starts_with("range <x_min>"))
+            .find(|line| line.trim_start().starts_with("range <min>"))
             .ok_or("missing range row")?;
         let zoom = output
             .message
             .lines()
             .find(|line| line.trim_start().starts_with("zoom <factor>"))
             .ok_or("missing zoom row")?;
-        assert_eq!(
-            range.find("Set the visible"),
-            zoom.find("Zoom the horizontal")
-        );
+        assert_eq!(range.find("Set the visible"), zoom.find("Zoom one axis"));
 
         let output = state.execute("help zoom")?;
-        assert!(output.message.starts_with("zoom <factor>\n  Zoom"));
+        assert!(
+            output
+                .message
+                .starts_with("zoom <factor> [axis=<id>]\n  Zoom one axis")
+        );
         assert!(output.message.contains("aliases: z"));
         assert!(output.message.contains("category: Viewport & Navigation"));
         Ok(())
@@ -3453,7 +3815,7 @@ mod tests {
         let catalog = state.execute("help")?;
         assert!(catalog.message.contains("\n\nChart & Series\n"));
         assert!(catalog.message.contains("chart [axes=<selector>]"));
-        assert_eq!(CATALOG.len(), 19);
+        assert_eq!(CATALOG.len(), 20);
         Ok(())
     }
 

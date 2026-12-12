@@ -16,8 +16,9 @@ use ferrochart_plot::{
     PlotOptions, RuleId, RuleLabelPlace, RuleOptions,
 };
 use vvv_core::{
-    Anchor, Annotation, AxisKind, AxisStyle, ChartStyle, Color, Dataset, KeyKind, LineStyle,
-    MarkKind, NamedSeries, Presentation, SERIES_PALETTE, Series, Viewport, YAxis,
+    Anchor, Annotation, AxisKind, AxisStyle, AxisView, ChartStyle, Color, Dataset, KeyKind,
+    LineStyle, MarkKind, NamedSeries, Presentation, SERIES_PALETTE, Series, ViewMode, ViewState,
+    Viewport, YAxis,
 };
 
 /// A `Plot` reused across frames with data rebuilt only on a new dataset.
@@ -35,7 +36,7 @@ pub struct PlotView {
     /// Core viewport revision already applied to the plot.
     applied_revision: Option<u64>,
     /// Core viewport matching the last applied or read-back live view.
-    synced_view: Option<Viewport>,
+    synced_view: Option<ViewState>,
     /// `(annotations generation, data generation)` of the installed rules.
     annotations_revision: Option<(u64, u64)>,
     /// Core timestamps are Unix seconds; `Plot` date axes expect UTC ms.
@@ -270,8 +271,11 @@ impl PlotView {
                 label: label.clone(),
                 ..style
             }),
-            Annotation::HorizontalLine { y, label } => Some(RuleOptions {
-                axis: AxisId::Right,
+            Annotation::HorizontalLine { y, axis, label } => Some(RuleOptions {
+                axis: match axis {
+                    YAxis::Left => AxisId::Left,
+                    YAxis::Right => AxisId::Right,
+                },
                 value: *y,
                 label: label.clone(),
                 ..style
@@ -301,14 +305,14 @@ impl PlotView {
 
     /// Applies the core desired viewport once per `revision`.
     ///
-    /// Returns whether the plot view was moved. Commands bump the core
-    /// revision; interactive pan/zoom bumps only the plot's live view.
+    /// Kept for callers that only carry X and the right value axis: X and the
+    /// right axis become manual and the left axis stays automatic.
     ///
     /// # Errors
     ///
     /// A [`ferrochart_core::Error`] if the viewport is not finite and increasing.
     pub fn apply_core_view(&mut self, viewport: Viewport, revision: u64) -> Result<bool, Error> {
-        self.apply_core_view_auto_y(viewport, revision, false)
+        self.apply_core_view_state(ViewState::from_viewport_manual(viewport), revision)
     }
 
     /// Applies the core X view and either fixes the right Y range or lets both
@@ -323,27 +327,54 @@ impl PlotView {
         revision: u64,
         y_auto: bool,
     ) -> Result<bool, Error> {
+        let view = if y_auto {
+            ViewState {
+                x: AxisView::manual(viewport.x_min, viewport.x_max),
+                left: AxisView::auto(),
+                right: AxisView {
+                    mode: ViewMode::Auto,
+                    min: viewport.y_min,
+                    max: viewport.y_max,
+                },
+            }
+        } else {
+            ViewState::from_viewport_manual(viewport)
+        };
+        self.apply_core_view_state(view, revision)
+    }
+
+    /// Applies per-axis modes and ranges once per `revision`.
+    ///
+    /// Every axis returns to its configured range (automatic axes follow the
+    /// drawn data), then each manual axis is pinned with [`Plot::set_view`].
+    /// An automatic X axis is never pinned.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if a manual range is not finite and
+    /// increasing.
+    pub fn apply_core_view_state(&mut self, view: ViewState, revision: u64) -> Result<bool, Error> {
         if self.applied_revision == Some(revision) {
             return Ok(false);
         }
-        if y_auto {
-            self.plot.fit();
-            // The fit event belongs to this command, not to the user.
-            for event in self.plot.drain_events() {
-                let _ = event;
+        self.plot.fit();
+        // The fit event belongs to this command, not to the user.
+        for event in self.plot.drain_events() {
+            let _ = event;
+        }
+        for (id, axis, scale) in [
+            (AxisId::X, view.x, self.x_scale),
+            (AxisId::Left, view.left, 1.0),
+            (AxisId::Right, view.right, 1.0),
+        ] {
+            if axis.mode == ViewMode::Manual {
+                self.plot.set_view(id, axis.min * scale, axis.max * scale)?;
             }
         }
-        self.plot.set_view(
-            AxisId::X,
-            viewport.x_min * self.x_scale,
-            viewport.x_max * self.x_scale,
-        )?;
-        if !y_auto {
-            self.plot
-                .set_view(AxisId::Right, viewport.y_min, viewport.y_max)?;
-        }
         self.applied_revision = Some(revision);
-        self.synced_view = if y_auto { None } else { Some(viewport) };
+        // Automatic ranges settle during the next frame; the first read-back
+        // after rendering sees them.
+        self.synced_view = Some(self.live_view_state());
         Ok(true)
     }
 
@@ -353,33 +384,53 @@ impl PlotView {
         self.plot.axis_auto(AxisId::Right)
     }
 
-    /// The live viewport, translated from `Plot` units back to core units.
+    /// The live per-axis view, translated from `Plot` units back to core units.
     #[must_use]
-    pub fn live_view(&self) -> Viewport {
-        let (x_min, x_max) = self.plot.view(AxisId::X);
-        let (y_min, y_max) = self.plot.view(AxisId::Right);
-        Viewport {
-            x_min: x_min / self.x_scale,
-            x_max: x_max / self.x_scale,
-            y_min,
-            y_max,
+    pub fn live_view_state(&self) -> ViewState {
+        let view = |id, scale: f64| {
+            let (min, max) = self.plot.view(id);
+            AxisView {
+                mode: if self.plot.axis_auto(id) {
+                    ViewMode::Auto
+                } else {
+                    ViewMode::Manual
+                },
+                min: min / scale,
+                max: max / scale,
+            }
+        };
+        ViewState {
+            x: view(AxisId::X, self.x_scale),
+            left: view(AxisId::Left, 1.0),
+            right: view(AxisId::Right, 1.0),
         }
     }
 
-    /// Returns the live viewport when it differs from the last synced one.
+    /// The live viewport, translated from `Plot` units back to core units.
+    #[must_use]
+    pub fn live_view(&self) -> Viewport {
+        self.live_view_state().viewport()
+    }
+
+    /// Returns the live per-axis view when it differs from the last synced one.
     ///
     /// The UI writes the returned value into the core without bumping the
     /// desired-viewport revision, so it is not applied back to the plot.
-    pub fn take_engine_view(&mut self) -> Option<Viewport> {
+    pub fn take_engine_view_state(&mut self) -> Option<ViewState> {
         if self.marks.is_empty() {
             return None;
         }
-        let live = self.live_view();
+        let live = self.live_view_state();
         if self.synced_view == Some(live) {
             return None;
         }
         self.synced_view = Some(live);
         Some(live)
+    }
+
+    /// Returns the live X/right viewport when it differs from the last sync.
+    pub fn take_engine_view(&mut self) -> Option<Viewport> {
+        self.take_engine_view_state().map(ViewState::viewport)
     }
 
     /// Forwards a host event to the plot.
@@ -966,6 +1017,79 @@ mod tests {
     }
 
     #[test]
+    fn applies_auto_x_and_y_axes() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        assert!(view.apply_core_view_state(ViewState::default(), 1)?);
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        assert!(view.plot().axis_auto(AxisId::X));
+        assert!(view.plot().axis_auto(AxisId::Left));
+        assert!(view.plot().axis_auto(AxisId::Right));
+        // An automatic X is handed to the data, never pinned by the host.
+        let (x_min, x_max) = view.plot().view(AxisId::X);
+        assert!(x_max > x_min);
+        Ok(())
+    }
+
+    #[test]
+    fn applies_manual_ranges_per_axis() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let mut left = NamedSeries::new("left", numeric_series());
+        left.presentation.y_axis = YAxis::Left;
+        let mut right = NamedSeries::new("right", numeric_series());
+        right.presentation.y_axis = YAxis::Right;
+        let data = Dataset::new("test", vec![left, right]);
+
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        let state = ViewState {
+            x: AxisView::manual(10.0, 20.0),
+            left: AxisView::manual(-4.0, 4.0),
+            right: AxisView::manual(0.0, 100.0),
+        };
+        assert!(view.apply_core_view_state(state, 1)?);
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        assert!(!view.plot().axis_auto(AxisId::X));
+        assert!(!view.plot().axis_auto(AxisId::Left));
+        assert!(!view.plot().axis_auto(AxisId::Right));
+        assert_eq!(view.plot().view(AxisId::X), (10.0, 20.0));
+        assert_eq!(view.plot().view(AxisId::Left), (-4.0, 4.0));
+        assert_eq!(view.plot().view(AxisId::Right), (0.0, 100.0));
+        Ok(())
+    }
+
+    #[test]
+    fn manual_x_does_not_pin_an_auto_y() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        let state = ViewState {
+            x: AxisView::manual(10.0, 20.0),
+            left: AxisView::auto(),
+            right: AxisView::auto(),
+        };
+        view.apply_core_view_state(state, 1)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+        assert_eq!(view.plot().view(AxisId::X), (10.0, 20.0));
+        assert!(!view.plot().axis_auto(AxisId::X));
+        assert!(view.plot().axis_auto(AxisId::Left));
+        assert!(view.plot().axis_auto(AxisId::Right));
+        Ok(())
+    }
+
+    #[test]
     fn manual_y_stays_fixed_across_presentation_changes() -> TestResult {
         use ferrochart_core::testing::MonoMeasurer;
 
@@ -1489,6 +1613,7 @@ mod tests {
             },
             Annotation::HorizontalLine {
                 y: 2.0,
+                axis: YAxis::Right,
                 label: None,
             },
             Annotation::Zone {
@@ -1552,6 +1677,7 @@ mod tests {
         let rule = view
             .rule_for(&Annotation::HorizontalLine {
                 y: 1.0,
+                axis: YAxis::Right,
                 label: Some("entry".to_string()),
             })
             .expect("horizontal rule");
@@ -1578,6 +1704,7 @@ mod tests {
             },
             Annotation::HorizontalLine {
                 y: 0.5,
+                axis: YAxis::Right,
                 label: Some("hline".to_string()),
             },
             Annotation::Zone {

@@ -129,6 +129,209 @@ impl fmt::Display for Anchor {
     }
 }
 
+/// Whether an axis follows its drawn data or keeps a fixed visible range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    /// Follow the drawn data (vendor `AxisRange::Auto`).
+    Auto,
+    /// Keep a fixed visible range.
+    Manual,
+}
+
+impl ViewMode {
+    /// Stable token used by `status` and session files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+        }
+    }
+
+    /// Parses the stable token produced by [`ViewMode::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "auto" => Some(Self::Auto),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ViewMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One axis' visible range and auto/manual mode.
+///
+/// `range` is kept even while the axis is automatic: `fit` and `open` fill it
+/// from the drawn data, and `view mode=manual` keeps the current visible range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AxisView {
+    /// Whether the axis follows its data or a fixed range.
+    pub mode: ViewMode,
+    /// Visible range start in domain coordinates.
+    pub min: f64,
+    /// Visible range end in domain coordinates.
+    pub max: f64,
+}
+
+impl AxisView {
+    /// An automatic axis with the default `[0, 1]` range.
+    #[must_use]
+    pub const fn auto() -> Self {
+        Self {
+            mode: ViewMode::Auto,
+            min: 0.0,
+            max: 1.0,
+        }
+    }
+
+    /// A manual axis pinned to `[min, max]`.
+    #[must_use]
+    pub const fn manual(min: f64, max: f64) -> Self {
+        Self {
+            mode: ViewMode::Manual,
+            min,
+            max,
+        }
+    }
+
+    /// Whether the axis follows its data.
+    #[must_use]
+    pub const fn is_auto(self) -> bool {
+        matches!(self.mode, ViewMode::Auto)
+    }
+}
+
+/// Axis identifier used by single-axis commands (`axis=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewAxis {
+    /// Horizontal X axis.
+    X,
+    /// Left value axis.
+    Left,
+    /// Right value axis.
+    Right,
+}
+
+impl ViewAxis {
+    /// Stable token used by the command parser and session files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    /// Parses the stable token produced by [`ViewAxis::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token.to_ascii_lowercase().as_str() {
+            "x" => Some(Self::X),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ViewAxis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Per-axis view state for X, left Y and right Y.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewState {
+    /// Horizontal axis.
+    pub x: AxisView,
+    /// Left value axis.
+    pub left: AxisView,
+    /// Right value axis.
+    pub right: AxisView,
+}
+
+impl Default for ViewState {
+    fn default() -> Self {
+        Self {
+            x: AxisView::auto(),
+            left: AxisView::auto(),
+            right: AxisView::auto(),
+        }
+    }
+}
+
+impl ViewState {
+    /// The logical viewport: X plus the right (primary) value axis.
+    #[must_use]
+    pub const fn viewport(self) -> Viewport {
+        Viewport {
+            x_min: self.x.min,
+            x_max: self.x.max,
+            y_min: self.right.min,
+            y_max: self.right.max,
+        }
+    }
+
+    /// One axis' view.
+    #[must_use]
+    pub const fn axis(self, axis: ViewAxis) -> AxisView {
+        match axis {
+            ViewAxis::X => self.x,
+            ViewAxis::Left => self.left,
+            ViewAxis::Right => self.right,
+        }
+    }
+
+    /// Mutable access to one axis' view.
+    pub fn axis_mut(&mut self, axis: ViewAxis) -> &mut AxisView {
+        match axis {
+            ViewAxis::X => &mut self.x,
+            ViewAxis::Left => &mut self.left,
+            ViewAxis::Right => &mut self.right,
+        }
+    }
+
+    /// All axes with explicit ranges and their stored modes.
+    #[must_use]
+    pub const fn auto_from_viewport(viewport: Viewport) -> Self {
+        Self {
+            x: AxisView {
+                mode: ViewMode::Auto,
+                min: viewport.x_min,
+                max: viewport.x_max,
+            },
+            left: AxisView {
+                mode: ViewMode::Auto,
+                min: viewport.y_min,
+                max: viewport.y_max,
+            },
+            right: AxisView {
+                mode: ViewMode::Auto,
+                min: viewport.y_min,
+                max: viewport.y_max,
+            },
+        }
+    }
+
+    /// X and right pinned to `viewport`, left left automatic (old sessions).
+    #[must_use]
+    pub fn from_viewport_manual(viewport: Viewport) -> Self {
+        Self {
+            x: AxisView::manual(viewport.x_min, viewport.x_max),
+            left: AxisView::auto(),
+            right: AxisView::manual(viewport.y_min, viewport.y_max),
+        }
+    }
+}
+
 /// Logical 2D viewport in domain coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
@@ -365,10 +568,12 @@ pub enum Annotation {
         /// Optional label.
         label: Option<String>,
     },
-    /// Horizontal marker line at domain coordinate `y`.
+    /// Horizontal marker line at domain coordinate `y` on a value axis.
     HorizontalLine {
         /// Domain Y coordinate.
         y: f64,
+        /// Value axis the line is measured against.
+        axis: crate::YAxis,
         /// Optional label.
         label: Option<String>,
     },
@@ -397,8 +602,7 @@ pub struct CoreState {
     pub(crate) chart_style: ChartStyle,
     pub(crate) table: TableData,
     pub(crate) columns: TableColumns,
-    pub(crate) viewport: Viewport,
-    pub(crate) y_auto: bool,
+    pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
@@ -422,8 +626,7 @@ impl Default for CoreState {
             chart_style: ChartStyle::default(),
             table: TableData::default(),
             columns: TableColumns::default(),
-            viewport: Viewport::default(),
-            y_auto: true,
+            view: ViewState::default(),
             annotations: Vec::new(),
             generation: 0,
             data_generation: 0,
@@ -561,18 +764,30 @@ impl CoreState {
         self.series().map(Series::domain_key)
     }
 
-    /// The current logical viewport.
+    /// The current logical viewport (X plus the right value axis).
     ///
     /// This is the desired/persisted viewport. Interactive pan/zoom updates it
-    /// through [`record_engine_viewport`](Self::record_engine_viewport) without
-    /// bumping [`viewport_revision`](Self::viewport_revision).
+    /// through [`record_engine_view_state`](Self::record_engine_view_state)
+    /// without bumping [`viewport_revision`](Self::viewport_revision).
     #[must_use]
     pub fn viewport(&self) -> Viewport {
-        self.viewport
+        self.view.viewport()
+    }
+
+    /// Per-axis modes and ranges for X, left and right.
+    #[must_use]
+    pub fn view_state(&self) -> ViewState {
+        self.view
+    }
+
+    /// One axis' mode and range.
+    #[must_use]
+    pub fn axis_view(&self, axis: ViewAxis) -> AxisView {
+        self.view.axis(axis)
     }
 
     /// Monotonic counter bumped only when a command changes the desired
-    /// viewport (`open`, `range`, `zoom`, `pan`, `reset`, session load).
+    /// viewport (`open`, `range`, `zoom`, `pan`, `fit`, session load).
     ///
     /// The UI applies the core viewport to the plot once per revision; engine
     /// pan/zoom does not bump it.
@@ -583,21 +798,24 @@ impl CoreState {
 
     /// Stores the live viewport reported by the chart engine.
     ///
+    /// Only X and the right value axis are carried by a [`Viewport`]; the
+    /// modes are left untouched.
+    ///
     /// Deliberately does not bump `viewport_revision` (no echo back into the
     /// plot) or `generation` (the texture already shows this view).
     pub fn record_engine_viewport(&mut self, viewport: Viewport) {
-        self.viewport = viewport;
+        self.view.x.min = viewport.x_min;
+        self.view.x.max = viewport.x_max;
+        self.view.right.min = viewport.y_min;
+        self.view.right.max = viewport.y_max;
     }
 
-    /// Whether the value axes follow their drawn data instead of a fixed Y.
-    #[must_use]
-    pub fn y_auto(&self) -> bool {
-        self.y_auto
-    }
-
-    /// Mirrors the engine's right-axis auto/manual state into the core.
-    pub fn set_y_auto(&mut self, auto: bool) {
-        self.y_auto = auto;
+    /// Mirrors the chart engine's per-axis modes and ranges into the core.
+    ///
+    /// Deliberately does not bump `viewport_revision` (no echo back into the
+    /// plot) or `generation` (the texture already shows this view).
+    pub fn record_engine_view_state(&mut self, view: ViewState) {
+        self.view = view;
     }
 
     /// Monotonic counter bumped after every successfully executed command.
@@ -909,12 +1127,12 @@ mod tests {
         });
         let anchors = state.annotations().to_vec();
 
-        state.viewport = Viewport {
+        state.view = crate::ViewState::from_viewport_manual(Viewport {
             x_min: 4.0,
             x_max: 7.0,
             y_min: 0.0,
             y_max: 3.0,
-        };
+        });
         if let Some(named) = state.data.as_mut().and_then(|data| data.series.first_mut()) {
             named
                 .series

@@ -8,7 +8,7 @@
 //! their base, histograms use bin counts, and stacked marks use running sums.
 
 use crate::histogram;
-use crate::{Dataset, MarkKind, Viewport};
+use crate::{Dataset, MarkKind, Viewport, YAxis};
 
 /// How a mark contributes to the value extent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,13 +41,28 @@ struct Entry<'a> {
 impl Dataset {
     /// Bounds of the visible series as drawn, or `None` without visible data.
     ///
-    /// This is the range `reset` fits: bars and areas grow from their base,
+    /// This is the range `fit` uses: bars and areas grow from their base,
     /// a histogram plots bin counts on Y, and stacked bars/areas use the
-    /// running sums the renderer draws.
+    /// running sums the renderer draws. Both value axes are merged.
     #[must_use]
     pub fn display_bounds(&self) -> Option<Viewport> {
-        let mut x: Option<(f64, f64)> = None;
-        let mut entries = Vec::new();
+        let (x_min, x_max) = self.display_x_bounds()?;
+        let (y_min, y_max) = merge(
+            self.display_y_bounds(YAxis::Left),
+            self.display_y_bounds(YAxis::Right),
+        )?;
+        Some(Viewport {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+        })
+    }
+
+    /// X extent of the visible series as drawn, or `None` without visible data.
+    #[must_use]
+    pub fn display_x_bounds(&self) -> Option<(f64, f64)> {
+        let mut x = None;
         for named in self
             .series
             .iter()
@@ -56,6 +71,19 @@ impl Dataset {
             if let Some(bounds) = named.series.bounds() {
                 x = merge(x, Some((bounds.x_min, bounds.x_max)));
             }
+        }
+        x
+    }
+
+    /// Y extent of the visible series assigned to `axis`, as drawn.
+    #[must_use]
+    pub fn display_y_bounds(&self, axis: YAxis) -> Option<(f64, f64)> {
+        let mut entries = Vec::new();
+        for named in self
+            .series
+            .iter()
+            .filter(|named| named.presentation.visible && named.presentation.y_axis == axis)
+        {
             let class = Class::of(named.presentation.mark);
             let values = match named.presentation.mark {
                 MarkKind::Histogram => {
@@ -76,49 +104,45 @@ impl Dataset {
                     .filter(|_| class != Class::Point),
             });
         }
-
-        let mut y: Option<(f64, f64)> = None;
-        for entry in entries.iter().filter(|entry| entry.stack.is_none()) {
-            let mut extent = finite_extent(&entry.values);
-            match entry.class {
-                Class::Point => {}
-                Class::Area if !entry.values.is_empty() => {
-                    extent = merge(extent, entry.base.map(|base| (base, base)));
-                }
-                Class::Bars if extent.is_some() => {
-                    extent = merge(extent, entry.base.map(|base| (base, base)));
-                }
-                Class::Area | Class::Bars => {}
-            }
-            y = merge(y, extent);
-        }
-
-        let mut groups: Vec<(Class, &str, Vec<usize>)> = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            let Some(stack) = entry.stack else {
-                continue;
-            };
-            match groups
-                .iter_mut()
-                .find(|(class, name, _)| *class == entry.class && *name == stack)
-            {
-                Some((_, _, members)) => members.push(index),
-                None => groups.push((entry.class, stack, vec![index])),
-            }
-        }
-        for (class, _, members) in groups {
-            y = merge(y, Some(stack_extent(&entries, &members, class)));
-        }
-
-        let (x_min, x_max) = x?;
-        let (y_min, y_max) = y?;
-        Some(Viewport {
-            x_min,
-            x_max,
-            y_min,
-            y_max,
-        })
+        y_extent(&entries)
     }
+}
+
+/// Y extent of the non-stacked entries plus every stack group.
+fn y_extent(entries: &[Entry<'_>]) -> Option<(f64, f64)> {
+    let mut y: Option<(f64, f64)> = None;
+    for entry in entries.iter().filter(|entry| entry.stack.is_none()) {
+        let mut extent = finite_extent(&entry.values);
+        match entry.class {
+            Class::Point => {}
+            Class::Area if !entry.values.is_empty() => {
+                extent = merge(extent, entry.base.map(|base| (base, base)));
+            }
+            Class::Bars if extent.is_some() => {
+                extent = merge(extent, entry.base.map(|base| (base, base)));
+            }
+            Class::Area | Class::Bars => {}
+        }
+        y = merge(y, extent);
+    }
+
+    let mut groups: Vec<(Class, &str, Vec<usize>)> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(stack) = entry.stack else {
+            continue;
+        };
+        match groups
+            .iter_mut()
+            .find(|(class, name, _)| *class == entry.class && *name == stack)
+        {
+            Some((_, _, members)) => members.push(index),
+            None => groups.push((entry.class, stack, vec![index])),
+        }
+    }
+    for (class, _, members) in groups {
+        y = merge(y, Some(stack_extent(entries, &members, class)));
+    }
+    y
 }
 
 /// Running-sum extent of one stack group, including zero like the renderer.

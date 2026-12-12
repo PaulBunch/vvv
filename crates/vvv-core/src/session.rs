@@ -9,10 +9,13 @@
 //! ```text
 //! vvv-session 1
 //! viewport <x_min> <x_max> <y_min> <y_max>
+//! axis <x|left|right> <auto|manual> <min> <max>
 //! vline <anchor> label=<text>
-//! hline <y> label=<text>
+//! hline <y> axis=<left|right> label=<text>
 //! zone <anchor> <anchor> label=<text>
 //! ```
+//!
+//! Older sessions carry only `viewport`; their axes load as manual ranges.
 //!
 //! Text fields are percent-encoded for whitespace, `%` and control
 //! characters, so labels and category keys may contain spaces or newlines.
@@ -21,7 +24,9 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{Anchor, Annotation, CoreState, Viewport};
+use crate::{
+    Anchor, Annotation, AxisView, CoreState, ViewAxis, ViewMode, ViewState, Viewport, YAxis,
+};
 
 const HEADER: &str = "vvv-session 1";
 
@@ -64,11 +69,20 @@ pub fn save(state: &CoreState, path: &Path) -> Result<(), SessionError> {
     let mut text = String::new();
     text.push_str(HEADER);
     text.push('\n');
-    let viewport = state.viewport;
+    let view = state.view_state();
+    let viewport = view.viewport();
     text.push_str(&format!(
         "viewport {} {} {} {}\n",
         viewport.x_min, viewport.x_max, viewport.y_min, viewport.y_max
     ));
+    for (name, axis) in [("x", view.x), ("left", view.left), ("right", view.right)] {
+        text.push_str(&format!(
+            "axis {name} {} {} {}\n",
+            axis.mode.as_str(),
+            axis.min,
+            axis.max
+        ));
+    }
     for annotation in &state.annotations {
         match annotation {
             Annotation::VerticalLine { x, label } => text.push_str(&format!(
@@ -76,9 +90,11 @@ pub fn save(state: &CoreState, path: &Path) -> Result<(), SessionError> {
                 encode(&x.to_token()),
                 encode_option(label)
             )),
-            Annotation::HorizontalLine { y, label } => {
-                text.push_str(&format!("hline {y} label={}\n", encode_option(label)))
-            }
+            Annotation::HorizontalLine { y, axis, label } => text.push_str(&format!(
+                "hline {y} axis={} label={}\n",
+                axis.as_str(),
+                encode_option(label)
+            )),
             Annotation::Zone { x1, x2, label } => text.push_str(&format!(
                 "zone {} {} label={}\n",
                 encode(&x1.to_token()),
@@ -111,6 +127,7 @@ pub fn load(state: &mut CoreState, path: &Path) -> Result<(), SessionError> {
 
     let mut version_seen = false;
     let mut viewport = None;
+    let mut axis_views: [Option<AxisView>; 3] = [None, None, None];
     let mut annotations = Vec::new();
 
     for (index, raw) in text.lines().enumerate() {
@@ -135,6 +152,31 @@ pub fn load(state: &mut CoreState, path: &Path) -> Result<(), SessionError> {
                     return Err(parse_error(line, "duplicate viewport"));
                 }
             }
+            Some("axis") => {
+                let id = fields
+                    .next()
+                    .ok_or_else(|| parse_error(line, "missing axis id"))?;
+                let axis = ViewAxis::from_token(id)
+                    .ok_or_else(|| parse_error(line, format!("unknown axis `{id}`")))?;
+                let mode_raw = fields
+                    .next()
+                    .ok_or_else(|| parse_error(line, "missing axis mode"))?;
+                let mode = ViewMode::from_token(mode_raw)
+                    .ok_or_else(|| parse_error(line, format!("unknown axis mode `{mode_raw}`")))?;
+                let min = parse_number(fields.next(), line, "axis min")?;
+                let max = parse_number(fields.next(), line, "axis max")?;
+                ensure_end(&mut fields, line)?;
+                if min >= max {
+                    return Err(parse_error(line, "axis bounds must increase"));
+                }
+                let slot = axis_slot(axis);
+                if axis_views[slot]
+                    .replace(AxisView { mode, min, max })
+                    .is_some()
+                {
+                    return Err(parse_error(line, "duplicate axis record"));
+                }
+            }
             Some("vline") => {
                 let x = parse_anchor(fields.next(), line)?;
                 let label = parse_label(fields.next(), line)?;
@@ -143,9 +185,20 @@ pub fn load(state: &mut CoreState, path: &Path) -> Result<(), SessionError> {
             }
             Some("hline") => {
                 let y = parse_number(fields.next(), line, "y")?;
-                let label = parse_label(fields.next(), line)?;
+                let field = fields.next();
+                let (axis, label_field) = match field {
+                    Some(token) if token.starts_with("axis=") => {
+                        let raw = token.strip_prefix("axis=").unwrap_or(token);
+                        let axis = YAxis::from_token(raw).ok_or_else(|| {
+                            parse_error(line, format!("invalid hline axis `{raw}`"))
+                        })?;
+                        (axis, fields.next())
+                    }
+                    other => (YAxis::Right, other),
+                };
+                let label = parse_label(label_field, line)?;
                 ensure_end(&mut fields, line)?;
-                annotations.push(Annotation::HorizontalLine { y, label });
+                annotations.push(Annotation::HorizontalLine { y, axis, label });
             }
             Some("zone") => {
                 let x1 = parse_anchor(fields.next(), line)?;
@@ -166,11 +219,33 @@ pub fn load(state: &mut CoreState, path: &Path) -> Result<(), SessionError> {
     }
     let viewport = viewport.ok_or_else(|| parse_error(1, "missing viewport record"))?;
 
-    state.viewport = viewport;
+    // Old sessions only carry `viewport`; new ones add explicit per-axis
+    // records. Missing axis records fall back to that viewport.
+    let mut view = ViewState::from_viewport_manual(viewport);
+    if let Some(x) = axis_views[0] {
+        view.x = x;
+    }
+    if let Some(left) = axis_views[1] {
+        view.left = left;
+    }
+    if let Some(right) = axis_views[2] {
+        view.right = right;
+    }
+
+    state.view = view;
     state.annotations = annotations;
     state.viewport_revision = state.viewport_revision.wrapping_add(1);
     state.annotations_generation = state.annotations_generation.wrapping_add(1);
     Ok(())
+}
+
+/// Slot in the per-axis record array: X, Left, Right.
+const fn axis_slot(axis: ViewAxis) -> usize {
+    match axis {
+        ViewAxis::X => 0,
+        ViewAxis::Left => 1,
+        ViewAxis::Right => 2,
+    }
 }
 
 fn parse_viewport(
@@ -323,6 +398,53 @@ mod tests {
         assert_eq!(loaded.viewport(), expected_viewport);
         assert!(loaded.annotations_generation() > 0);
         assert!(loaded.viewport_revision() > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn round_trips_per_axis_modes_and_ranges() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute("range 1 5")?;
+        state.execute("view axis=x mode=auto")?;
+        state.execute("range 10 20 axis=left")?;
+        state.execute("range 30 40 axis=right")?;
+        state.execute("view axis=right mode=auto")?;
+        state.execute("hline 3 axis=left label=left")?;
+
+        let path = temp_path("axes");
+        save(&state, &path)?;
+
+        let mut loaded = CoreState::new();
+        load(&mut loaded, &path)?;
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.view_state(), state.view_state());
+        assert_eq!(loaded.annotations(), state.annotations());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_an_old_session_without_axis_records() -> TestResult {
+        let path = temp_path("old");
+        fs::write(
+            &path,
+            "vvv-session 1\nviewport 1 9 -2 2\nhline 3 label=old\n",
+        )?;
+        let mut state = CoreState::new();
+        load(&mut state, &path)?;
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+        assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+        assert_eq!(
+            state.annotations(),
+            [Annotation::HorizontalLine {
+                y: 3.0,
+                axis: YAxis::Right,
+                label: Some("old".to_string()),
+            }]
+        );
         Ok(())
     }
 
