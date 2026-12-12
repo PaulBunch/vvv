@@ -312,3 +312,52 @@ For Stage 1 Task 4 (_Unified command surface_), keep the scope tight:
 - Wire CLI argument and `--stdin` batch execution in `vvv-app` with headless integration tests; bare `vvv` alone launches the GUI.
 - Provide the prompt state/filtering helper (or minimal `egui` command-bar widget) in `vvv-ui` backed by the `vvv-core` catalog, without building full side panels yet.
 - File I/O in `open` / `save` may use lightweight state/stub hooks if Stage 1 Task 6 (CSV loader) is not yet implemented, keeping the command signatures stable.
+
+## 7. Approved Command-Model Decisions (Next Implementation)
+
+These decisions are approved for the next command-surface step. The catalog above still reflects the current build until that step lands; in particular, the current `reset` auto-fit becomes `fit`.
+
+### 7.1 Axis selectors
+
+Axes are first-class targets, but the verb stays short. Two selectors encode intent and arity:
+
+| Selector              | Arity       | Used by        | Meaning                                             |
+| :-------------------- | :---------- | :------------- | :-------------------------------------------------- |
+| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `view`, `vline`, `hline`, `zone` | The single axis the value or coordinate belongs to. |
+| `axes=<id>[,<id>...]` | one or more | `chart`, `fit` | Apply the same setting to every listed axis.        |
+
+Rules:
+
+- A command accepts either `axis=` or `axes=`, never both.
+- `axis=` rejects a comma list; `axes=` accepts a comma-separated list.
+- `chart` keeps `axes=`; `fit` uses `axes=`; single-value view and annotation commands use `axis=`.
+- Defaults preserve current behavior: X commands target the bottom X axis, Y commands target the right Y axis.
+- Axis identifiers start with `x`, `left`, `right`; future axes extend the same namespace (`top`, `left2`, …).
+
+```text
+chart axes=x,right grid=false
+fit axes=left,right
+range 0 10 axis=right
+hline 1.25 axis=left
+vline 42 axis=x
+```
+
+### 7.2 View commands
+
+- `fit [axes=...]` auto-fits the selected axes (default: all). It never asks for confirmation.
+- `range`, `zoom` and `pan` set the targeted axis to manual. `pan` by X never changes a Y mode.
+- `view axis=<id> mode=auto|manual` switches one axis explicitly without changing its current range. Switching to manual keeps the current visible range; switching to auto hands the axis back to the data.
+- A port of view modes is per axis, persisted with the viewport in sessions, and reported by `status`.
+- `auto` currently means the vendor `AxisRange::Auto` over all visible data. Fitting Y to only the data inside the current X viewport is a separate future mode (`auto-window`, see [ROADMAP.md](../ROADMAP.md)).
+
+### 7.3 Destructive commands and `reset`
+
+- `reset` is reserved for a hard settings reset and is **not** an alias of `fit`. It is a separate future task, not part of Stage 2.
+- The hard reset keeps the dataset and parsing profile, resets presentation, chart style, viewport and table UI to the profile/defaults, and clears annotations only with explicit opt-in.
+- Destructive commands use a shared `confirm=true` policy:
+  - interactive GUI: show a confirmation dialog when the key is omitted;
+  - interactive TTY CLI: ask before running;
+  - headless/script/agent input: fail with an actionable hint to rerun with `confirm=true` instead of blocking on a prompt.
+- `confirm=true` is an explicit opt-in, not a replacement for validation; a rejected command still changes nothing.
+
+Implementation status: the catalog still names the current auto-fit command `reset` and has no `axis=` selectors. The `fit`/`axis`/`axes`/`view` model described here is the target for the next command-surface step.
