@@ -227,21 +227,39 @@ Depends on: 2.2.
 - Reuse the same `vvv-core` dataset/session model as line charts; no separate candlestick dataset type in the UI.
 - Tests: OHLC validation (low/high bounds, ascending time), render frame non-empty, volume series attached to the candle series.
 
-Check (2026-12-12): `open ohlc=<four cols> volume=<col>` parses OHLCV into `OhlcBars`, validating low/high bounds and ascending time under `on-error` (`abort`/`ignore`), and saved profiles round-trip the OHLC mapping. `ChartView` draws candles and the attached volume through `ferrochart-core::Chart` (no first-party glyph) with one `Chart` per `ChartRenderer`, created once and updated only on a dataset change. `ChartRenderer` switches Plot/Chart on `Dataset::has_bars`; X navigation and read-back work, Y is auto, while `chart`, value-axis `range`/`zoom`/`pan`/`view` and annotations are rejected with descriptive errors. A narrow vendor patch makes `WgpuRenderer::invalidate_cache` handle engine switches. New core/parser/commands/chart/UI/CLI tests; `check`, `test`, `clippy` and `fmt` green.
+Check (2026-12-12): `open ohlc=<four cols> volume=<col>` parses OHLCV into `OhlcBars`, validating low/high bounds and ascending time under `on-error` (`abort`/`ignore`), and saved profiles round-trip the OHLC mapping. `ChartView` draws candles and the attached volume through `ferrochart-core::Chart` (no first-party glyph) with one `Chart` per `ChartRenderer`, created once and updated only on a dataset change. `ChartRenderer` switches Plot/Chart on `Dataset::has_bars`; X navigation and read-back work, Y is auto, while `chart`, value-axis `range`/`zoom`/`pan`/`view` and annotations are rejected with descriptive errors. A narrow vendor patch makes `WgpuRenderer::invalidate_cache` handle engine switches. New core/parser/commands/chart/UI/CLI tests; `check`, `test`, `clippy` and `fmt` green. The OHLC command guards are lifted by 2.7.1.
 
 Acceptance: a CSV with OHLC columns renders candles and volume without first-party glyph code.
 
-## 2.7 Multiple series, panels, multiple Y axes and sync
+## 2.7 Chart/Plot parity, multiple series, panels and axes
 
-Depends on: 2.3, 2.5.
+Depends on: 2.2, 2.3, 2.5, 2.6.
 
-- Multiple marks on one `Plot` with independent left/right axes; per-series visibility is driven through the command surface from 2.5.4 (no separate legend/settings widget in 0.1.0; the legend is task 2.20).
-- Panels (chart-internal, not egui panels): `Chart` panes for financial views; for generic plots, several `Plot` instances synchronized by `PlotEvent::ViewChanged` in `vvv-chart`.
-- Provide a clear rule for which axis drives the sync and what happens with different ranges.
-- Tests: two plots stay aligned after pan/zoom; independent Y scales; no feedback loop when copying view ranges.
+The user should not be able to tell which engine draws the view. 2.7.1 closes the UX gap for OHLC; 2.7.2 covers multiple series, panes, axes and synchronized views. Both are part of 0.1.0. `Plot` already supports left/right value axes through `chart ... y-axis=`; a per-axis linear transform (`y-scale=k*y+b`) is a later follow-up, not part of 2.7.
+
+### 2.7.1 Chart/Plot parity on OHLC
+
+Goal: every interaction and command that works for a line view has an explicit, equivalent behavior on the OHLC view, or a documented limitation; no accepted-but-ignored command.
+
+- Annotations: render the core `Annotation` model on the `Chart` with a first-party `LayerPlugin` overlay in logical coordinates, not vendor drawings. Keep `vline`/`hline`/`zone` + `label` visuals aligned with `Plot`; remove the OHLC guards in `command_vline`/`hline`/`zone` and the early return in `ChartRenderer::apply_annotations`. Core remains the single source of truth; the overlay does not participate in the engine's drawing undo/selection.
+- Presentation: apply `Presentation` to the Chart (`color`, `down_color`, `line_width`, `line_style`, where meaningful for candles) and `ChartStyle` to `Appearance` (`price_axis`, `time_axis`, `grid`). `chart` must no longer reject every key on OHLC. Decide the two vendor gaps explicitly: series `visible` (`SeriesOptions` has no field; remove/re-add or a narrow vendor field) and independent `axis-line` (Chart has no equivalent; narrow patch or a documented limitation).
+- Value axes: apply and read back the supported price scale through `Chart::price_scale`; `range`/`zoom`/`pan`/`view` stop being rejected on the right axis. The vendor exposes only the right scale; a left value axis on OHLC is either vendor work or a documented 0.1.0 limitation.
+- Cursor: the pre-release crosshair task defines `off`/`follow`/`snap`; both engines must honor it (Chart has `CrosshairMode`, Plot needs the narrow patch).
+- Tests: the annotation overlay draws and survives pan/zoom/prepend; command parity; presentation changes repaint without reloading data; Y read-back; no command is accepted but ignored.
+- Acceptance: on OHLC, the same annotation, presentation, cursor and value-axis controls work as on Plot, or the limitation is explicit in `docs/commands.md` and the release notes.
+
+### 2.7.2 Multiple series, panes, axes and synchronized views
+
+Goal: more than one series/panel/view, with the two kinds of "panels" kept distinct.
+
+- Multiple marks on one `Plot` with independent left/right axes; per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 2.20).
+- Chart-internal panes (volume, indicators): `Chart::add_pane` + `add_series`; one shared time scale, no `SyncGroup` inside one `Chart`; pane heights and per-pane price scales.
+- Separate synchronized views: several `Plot` instances via `PlotEvent::ViewChanged`, or several `Chart` instances via `SyncGroup`. Define which axis drives the sync and what happens with different ranges; avoid feedback loops.
+- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up, not part of 2.7.
+- Tests: two synchronized views stay aligned after pan/zoom; independent Y scales; no feedback loop; the volume pane shares X but has its own price scale; multiple marks on one Plot.
 - Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100)).
 
-Acceptance: at least two synchronized views of the same dataset pan/zoom together without drift.
+Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7.1 acceptance also applies.
 
 ## Cursor/crosshair mode (pre-release)
 
@@ -256,21 +274,21 @@ Acceptance: the crosshair does not appear unless the user enables it; the snappi
 
 ## Milestone 0.1.0 — first public release
 
-Cut the first public release after 2.7 (plus the crosshair mode), before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7 and the crosshair mode.
+Cut the first public release after 2.7.1 and 2.7.2 (plus the crosshair mode), before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7 and the crosshair mode.
 
 **In 0.1.0**
 
-- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation (configured via commands), candlesticks with volume, and multiple series/panels/Y axes.
+- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation (configured via commands), candlesticks with volume, Chart/Plot parity for OHLC, and multiple series/panels/Y axes.
 - Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, and session save/restore.
 
 **Not in 0.1.0** (post-release): data composition (2.8), columnar cache (2.9), screenshot-overlay (2.10), image export (2.11), the Stage 2 test/documentation sweep (2.12), command-bar/status polish (2.13), the theme system (2.14), the chart settings GUI panel (2.19), the chart legend (2.20), and UI panels/tabs (Stage 3 session model).
 
 **Release checklist**
 
-- [ ] Scope: 2.1–2.7 acceptance criteria pass; no release-blocking bugs remain.
-- [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, open multiple series/panes, annotate, then save and restore a session; repeat the supported paths through the headless CLI.
+- [ ] Scope: 2.1–2.7 acceptance criteria pass, including 2.7.1 parity and 2.7.2 series/panes/sync; no release-blocking bugs remain.
+- [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, annotate on both line and OHLC views, open multiple series/panes, then save and restore a session; repeat the supported paths through the headless CLI.
 - [ ] Version/tag: workspace version `0.1.0` (already set), `vvv --version` reports it, `Cargo.lock` is committed, and an annotated `v0.1.0` tag is created on `main`.
-- [ ] Release notes: user-facing summary, known limitations and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.
+- [ ] Release notes: user-facing summary, known limitations (including any deferred Chart capability such as a left value axis or independent `axis-line`) and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.
 - [ ] Docs: update `README.md`, `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`; keep `ROADMAP.md` and this file in sync.
 - [ ] CI (currently absent): add a GitHub Actions workflow on Linux with `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and a release build; cache Cargo; keep GPU tests on the CPU fallback where no adapter is available.
 - [ ] Binary packaging: build `vvv-app`, attach archives (`.tar.gz` on Linux/macOS, `.zip` on Windows) with SHA-256 checksums to the GitHub Release.
