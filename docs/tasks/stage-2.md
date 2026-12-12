@@ -140,13 +140,13 @@ Acceptance (whole 2.4): a user can inspect and filter the parsed data without le
 
 Depends on: 2.3.
 
-Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, 2.5.4 (command surface) depends on 2.5.1 and 2.5.2 (plus 2.5.3 for axis-line options), and 2.5.5 (histogram) depends on 2.5.2. The chart settings GUI panel is not part of 0.1.0; it moves to 2.19 (after 0.1.0).
+Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, and 2.5.4 (command surface) depends on 2.5.1 and 2.5.2 (plus 2.5.3 for axis-line options). 2.5.5 (histogram mark) is superseded: the mark was removed, and derived counts/distribution are planned after 0.1.0 (see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100)). The chart settings GUI panel is not part of 0.1.0; it moves to 2.19 (after 0.1.0).
 
 ### 2.5.1 Core: per-series presentation model
 
 Goal: turn "how a series is drawn" into a first-party property with defaults in the shared style tokens; no duplicated "chart mode" state.
 
-- Add `crates/vvv-core/src/presentation.rs`: `Presentation { mark: MarkKind, color: Option<Color>, line_width: f32, line_style: LineStyle, y_axis: YAxis, log: bool, stack: Option<String>, visible: bool }`; first-party `MarkKind { Line, Scatter, Bars, Histogram }`, `LineStyle { Solid, Dashed, Dotted }`, `YAxis { Left, Right }`, and a small first-party `Color` (RGB, not the vendor `Rgba`).
+- Add `crates/vvv-core/src/presentation.rs`: `Presentation { mark: MarkKind, color: Option<Color>, line_width: f32, line_style: LineStyle, y_axis: YAxis, log: bool, stack: Option<String>, visible: bool }`; first-party `MarkKind { Line, Area, Scatter, Bars }`, `LineStyle { Solid, Dashed, Dotted }`, `YAxis { Left, Right }`, and a small first-party `Color` (RGB, not the vendor `Rgba`).
 - Attach `presentation: Presentation` to `NamedSeries` with a `Default` that draws from the `theme` series colors (a const default builder, not per-series boilerplate). `Dataset`/chart stay untouched this session.
 - Tests: defaults; stable tokens for the enums; `log` flag round-trips (non-positive rejection is 2.5.2).
 
@@ -160,7 +160,7 @@ Goal: render each series with its declared mark and visual properties.
 - Switching mark kind must preserve data and anchors: marks stay reused by index and data is set once per revision (keep that invariant). Stacking/overlay extents come from the engine's `stack`/`base_value`.
 - Tests: kind switch preserves data/anchors; color/width/dash/y-axis applied; log rejects non-positive values; stack vs overlay extents.
 
-Check (2026-12-10): `PlotView::set_data` maps each series' `Presentation` to the vendor mark kind and `MarkOptions` (`color`, `line_width`, `line_style`, `y_axis`, `stack`, `visible`), reusing a mark while the kind is unchanged and replacing it at the same index when the kind switches (the vendor has no kind setter). The default color stays positional (`resolved_color` treats `SERIES_PALETTE[0]` as unset), so multi-series defaults keep the per-index palette. `log` selects `AxisOptions::log()` per side and rejects non-positive visible values with `Error::InvalidArgument` before touching the plot; stack names map to stable per-dataset ids. `Histogram` maps to bars until 2.5.5 adds binning, and `Presentation::default` now uses the right axis (the plot's primary/viewport axis). 4 new tests; workspace tests, clippy and fmt green.
+Check (2026-12-10): `PlotView::set_data` maps each series' `Presentation` to the vendor mark kind and `MarkOptions` (`color`, `line_width`, `line_style`, `y_axis`, `stack`, `visible`), reusing a mark while the kind is unchanged and replacing it at the same index when the kind switches (the vendor has no kind setter). The default color stays positional (`resolved_color` treats `SERIES_PALETTE[0]` as unset), so multi-series defaults keep the per-index palette. `log` selects `AxisOptions::log()` per side and rejects non-positive visible values with `Error::InvalidArgument` before touching the plot; stack names map to stable per-dataset ids, and `Presentation::default` now uses the right axis (the plot's primary/viewport axis). 4 new tests; workspace tests, clippy and fmt green.
 
 ### 2.5.3 Vendored patch: axis-line visibility
 
@@ -200,7 +200,9 @@ Acceptance (2.5.4): axis/grid/line visibility and per-series presentation can be
 
 Check (2026-12-11): `chart` (alias `c`) is in `CATALOG` and §3, with no positionals and separate chart/series scopes. `ChartStyle` and each series' `Presentation` live in `CoreState`/`NamedSeries`; `set_chart_style` and `set_series_presentation` bump `presentation_revision` (a successful `open` does too). The vendor patch makes `line_visible` independent of `visible`, so `axis=false` + `axis-line=true` draws a line without labels. `PlotView::set_data_styled` and `ChartRenderer::prepare_plot` compare `(data_revision, presentation_revision)`, re-applying axis and mark options once; a presentation-only change does not rebuild `MarkData`, and a mark-kind switch replaces the mark at the same index. `update_chart` passes both revisions and `ChartStyle`, so grid and mark commands repaint without reloading the dataset. The `SERIES_PALETTE[0]` color sentinel is gone (`None` means palette by index). Command tests cover tri-state keys, addressing, omitted `series=`, atomic validation, log conflicts, the alias and help; chart tests cover axis flags, auto grids, color fallback and revisioning; UI tests cover grid and mark repaints. `chart axes=<all|x|left|right|y>` scopes the chart-level keys per axis: `ChartStyle` now holds one `AxisStyle` per side (`x`, `left`, `right`), `axis`/`axis-line` target the selected axes while `grid` maps any Y selector to the shared horizontal grid, and `axes=` requires at least one chart-level key with `top`/`bottom` rejected until multi-X (§2.15). Comma-separated `axes=` and `series=` lists apply one key set to each listed target, rejecting unknown or empty items before mutation. Workspace tests, clippy and fmt green.
 
-### 2.5.5 Histogram mark
+### 2.5.5 Histogram mark (superseded)
+
+**Superseded (2026-12-12):** the `histogram` mark was removed from the core, chart and command layers (including `Presentation.bins`, the `bins=` key and `vvv-chart::derived`). It is not part of 0.1.0. Derived counts and the distribution view are re-planned after 0.1.0 — see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100) and [ROADMAP.md](../../ROADMAP.md). The task text and checks below are kept as history only.
 
 Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot::compute`.
 
@@ -210,11 +212,11 @@ Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot
 - Rebuild derived data when the dataset changes, when `bins` changes, and when the core `MarkKind` switches `Bars` ↔ `Histogram` (both map to vendor `Bars`, so the vendor kind alone is not enough).
 - Tests: bin edges/counts for a known sample; bin count respected; empty series → empty mark; a `bins` change rebuilds on a presentation-only revision.
 
-Check (2026-12-12): `Presentation.bins` (default `20`, `1..=1_000_000`) and `Presentation.band` (default `None`) round-trip through serde; `chart bins=<n>` and `chart band=<0..=1>` validate before any mutation alongside the other series keys. `vvv-chart::derived::histogram` uses the first-party `vvv_core::histogram` with the vendor `Bins::Count` semantics (a parity test compares both), scales bin centers by `x_scale` and returns `MarkData::xy(centers, counts)`; empty and constant series follow the vendor result. `PlotView` keeps a parallel `Vec<MarkKind>` so it can tell `Bars` from `Histogram` even though both map to vendor `Bars`, and rebuilds derived data on a new dataset, a core mark switch, or a presentation-only revision while the core mark is `Histogram`. `MarkOptions.band` is `1.0` for a histogram without an explicit `band`, otherwise the explicit value or the vendor default. 5 chart tests cover bin centers/counts, `bins` changes without new data, an empty series, bars ↔ histogram switching and band defaults; command tests cover parsing, persistence and atomic rejection of `bins=0`, `bins=1000001`, `bins=abc`, `band=0` and `band=1.5`; workspace tests, clippy and fmt green.
+Historical check (2026-12-12; the implementation was later removed): `Presentation.bins` (default `20`, `1..=1_000_000`) and `Presentation.band` (default `None`) round-trip through serde; `chart bins=<n>` and `chart band=<0..=1>` validate before any mutation alongside the other series keys. `vvv-chart::derived::histogram` uses the first-party `vvv_core::histogram` with the vendor `Bins::Count` semantics (a parity test compares both), scales bin centers by `x_scale` and returns `MarkData::xy(centers, counts)`; empty and constant series follow the vendor result. `PlotView` keeps a parallel `Vec<MarkKind>` so it can tell `Bars` from `Histogram` even though both map to vendor `Bars`, and rebuilds derived data on a new dataset, a core mark switch, or a presentation-only revision while the core mark is `Histogram`. `MarkOptions.band` is `1.0` for a histogram without an explicit `band`, otherwise the explicit value or the vendor default. 5 chart tests cover bin centers/counts, `bins` changes without new data, an empty series, bars ↔ histogram switching and band defaults; command tests cover parsing, persistence and atomic rejection of `bins=0`, `bins=1000001`, `bins=abc`, `band=0` and `band=1.5`; workspace tests, clippy and fmt green.
 
-Follow-up (2026-12-12): `Dataset::display_bounds` fits the core/headless `fit` to the drawn presentation instead of raw Y: it excludes hidden series, includes `base` for bars/area, uses histogram counts and stack running sums, and matches the vendor auto-range edge cases (empty values, positive/negative bar stacks). The same core histogram backs both the rendered data and the bounds, so `fit` cannot drift from the bars on screen. In the GUI both value axes use the vendor `AxisRange::Auto` and `Plot::fit`, so moving a series between left and right refits each axis independently; `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual, so panning by X never changes a Y mode. `view axis=<id> mode=<auto|manual>` switches one axis explicitly, and the modes round-trip through sessions. 6 core tests, 2 command tests and 2 chart tests cover the range computation, `fit` and the auto/manual split; workspace tests, clippy and fmt green.
+Follow-up (2026-12-12): `Dataset::display_bounds` fits the core/headless `fit` to the drawn presentation instead of raw Y: it excludes hidden series, includes `base` for bars/area, uses stack running sums, and matches the vendor auto-range edge cases (empty values, positive/negative bar stacks). In the GUI both value axes use the vendor `AxisRange::Auto` and `Plot::fit`, so moving a series between left and right refits each axis independently; `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual, so panning by X never changes a Y mode. `view axis=<id> mode=<auto|manual>` switches one axis explicitly, and the modes round-trip through sessions. 6 core tests, 2 command tests and 2 chart tests cover the range computation, `fit` and the auto/manual split; workspace tests, clippy and fmt green.
 
-Acceptance (whole 2.5): the same series can be presented in the supported forms without reloading or losing annotations, and presentation, axis and grid are reachable from the unified command surface (a GUI panel is not part of 2.5 acceptance).
+Acceptance (whole 2.5): the same series can be presented in the supported forms (line, area, scatter, bars) without reloading or losing annotations, and presentation, axis and grid are reachable from the unified command surface (a GUI panel is not part of 2.5 acceptance).
 
 ## 2.6 Candlestick and volume rendering
 
@@ -235,6 +237,7 @@ Depends on: 2.3, 2.5.
 - Panels (chart-internal, not egui panels): `Chart` panes for financial views; for generic plots, several `Plot` instances synchronized by `PlotEvent::ViewChanged` in `vvv-chart`.
 - Provide a clear rule for which axis drives the sync and what happens with different ranges.
 - Tests: two plots stay aligned after pan/zoom; independent Y scales; no feedback loop when copying view ranges.
+- Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100)).
 
 Acceptance: at least two synchronized views of the same dataset pan/zoom together without drift.
 
@@ -244,7 +247,7 @@ Acceptance: at least two synchronized views of the same dataset pan/zoom togethe
 - Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
 - Reuse the vendor crosshair toggle/style where it suffices; otherwise add a narrow `ferrochart-plot` patch.
 - Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch. Cursor mode shares the same chart-level command style as 2.5.4; implementing it is not part of 2.5.4.
-- Hit-testing and snapping must follow the **drawn** position, not the raw series values: stacked bars/areas/histograms report the running-sum layer the pointer is on (and which series that layer belongs to), and `base`/future `y_scale` offsets shift the snap target accordingly. The vendor currently reports the raw value for stacked bars, so fix this in the chart layer or with a narrow hit-test patch before wiring cursor snapping.
+- Hit-testing and snapping must follow the **drawn** position, not the raw series values: stacked bars/areas report the running-sum layer the pointer is on (and which series that layer belongs to), and `base`/future `y_scale` offsets shift the snap target accordingly. The vendor currently reports the raw value for stacked bars, so fix this in the chart layer or with a narrow hit-test patch before wiring cursor snapping.
 - Tests: default off, each mode renders, the choice persists.
 
 Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
@@ -360,6 +363,7 @@ Acceptance: switching theme updates the shell and chart from one source; no hard
 Depends on: 2.3.
 
 - Assign different X columns to different Y series within one table (continuous-numeric / continuous-datetime / `xy`); keep the shared-X fast path for the common case.
+- Follow-up (post-0.1.0): a derived `counts` overlay may target a non-default X column once this lands; several counts layers on one plot are allowed only when their `AxisKind` is compatible. See [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100); depends on counts v1 (shared X) and this task.
 - Vendor prerequisite for per-axis X selectors: `ferrochart_plot::AxisId` currently exposes only `X`, `Left` and `Right`, with one horizontal axis. If distinct X columns need visible top/bottom axes, first extend the vendored `Plot` with a second horizontal axis (new `AxisId`, layout, hit-testing, grid/axis options); then extend `chart axes=` with `top`/`bottom` (decide what is meant by `x`: whether it remains the primary horizontal axis, or if it refers to both the bottom and top axes—by analogy with `y`) and map each series' X to its axis. Do not emulate extra X axes on a time axis.
 - Tests: two Y series reading X from different columns; mixed numeric/datetime X.
 
@@ -397,7 +401,7 @@ Acceptance: semantically invalid X is surfaced to the user, not silently coerced
 Depends on: 2.5.4 command surface; benefits from 2.7 (multi-view) and optionally 2.14 (theme).
 
 - Goal: an `egui` panel that **only** drives the existing commands/core API (toggles and fields map to the same `key=value` operations), for axis/grid and per-series presentation.
-- Prerequisite on the same track: per-series border width/style for bars and dot marks. Add a narrow `ferrochart-plot` patch (`MarkOptions` border fields → `IconInst` for points, a drawn outline for bars). Fill opacity stays a single `fill-alpha` across area/bars/histogram/scatter, and the border color derives from the series color (an independent border color is optional and deferred). Surface the new keys through 2.5.4 and the panel.
+- Prerequisite on the same track: per-series border width/style for bars and dot marks. Add a narrow `ferrochart-plot` patch (`MarkOptions` border fields → `IconInst` for points, a drawn outline for bars). Fill opacity stays a single `fill-alpha` across area/bars/scatter, and the border color derives from the series color (an independent border color is optional and deferred). Surface the new keys through 2.5.4 and the panel.
 - Do not add parallel business logic in the widget: it reads state from core and writes through the command/core path used by 2.5.4.
 - Tests: every control has a command equivalent; the panel can be absent while headless/scripts still configure the chart.
 
@@ -412,3 +416,26 @@ Depends on: 2.7 (multi-series) and 2.5.4 (command surface); benefits from 2.14 (
 - Tests: the legend lists visible series with resolved colors; toggling visibility updates the chart and is reproducible through the command; hidden series disappear from both legend and plot.
 
 Acceptance: series can be identified and toggled from the chart, and every legend/visibility action has a command equivalent.
+
+## Derived counts and distribution view (post-0.1.0)
+
+Plan only: no counts or histogram view is implemented now. `mark=histogram` was removed on 2026-12-12 and is not promised for 0.1.0. This plan replaces the old 2.5.5 series mark.
+
+**Contract**
+
+- **A. Overlay counts:** `counts [series=<ref[,ref...]>] [x=<col>] [bins=<n>] [band=<0..=1>] [y-axis=<left|right>] [color=] [visible=<bool>]` draws derived bars over one X source without changing any series `mark`. Derived layers live outside `Dataset.series` (not in the data table and not targeted by `chart series=`).
+  - `series=` bins the X of the selected sources; layers are deduplicated by `(source_x, bins[, band])` (same bins reuse one layer, different bins stay distinct). `x=<col>` targets an explicit X column once 2.15 lands. Without a selector it is allowed only when exactly one X source is visible; otherwise it errors and lists the sources.
+  - `bins` is the equal-interval count (default 20), `band` defaults to 1.0 so bins touch. `counts visible=false` removes all layers; `counts series=… visible=false` hides one.
+  - Counts may share a value axis with series: default to the left axis when it is free (so the main right axis does not rescale), otherwise the source series' axis; `y-axis=` overrides. `fit`/auto-range include the counts on their axis.
+- **B. Distribution view:** `histogram <column> [bins=<n>]` opens a separate view where X is the column's values and Y is the counts; the source XY view and its series are untouched. The actionable task lives in the ROADMAP Stage 3 list (after Panels and tabs UI).
+
+**Stages**
+
+1. **Now (done 2026-12-12):** `mark=histogram`, the `bins=` key, `Presentation.bins` and `vvv-chart::derived` are removed; no histogram feature is promised in 0.1.0.
+2. **After 0.1.0 — counts v1 on shared X.** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface) and 2.7 (multi-series axes). Resolved sequencing: the 0.1.0 gate stays 2.7 + cursor, so counts starts after the release, not before the cursor.
+3. **With/after 2.15 — counts per X source.** Allow several counts layers for different X columns on one plot only when their `AxisKind` is compatible and the columns are deliberately overlaid on one domain; mixing timestamp and numeric X stays rejected. Depends on: counts v1 and 2.15.
+4. **After Stage 3 (Panels and tabs UI) — distribution view.** `histogram <column> [bins=<n>]` as a separate view (X = values, Y = counts) without touching the source XY view; tracked in the ROADMAP Stage 3 list. Depends on: Stage 3 panels/tabs/views and the counts binning.
+
+The Stage 3 "Histogram binning strategies" task applies to these derived layers, not to a series mark.
+
+**Tests (when implemented):** one layer per distinct X source; dedupe by `(source_x, bins[, band])` (different `bins` stay distinct); per-layer visibility; the left-if-free Y default and `y-axis=` override; `fit` includes the counts; derived layers are absent from the data table and from `chart series=`; invalid selectors/values reject before mutation.

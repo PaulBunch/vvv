@@ -61,7 +61,7 @@ Separate from the axis type, each series defines _how_ it is drawn:
 
 - line, markers, line with markers
 - area fill under line
-- bars (including binned distribution histograms)
+- bars (derived counts and a separate distribution view are planned, see [ROADMAP.md](../ROADMAP.md))
 - OHLC / candlesticks; volume as a linked series on the same or a separate panel
 
 Styling (color, stroke width, opacity, stacking of multiple series) is a series property, not separate "chart types" in a menu.
@@ -76,7 +76,7 @@ The focus is on immediate research tasks (series, distributions, market data), n
 | --------- | ------------------------------------------------- | ------------------------------------------------ |
 | **1**     | Line / markers / area on a Cartesian plane        | Math, time-series, and log data                  |
 | **1**     | Scatter (X–Y)                                     | Statistical relationships, arbitrary 2D datasets |
-| **1**     | Bars and distribution histograms                  | Frequencies, bins, category comparisons          |
+| **1**     | Bars (derived counts and distribution views are follow-ups) | Frequencies, bins, category comparisons |
 | **2**     | OHLC / candlesticks and volume                    | Market special case on the same infrastructure   |
 | **3**     | Multiple series, panel sync, log-scale            | Research ergonomics without changing the model   |
 | **later** | Polar, stacked presentation charts, niche presets | Only when real demand appears                    |
@@ -92,7 +92,7 @@ Stage 1 must already rest on the explicit axis model (`continuous`, `discrete`, 
 ### Statistics and Analysis
 
 1. Compute and visualize basic summary statistics (normalization, means, deviations, distributions, period segmentation) without manual calculation in external spreadsheets.
-2. Histograms and other distribution views.
+2. Derived counts and other distribution views.
 3. Extensible metrics (eventually via optional scripts).
 
 ### Trading System Verification
