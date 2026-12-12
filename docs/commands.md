@@ -217,7 +217,7 @@ Series-level options:
 | `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.      |
 | `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.   |
 | `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.           |
-| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                     |
+| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30` area, `1.0` others | Opacity of fills: `area`, `bars`, `histogram`, `scatter`; ignored by `line`. |
 | `base`       | finite number                                  | `0`         | Base line `area`/`bars`/unstacked `histogram` grow from; ignored when stacked and by `line`/`scatter`. |
 | `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.      |
 | `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                           |
@@ -235,7 +235,7 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 
 `histogram` bins the series' X values, not Y: it splits the X range into `bins` equal intervals and plots one bar per interval at the bin center, with the count of points as its height. The counts use the series' value axis, so `y-axis`, `log`, `stack` and `base` apply as for `bars`; pan, zoom and annotations stay on the shared X axis. `bins` and `band` are stored on every series but only affect `histogram` and `bars`; an invalid `bins` or `band` rejects the whole command before any state changes.
 
-`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`), with the fill opacity set by `fill-alpha` (default `0.30`, mirroring binjr's area default). `base` also sets where `bars` start; it is ignored by `line` and `scatter`. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border color/width is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
+`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`). `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.30` (mirroring binjr), while `bars`, `histogram` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
 
 ```text
 chart grid=false axis-line=false

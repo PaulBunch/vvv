@@ -397,7 +397,7 @@ Acceptance: semantically invalid X is surfaced to the user, not silently coerced
 Depends on: 2.5.4 command surface; benefits from 2.7 (multi-view) and optionally 2.14 (theme).
 
 - Goal: an `egui` panel that **only** drives the existing commands/core API (toggles and fields map to the same `key=value` operations), for axis/grid and per-series presentation.
-- Prerequisite on the same track: per-series border/stroke styling. Add a narrow `ferrochart-plot` patch that exposes independent border color and width for bars and dot marks (`MarkOptions` → `IconInst` for points, a drawn outline for bars), then surface it through 2.5.4 keys and the panel.
+- Prerequisite on the same track: per-series border width/style for bars and dot marks. Add a narrow `ferrochart-plot` patch (`MarkOptions` border fields → `IconInst` for points, a drawn outline for bars). Fill opacity stays a single `fill-alpha` across area/bars/histogram/scatter, and the border color derives from the series color (an independent border color is optional and deferred). Surface the new keys through 2.5.4 and the panel.
 - Do not add parallel business logic in the widget: it reads state from core and writes through the command/core path used by 2.5.4.
 - Tests: every control has a command equivalent; the panel can be absent while headless/scripts still configure the chart.
 
