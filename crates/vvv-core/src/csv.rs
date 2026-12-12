@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::datetime::{self, Zone};
 use crate::profile::{DateTimeOptions, FormatOptions, OnError, ParsingProfile};
-use crate::{AxisKind, Dataset, KeyKind, NamedSeries, Point, Series, TableData};
+use crate::{AxisKind, Dataset, KeyKind, NamedSeries, OhlcBars, Point, Series, TableData};
 
 /// Maximum number of full malformed-row errors kept in a [`ParseSummary`].
 pub const MAX_DETAILED_ERRORS: usize = 20;
@@ -155,6 +155,23 @@ impl fmt::Display for ParseSummary {
         }
         Ok(())
     }
+}
+
+/// Applies the profile's `on-error` policy to one malformed row.
+fn record_row_error(
+    error: RowError,
+    profile: &ParsingProfile,
+    summary: &mut ParseSummary,
+) -> Result<(), CsvError> {
+    summary.error_count += 1;
+    summary.skipped += 1;
+    if summary.errors.len() < MAX_DETAILED_ERRORS {
+        summary.errors.push(error.clone());
+    }
+    if profile.on_error == OnError::Abort {
+        return Err(error.into_csv_error());
+    }
+    Ok(())
 }
 
 /// Successful result of profile-driven parsing.
@@ -315,9 +332,70 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
         .unwrap_or(0);
     let layout = Layout::resolve(profile, headers, ncols, data.first())?;
 
+    let mut summary = ParseSummary::default();
+    if layout.ohlc.is_some() {
+        let mut bars = OhlcBars {
+            time: Vec::with_capacity(data.len()),
+            open: Vec::with_capacity(data.len()),
+            high: Vec::with_capacity(data.len()),
+            low: Vec::with_capacity(data.len()),
+            close: Vec::with_capacity(data.len()),
+            volume: layout
+                .volume
+                .as_ref()
+                .map(|_| Vec::with_capacity(data.len())),
+        };
+        for record in data {
+            match layout.parse_bar(record, profile) {
+                Ok((time, [open, high, low, close], volume)) => {
+                    if bars.time.last().is_some_and(|&last| time <= last) {
+                        let index = layout.x.unwrap_or(0);
+                        let error = row_error(record.line, index, "", "timestamp must increase");
+                        record_row_error(error, profile, &mut summary)?;
+                        continue;
+                    }
+                    bars.time.push(time);
+                    bars.open.push(open);
+                    bars.high.push(high);
+                    bars.low.push(low);
+                    bars.close.push(close);
+                    if let (Some(values), Some(volume)) = (&mut bars.volume, volume) {
+                        values.push(volume);
+                    }
+                    summary.parsed += 1;
+                }
+                Err(error) => record_row_error(error, profile, &mut summary)?,
+            }
+        }
+        if bars.is_empty() {
+            return Err(CsvError::Empty);
+        }
+        let series_columns = layout
+            .ohlc
+            .iter()
+            .flatten()
+            .chain(layout.volume.iter())
+            .map(|column| column.index)
+            .collect();
+        return Ok(ProfileParse {
+            dataset: Dataset::new(
+                String::new(),
+                vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
+            ),
+            table: TableData::new(
+                table_columns(headers, ncols),
+                data.iter()
+                    .map(|record| padded_row(&record.fields, ncols))
+                    .collect(),
+                layout.x,
+                series_columns,
+            ),
+            summary,
+        });
+    }
+
     let mut points: Vec<Vec<Point>> = vec![Vec::with_capacity(data.len()); layout.y.len()];
     let mut categories = Vec::new();
-    let mut summary = ParseSummary::default();
 
     for record in data {
         match layout.parse_row(record, profile, summary.parsed, categories.len()) {
@@ -330,16 +408,7 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
                 }
                 summary.parsed += 1;
             }
-            Err(error) => {
-                summary.error_count += 1;
-                summary.skipped += 1;
-                if summary.errors.len() < MAX_DETAILED_ERRORS {
-                    summary.errors.push(error.clone());
-                }
-                if profile.on_error == OnError::Abort {
-                    return Err(error.into_csv_error());
-                }
-            }
+            Err(error) => record_row_error(error, profile, &mut summary)?,
         }
     }
 
@@ -518,6 +587,10 @@ struct Layout {
     x: Option<usize>,
     /// Y columns in mapping order.
     y: Vec<Column>,
+    /// OHLC columns in open, high, low, close order.
+    ohlc: Option<[Column; 4]>,
+    /// Optional volume column for the OHLC bars.
+    volume: Option<Column>,
     /// Role of the horizontal axis.
     axis_kind: AxisKind,
 }
@@ -559,7 +632,29 @@ impl Layout {
             x = None;
         }
 
-        let y = resolve_y(profile, headers, ncols, x)?;
+        if !profile.ohlc.is_empty() && profile.ohlc.len() != 4 {
+            return Err(CsvError::Profile(
+                "ohlc needs exactly four columns (open,high,low,close)".to_string(),
+            ));
+        }
+        if profile.volume.is_some() && profile.ohlc.is_empty() {
+            return Err(CsvError::Profile(
+                "volume requires four ohlc columns".to_string(),
+            ));
+        }
+        if !profile.ohlc.is_empty() && !profile.y.is_empty() {
+            return Err(CsvError::Profile(
+                "ohlc and y cannot be combined".to_string(),
+            ));
+        }
+
+        let ohlc = resolve_ohlc(profile, headers, ncols, x)?;
+        let volume = resolve_volume(profile, headers, ncols, x, ohlc.as_ref())?;
+        let y = if ohlc.is_some() {
+            Vec::new()
+        } else {
+            resolve_y(profile, headers, ncols, x)?
+        };
 
         let first_x = x
             .and_then(|index| first.and_then(|record| record.fields.get(index)))
@@ -570,8 +665,20 @@ impl Layout {
             None if datetime_mode => AxisKind::ContinuousDateTime,
             None => infer_kind(first_x, &profile.datetime),
         };
+        if ohlc.is_some() && axis_kind != AxisKind::ContinuousDateTime {
+            return Err(CsvError::Profile(
+                "ohlc requires a datetime X axis; pass datetime-column=<col>, epoch=<s|ms>, or x-kind=continuous-datetime"
+                    .to_string(),
+            ));
+        }
 
-        Ok(Self { x, y, axis_kind })
+        Ok(Self {
+            x,
+            y,
+            ohlc,
+            volume,
+            axis_kind,
+        })
     }
 
     fn domain_key(&self) -> KeyKind {
@@ -625,6 +732,62 @@ impl Layout {
             )?);
         }
         Ok((x, values, category))
+    }
+
+    fn parse_bar(
+        &self,
+        record: &Record,
+        profile: &ParsingProfile,
+    ) -> Result<(f64, [f64; 4], Option<f64>), RowError> {
+        let Some(ohlc) = &self.ohlc else {
+            return Err(row_error(record.line, 0, "", "ohlc mapping missing"));
+        };
+        let Some(index) = self.x else {
+            return Err(row_error(record.line, 0, "", "ohlc requires an x column"));
+        };
+        let time = parse_datetime(field(record, index)?, profile, record.line, index)?;
+
+        let mut raws = [""; 4];
+        let mut values = [0.0; 4];
+        for ((slot, raw), column) in values.iter_mut().zip(raws.iter_mut()).zip(ohlc) {
+            let value = field(record, column.index)?;
+            *raw = value;
+            *slot = parse_number_at(
+                value,
+                profile.number_locale.as_deref(),
+                record.line,
+                column.index,
+            )?;
+        }
+
+        let [open, high, low, close] = values;
+        if high < open.max(close) {
+            return Err(row_error(
+                record.line,
+                ohlc[1].index,
+                raws[1],
+                "high is below open and close",
+            ));
+        }
+        if low > open.min(close) {
+            return Err(row_error(
+                record.line,
+                ohlc[2].index,
+                raws[2],
+                "low is above open and close",
+            ));
+        }
+
+        let volume = match &self.volume {
+            Some(column) => Some(parse_number_at(
+                field(record, column.index)?,
+                profile.number_locale.as_deref(),
+                record.line,
+                column.index,
+            )?),
+            None => None,
+        };
+        Ok((time, values, volume))
     }
 }
 
@@ -690,6 +853,66 @@ fn resolve_column(
     ncols: usize,
 ) -> Result<usize, CsvError> {
     resolve_column_ref(reference, headers, ncols).map_err(CsvError::Profile)
+}
+
+fn resolve_ohlc(
+    profile: &ParsingProfile,
+    headers: Option<&[String]>,
+    ncols: usize,
+    x: Option<usize>,
+) -> Result<Option<[Column; 4]>, CsvError> {
+    if profile.ohlc.is_empty() {
+        return Ok(None);
+    }
+    let mut columns: Vec<Column> = Vec::with_capacity(4);
+    for reference in &profile.ohlc {
+        let index = resolve_column(reference, headers, ncols)?;
+        if Some(index) == x {
+            return Err(CsvError::Profile(format!(
+                "x and ohlc map to the same column `{reference}`"
+            )));
+        }
+        if columns.iter().any(|column| column.index == index) {
+            return Err(CsvError::Profile(format!(
+                "duplicate ohlc column `{reference}`"
+            )));
+        }
+        columns.push(Column {
+            index,
+            name: column_name(index, headers, Some(reference)),
+        });
+    }
+    let columns: [Column; 4] = columns.try_into().map_err(|_| {
+        CsvError::Profile("ohlc needs exactly four columns (open,high,low,close)".to_string())
+    })?;
+    Ok(Some(columns))
+}
+
+fn resolve_volume(
+    profile: &ParsingProfile,
+    headers: Option<&[String]>,
+    ncols: usize,
+    x: Option<usize>,
+    ohlc: Option<&[Column; 4]>,
+) -> Result<Option<Column>, CsvError> {
+    let Some(reference) = &profile.volume else {
+        return Ok(None);
+    };
+    let index = resolve_column(reference, headers, ncols)?;
+    if Some(index) == x {
+        return Err(CsvError::Profile(format!(
+            "x and volume map to the same column `{reference}`"
+        )));
+    }
+    if ohlc.is_some_and(|columns| columns.iter().any(|column| column.index == index)) {
+        return Err(CsvError::Profile(format!(
+            "duplicate volume column `{reference}`"
+        )));
+    }
+    Ok(Some(Column {
+        index,
+        name: column_name(index, headers, Some(reference)),
+    }))
 }
 
 fn resolve_y(
@@ -1013,6 +1236,7 @@ fn split_line(line: &str, delimiter: Option<&str>, quote: Option<char>) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Viewport;
     use crate::profile::ColumnRef;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -1040,6 +1264,21 @@ mod tests {
             },
             number_locale: Some(locale.to_string()),
             ..numeric_profile("x", "y")
+        }
+    }
+
+    fn ohlc_profile() -> ParsingProfile {
+        ParsingProfile {
+            x: ColumnRef {
+                column: Some("time".to_string()),
+                kind: Some(AxisKind::ContinuousDateTime),
+            },
+            ohlc: ["open", "high", "low", "close"]
+                .iter()
+                .map(|column| (*column).to_string())
+                .collect(),
+            volume: Some("volume".to_string()),
+            ..ParsingProfile::default()
         }
     }
 
@@ -1385,6 +1624,179 @@ mod tests {
                 y: 5.0,
             }]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn parses_ohlc_and_volume() -> TestResult {
+        let result = parse_with_profile(
+            "time,open,high,low,close,volume\n2024-01-02T00:00:00Z,100,110,95,105,1000\n2024-01-02T01:00:00Z,105,112,100,108,1200\n",
+            &ohlc_profile(),
+        )?;
+        let series = first_series(&result);
+        assert_eq!(result.dataset.series[0].name, "ohlc");
+        assert!(series.is_ohlc());
+        assert_eq!(series.axis_kind(), AxisKind::ContinuousDateTime);
+        assert_eq!(series.domain_key(), KeyKind::Timestamp);
+        assert_eq!(series.len(), 2);
+        assert_eq!(
+            series.points(),
+            [
+                Point {
+                    x: 1_704_153_600.0,
+                    y: 105.0,
+                },
+                Point {
+                    x: 1_704_157_200.0,
+                    y: 108.0,
+                },
+            ]
+        );
+        let bars = series.bars().ok_or("missing bars")?;
+        assert_eq!(bars.time, [1_704_153_600.0, 1_704_157_200.0]);
+        assert_eq!(bars.open, [100.0, 105.0]);
+        assert_eq!(bars.high, [110.0, 112.0]);
+        assert_eq!(bars.low, [95.0, 100.0]);
+        assert_eq!(bars.close, [105.0, 108.0]);
+        assert_eq!(bars.volume, Some(vec![1000.0, 1200.0]));
+        assert_eq!(
+            series.bounds(),
+            Some(Viewport {
+                x_min: 1_704_153_600.0,
+                x_max: 1_704_157_200.0,
+                y_min: 95.0,
+                y_max: 112.0,
+            })
+        );
+        assert_eq!(result.summary.parsed, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_requires_datetime_x() {
+        let profile = ParsingProfile {
+            x: ColumnRef {
+                column: Some("t".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            ohlc: ohlc_profile().ohlc,
+            ..ParsingProfile::default()
+        };
+        let error = parse_with_profile("t,open,high,low,close\n1,100,110,95,105\n", &profile);
+        assert!(matches!(
+            error,
+            Err(CsvError::Profile(message)) if message.contains("ohlc requires a datetime X axis")
+        ));
+    }
+
+    #[test]
+    fn ohlc_rejects_y_and_duplicate_columns() {
+        let text = "time,open,high,low,close\n2024-01-02T00:00:00Z,100,110,95,105\n";
+        let mut profile = ohlc_profile();
+        profile.volume = None;
+
+        profile.y = vec!["close".to_string()];
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Profile(message)) if message.contains("ohlc and y")
+        ));
+
+        profile.y.clear();
+        profile.ohlc = vec![
+            "open".to_string(),
+            "open".to_string(),
+            "low".to_string(),
+            "close".to_string(),
+        ];
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Profile(message)) if message.contains("duplicate ohlc column")
+        ));
+
+        profile.ohlc = ohlc_profile().ohlc;
+        profile.x.column = Some("open".to_string());
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Profile(message)) if message.contains("x and ohlc")
+        ));
+
+        profile.x.column = Some("time".to_string());
+        profile.volume = Some("close".to_string());
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Profile(message)) if message.contains("duplicate volume column")
+        ));
+
+        profile.volume = Some("volume".to_string());
+        profile.ohlc.clear();
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Profile(message)) if message.contains("volume requires four ohlc")
+        ));
+    }
+
+    #[test]
+    fn ohlc_rejects_invalid_bounds() -> TestResult {
+        let text = "time,open,high,low,close\n2024-01-02T00:00:00Z,100,90,95,105\n2024-01-02T01:00:00Z,105,112,100,108\n";
+        let mut profile = ohlc_profile();
+        profile.volume = None;
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Parse { message, .. }) if message.contains("high is below")
+        ));
+
+        profile.on_error = OnError::Ignore;
+        let result = parse_with_profile(text, &profile)?;
+        assert_eq!(result.summary.parsed, 1);
+        assert_eq!(result.summary.skipped, 1);
+        assert_eq!(first_series(&result).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_rejects_non_increasing_time() -> TestResult {
+        let text = "time,open,high,low,close\n2024-01-02T01:00:00Z,100,110,95,105\n2024-01-02T00:00:00Z,105,112,100,108\n";
+        let mut profile = ohlc_profile();
+        profile.volume = None;
+        assert!(matches!(
+            parse_with_profile(text, &profile),
+            Err(CsvError::Parse { message, .. }) if message.contains("timestamp must increase")
+        ));
+
+        profile.on_error = OnError::Ignore;
+        let result = parse_with_profile(text, &profile)?;
+        assert_eq!(result.summary.parsed, 1);
+        assert_eq!(result.summary.skipped, 1);
+        let series = first_series(&result);
+        assert_eq!(series.len(), 1);
+        assert_eq!(series.bars().map(OhlcBars::len), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn table_maps_ohlc_columns() -> TestResult {
+        let result = parse_with_profile(
+            "time,open,high,low,close,volume\n2024-01-02T00:00:00Z,100,110,95,105,1000\n",
+            &ohlc_profile(),
+        )?;
+        assert_eq!(result.table.x, Some(0));
+        assert_eq!(result.table.series, [1, 2, 3, 4, 5]);
+        assert_eq!(result.table.columns[0], "time");
+        assert_eq!(result.table.columns[5], "volume");
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_without_volume() -> TestResult {
+        let mut profile = ohlc_profile();
+        profile.volume = None;
+        let result = parse_with_profile(
+            "time,open,high,low,close,volume\n2024-01-02T00:00:00Z,100,110,95,105,1000\n",
+            &profile,
+        )?;
+        let series = first_series(&result);
+        assert_eq!(series.bars().and_then(|bars| bars.volume.as_ref()), None);
+        assert_eq!(result.table.series, [1, 2, 3, 4]);
         Ok(())
     }
 

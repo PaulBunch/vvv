@@ -7,6 +7,7 @@ pub mod command;
 pub mod csv;
 pub mod datetime;
 mod display;
+pub mod ohlc;
 pub mod presentation;
 pub mod profile;
 pub mod profile_store;
@@ -17,6 +18,7 @@ pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
 };
+pub use ohlc::OhlcBars;
 pub use presentation::{
     AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
 };
@@ -371,6 +373,7 @@ pub struct Series {
     domain_key: KeyKind,
     categories: Vec<String>,
     points: Vec<Point>,
+    bars: Option<OhlcBars>,
 }
 
 impl Series {
@@ -382,6 +385,7 @@ impl Series {
             domain_key,
             categories: Vec::new(),
             points,
+            bars: None,
         }
     }
 
@@ -398,6 +402,27 @@ impl Series {
             domain_key,
             categories,
             points,
+            bars: None,
+        }
+    }
+
+    /// Wraps OHLC bars as a timestamp-indexed series.
+    ///
+    /// shortcut: points are the close projection until the columnar cache.
+    #[must_use]
+    pub fn with_ohlc(bars: OhlcBars) -> Self {
+        let points = bars
+            .time
+            .iter()
+            .zip(&bars.close)
+            .map(|(&x, &y)| Point { x, y })
+            .collect();
+        Self {
+            axis_kind: AxisKind::ContinuousDateTime,
+            domain_key: KeyKind::Timestamp,
+            categories: Vec::new(),
+            points,
+            bars: Some(bars),
         }
     }
 
@@ -425,6 +450,18 @@ impl Series {
         &self.points
     }
 
+    /// The OHLC bars behind this series, when it is an OHLC series.
+    #[must_use]
+    pub fn bars(&self) -> Option<&OhlcBars> {
+        self.bars.as_ref()
+    }
+
+    /// Whether the series carries OHLC bars.
+    #[must_use]
+    pub fn is_ohlc(&self) -> bool {
+        self.bars.is_some()
+    }
+
     /// Number of points.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -443,6 +480,24 @@ impl Series {
     /// (each category is one slot wide), not only the point centers.
     #[must_use]
     pub fn bounds(&self) -> Option<Viewport> {
+        if let Some(bars) = &self.bars {
+            let first = *bars.time.first()?;
+            let mut bounds = Viewport {
+                x_min: first,
+                x_max: first,
+                y_min: f64::INFINITY,
+                y_max: f64::NEG_INFINITY,
+            };
+            for &time in &bars.time {
+                bounds.x_min = bounds.x_min.min(time);
+                bounds.x_max = bounds.x_max.max(time);
+            }
+            for (&low, &high) in bars.low.iter().zip(&bars.high) {
+                bounds.y_min = bounds.y_min.min(low);
+                bounds.y_max = bounds.y_max.max(high);
+            }
+            return (bounds.y_min <= bounds.y_max).then_some(bounds);
+        }
         let mut points = self.points.iter();
         let first = points.next()?;
         let mut bounds = Viewport {
@@ -534,6 +589,12 @@ impl Dataset {
     /// Series names in mapping order.
     pub fn series_names(&self) -> impl Iterator<Item = &str> {
         self.series.iter().map(|named| named.name.as_str())
+    }
+
+    /// Whether any series carries OHLC bars.
+    #[must_use]
+    pub fn has_bars(&self) -> bool {
+        self.series.iter().any(|named| named.series.is_ohlc())
     }
 
     /// Total points across all series.
@@ -1080,6 +1141,39 @@ mod tests {
                 .bounds()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn with_ohlc_projects_close_and_bounds() {
+        let bars = OhlcBars {
+            time: vec![100.0, 200.0],
+            open: vec![10.0, 20.0],
+            high: vec![15.0, 25.0],
+            low: vec![8.0, 18.0],
+            close: vec![12.0, 22.0],
+            volume: None,
+        };
+        let series = Series::with_ohlc(bars);
+        assert_eq!(series.len(), 2);
+        assert!(!series.is_empty());
+        assert!(series.is_ohlc());
+        assert_eq!(series.axis_kind(), AxisKind::ContinuousDateTime);
+        assert_eq!(series.domain_key(), KeyKind::Timestamp);
+        assert!(series.categories().is_empty());
+        assert_eq!(
+            series.points(),
+            [Point { x: 100.0, y: 12.0 }, Point { x: 200.0, y: 22.0 },]
+        );
+        assert_eq!(
+            series.bounds(),
+            Some(Viewport {
+                x_min: 100.0,
+                x_max: 200.0,
+                y_min: 8.0,
+                y_max: 25.0,
+            })
+        );
+        assert!(Series::with_ohlc(OhlcBars::default()).bounds().is_none());
     }
 
     #[test]

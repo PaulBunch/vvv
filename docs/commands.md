@@ -104,6 +104,8 @@ Each category starts with a compact table: command, alias, canonical syntax, and
 | `x`               | column reference                                   | auto                   | Column used as the X axis.                             |
 | `x-kind`          | `continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical` | auto | Axis kind; classified from the data when omitted. |
 | `y`               | comma-separated column references                  | auto (first available) | Columns plotted as Y series.                           |
+| `ohlc`            | comma-separated column references, exactly four in open, high, low, close order | — | Parse a datetime-indexed OHLC bar series instead of Y series. |
+| `volume`          | column reference                                   | —                      | Volume column for the OHLC bars; requires `ohlc`.      |
 | `exclude`         | comma-separated column references                  | —                      | Columns dropped before Y selection.                    |
 | `number-locale`   | BCP-47 locale such as `ru-RU`; empty resets to `.` | —                      | Decimal-separator locale for numeric cells.            |
 | `on-error`        | `abort`, `ignore`                                  | `abort`                | Fail on the first malformed row, or skip it.           |
@@ -112,6 +114,8 @@ Each category starts with a compact table: command, alias, canonical syntax, and
 open data/btcusd.csv
 open data/btcusd.csv delimiter=";" header=true y=open,close number-locale=ru-RU
 open data/btcusd.csv profile=btc-daily
+open data/btc.csv ohlc=open,high,low,close volume=volume
+open data/btc.csv datetime-column=time epoch=seconds ohlc=2,3,4,5 volume=6
 ```
 
 Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). Unknown options, zones, epoch units, axis kinds, and `on-error` values are rejected.
@@ -236,6 +240,8 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 `area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`). `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.30` (mirroring binjr), while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
 
 `histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md)).
+
+**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars, but candle and volume rendering is not wired yet. On such a dataset `chart` presentation settings, value-axis `range`/`zoom` (`axis=left|right`), `pan` with `dy` or `axis=`, `view axis=left|right`, and `vline`/`hline`/`zone` are rejected with a descriptive error; X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working.
 
 ```text
 chart grid=false axis-line=false

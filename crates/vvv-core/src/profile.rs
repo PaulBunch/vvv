@@ -41,6 +41,10 @@ pub struct ParsingProfile {
     pub x: ColumnRef,
     /// Columns to plot as Y series.
     pub y: Vec<String>,
+    /// OHLC columns in open, high, low, close order; empty disables bars.
+    pub ohlc: Vec<String>,
+    /// Volume column for OHLC bars.
+    pub volume: Option<String>,
     /// Columns to drop before series mapping.
     pub exclude: Vec<String>,
     /// BCP-47 locale controlling the decimal separator, or `None` for `.`.
@@ -59,6 +63,8 @@ impl Default for ParsingProfile {
             datetime: DateTimeOptions::default(),
             x: ColumnRef::default(),
             y: Vec::new(),
+            ohlc: Vec::new(),
+            volume: None,
             exclude: Vec::new(),
             number_locale: None,
             on_error: OnError::default(),
@@ -216,6 +222,8 @@ mod tests {
                 kind: Some(AxisKind::ContinuousDateTime),
             },
             y: vec!["open".to_string(), "close".to_string()],
+            ohlc: Vec::new(),
+            volume: None,
             exclude: vec!["unused".to_string()],
             number_locale: Some("ru-RU".to_string()),
             on_error: OnError::Ignore,
@@ -242,10 +250,31 @@ mod tests {
         assert!(profile.format.header);
         assert_eq!(profile.datetime.zone, Zone::Utc);
         assert_eq!(profile.on_error, OnError::Abort);
+        assert!(profile.ohlc.is_empty());
+        assert_eq!(profile.volume, None);
 
         let json = serde_json::to_string(&profile)?;
         let parsed: ParsingProfile = serde_json::from_str(&json)?;
         assert_eq!(parsed, profile);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_and_volume_round_trip() -> TestResult {
+        let profile = ParsingProfile {
+            ohlc: vec![
+                "open".to_string(),
+                "high".to_string(),
+                "low".to_string(),
+                "close".to_string(),
+            ],
+            volume: Some("volume".to_string()),
+            ..ParsingProfile::default()
+        };
+        let json = serde_json::to_string(&profile)?;
+        assert!(json.contains("ohlc"));
+        assert!(json.contains("volume"));
+        assert_eq!(serde_json::from_str::<ParsingProfile>(&json)?, profile);
         Ok(())
     }
 

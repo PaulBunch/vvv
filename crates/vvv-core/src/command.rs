@@ -75,8 +75,8 @@ pub const CATALOG: [CommandSpec; 20] = [
             "Options: profile=<name> (saved profile; exclusive with inline options) or ",
             "delimiter=<char>, comment=<char>, trim=<bool>, header=<bool>, ",
             "datetime-column=<col>, datetime-format=<template>, zone=<zone>, epoch=<s|ms>, ",
-            "x=<col>, x-kind=<kind>, y=<cols>, exclude=<cols>, number-locale=<locale>, ",
-            "on-error=<abort|ignore>.",
+            "x=<col>, x-kind=<kind>, y=<cols>, ohlc=<cols>, volume=<col>, exclude=<cols>, ",
+            "number-locale=<locale>, on-error=<abort|ignore>.",
         ),
         category: Category::DataSession,
     },
@@ -852,6 +852,11 @@ impl CoreState {
             ));
         }
         let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
+        if self.is_ohlc() && axis != ViewAxis::X {
+            return Err(CommandError::execution(
+                "range: value axes are not supported for OHLC datasets yet",
+            ));
+        }
         *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
@@ -872,6 +877,11 @@ impl CoreState {
             ));
         }
         let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
+        if self.is_ohlc() && axis != ViewAxis::X {
+            return Err(CommandError::execution(
+                "zoom: value axes are not supported for OHLC datasets yet",
+            ));
+        }
         let current = self.view.axis(axis);
         let center = (current.min + current.max) / 2.0;
         let half_span = (current.max - current.min) / factor / 2.0;
@@ -895,6 +905,11 @@ impl CoreState {
         } else {
             None
         };
+        if self.is_ohlc() && (dy.is_some() || command.options.contains_key("axis")) {
+            return Err(CommandError::execution(
+                "pan: value axes are not supported for OHLC datasets yet",
+            ));
+        }
         let y_axis = match axis_option(command)? {
             Some(ViewAxis::Left) => Some(YAxis::Left),
             Some(ViewAxis::Right) => Some(YAxis::Right),
@@ -998,6 +1013,11 @@ impl CoreState {
             .get("axis")
             .ok_or_else(|| CommandError::execution("view: missing axis=<x|left|right>"))?;
         let axis = parse_single_axis("view", axis_raw)?;
+        if self.is_ohlc() && axis != ViewAxis::X {
+            return Err(CommandError::execution(
+                "view: value axes are not supported for OHLC datasets yet",
+            ));
+        }
         let mode_raw = command
             .options
             .get("mode")
@@ -1020,6 +1040,11 @@ impl CoreState {
 
     fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
+        if self.is_ohlc() {
+            return Err(CommandError::execution(
+                "vline: annotations are not available for OHLC datasets yet",
+            ));
+        }
         let x = number_arg(command, 0, "<x>")?;
         if let Some(axis) = axis_option(command)?
             && axis != ViewAxis::X
@@ -1044,6 +1069,11 @@ impl CoreState {
 
     fn command_hline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
+        if self.is_ohlc() {
+            return Err(CommandError::execution(
+                "hline: annotations are not available for OHLC datasets yet",
+            ));
+        }
         let y = number_arg(command, 0, "<y>")?;
         let axis = match axis_option(command)? {
             None => YAxis::Right,
@@ -1072,6 +1102,11 @@ impl CoreState {
 
     fn command_zone(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
+        if self.is_ohlc() {
+            return Err(CommandError::execution(
+                "zone: annotations are not available for OHLC datasets yet",
+            ));
+        }
         let x1 = number_arg(command, 0, "<x1>")?;
         let x2 = number_arg(command, 1, "<x2>")?;
         if x1 >= x2 {
@@ -1276,6 +1311,11 @@ impl CoreState {
     /// Every value, the target series and the resulting log axis are validated
     /// before any state changes, so a bad command leaves the chart untouched.
     fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        if self.is_ohlc() {
+            return Err(CommandError::execution(
+                "chart: presentation settings are not available for OHLC datasets yet",
+            ));
+        }
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
         const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
@@ -1598,6 +1638,10 @@ impl CoreState {
         }
     }
 
+    fn is_ohlc(&self) -> bool {
+        self.data.as_ref().is_some_and(crate::Dataset::has_bars)
+    }
+
     fn touch_viewport(&mut self) {
         self.viewport_revision = self.viewport_revision.wrapping_add(1);
     }
@@ -1658,6 +1702,16 @@ fn profile_from_options(
                 })?);
             }
             "y" => profile.y = split_list(value),
+            "ohlc" => {
+                let columns = split_list(value);
+                if columns.len() != 4 {
+                    return Err(CommandError::execution(
+                        "open: ohlc= needs exactly four columns (open,high,low,close)",
+                    ));
+                }
+                profile.ohlc = columns;
+            }
+            "volume" => profile.volume = (!value.is_empty()).then(|| value.clone()),
             "exclude" => profile.exclude = split_list(value),
             "number-locale" => {
                 profile.number_locale = (!value.is_empty()).then(|| value.clone());
@@ -1673,6 +1727,16 @@ fn profile_from_options(
                 )));
             }
         }
+    }
+    if profile.volume.is_some() && profile.ohlc.is_empty() {
+        return Err(CommandError::execution(
+            "open: volume= requires ohlc= with four columns",
+        ));
+    }
+    if !profile.ohlc.is_empty() && !profile.y.is_empty() {
+        return Err(CommandError::execution(
+            "open: ohlc= cannot be combined with y=",
+        ));
     }
     Ok(profile)
 }
@@ -2798,6 +2862,8 @@ mod tests {
             "x=<col>",
             "x-kind=<kind>",
             "y=<cols>",
+            "ohlc=<cols>",
+            "volume=<col>",
             "exclude=<cols>",
             "number-locale=<locale>",
             "on-error=<abort|ignore>",
@@ -3947,6 +4013,143 @@ mod tests {
 
         let _ = std::fs::remove_file(&dataset);
         let _ = std::fs::remove_file(&store);
+        Ok(())
+    }
+
+    #[test]
+    fn open_ohlc_builds_bars() -> TestResult {
+        let path = quote(&fixture("ohlc.csv").to_string_lossy());
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {path} ohlc=open,high,low,close volume=volume"
+        ))?;
+
+        assert_eq!(state.point_count(), 6);
+        assert_eq!(state.axis_kind(), Some(AxisKind::ContinuousDateTime));
+        assert_eq!(
+            state.data_range(),
+            Some(Viewport {
+                x_min: 1_704_153_600.0,
+                x_max: 1_704_171_600.0,
+                y_min: 95.0,
+                y_max: 120.0,
+            })
+        );
+        let series = state.series().ok_or("missing series")?;
+        assert!(series.is_ohlc());
+        let bars = series.bars().ok_or("missing bars")?;
+        assert_eq!(bars.len(), 6);
+        assert_eq!(bars.volume.as_ref().map(Vec::len), Some(6));
+
+        let output = state.execute("status")?;
+        assert!(output.message.contains("series: ohlc"));
+        Ok(())
+    }
+
+    #[test]
+    fn profile_reopen_preserves_ohlc_bars() -> TestResult {
+        let dataset = temp_file("ohlc-profile", "csv");
+        std::fs::write(
+            &dataset,
+            "time,open,high,low,close\n2024-01-02T00:00:00Z,100,110,95,105\n2024-01-02T01:00:00Z,105,112,100,108\n",
+        )?;
+        let store = temp_file("ohlc-profiles", "json");
+        let _ = std::fs::remove_file(&store);
+        let path = quote(&dataset.to_string_lossy());
+
+        let mut state = CoreState::new();
+        state.profile_store = Some(store.clone());
+        state.execute(&format!(
+            "open {path} datetime-column=time ohlc=open,high,low,close"
+        ))?;
+        let bars = state.series().and_then(Series::bars).cloned();
+        assert!(bars.is_some());
+        state.execute("profile-save ohlc")?;
+
+        let mut reopened = CoreState::new();
+        reopened.profile_store = Some(store.clone());
+        reopened.execute(&format!("open {path} profile=ohlc"))?;
+        assert_eq!(reopened.series().and_then(Series::bars).cloned(), bars);
+        assert_eq!(reopened.axis_kind(), Some(AxisKind::ContinuousDateTime));
+
+        let _ = std::fs::remove_file(&dataset);
+        let _ = std::fs::remove_file(&store);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_guards_reject_value_axis_and_chart_commands() -> TestResult {
+        let path = quote(&fixture("ohlc.csv").to_string_lossy());
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {path} ohlc=open,high,low,close volume=volume"
+        ))?;
+
+        for (command, expected) in [
+            (
+                "chart grid=false",
+                "chart: presentation settings are not available for OHLC datasets yet",
+            ),
+            (
+                "range 1704153600 1704171600 axis=right",
+                "range: value axes are not supported for OHLC datasets yet",
+            ),
+            (
+                "zoom 2 axis=left",
+                "zoom: value axes are not supported for OHLC datasets yet",
+            ),
+            (
+                "pan 1 2",
+                "pan: value axes are not supported for OHLC datasets yet",
+            ),
+            (
+                "pan 1 axis=right",
+                "pan: value axes are not supported for OHLC datasets yet",
+            ),
+            (
+                "view axis=right mode=manual",
+                "view: value axes are not supported for OHLC datasets yet",
+            ),
+            (
+                "vline 1704153600",
+                "vline: annotations are not available for OHLC datasets yet",
+            ),
+            (
+                "hline 100",
+                "hline: annotations are not available for OHLC datasets yet",
+            ),
+            (
+                "zone 1704153600 1704171600",
+                "zone: annotations are not available for OHLC datasets yet",
+            ),
+        ] {
+            assert!(
+                matches!(state.execute(command), Err(CommandError::Execution(message)) if message == expected),
+                "accepted {command}"
+            );
+        }
+
+        for command in ["range 1704153600 1704171600", "zoom 2", "pan 100", "fit"] {
+            state.execute(command)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_ohlc_open_keeps_previous_bars() -> TestResult {
+        let path = quote(&fixture("ohlc.csv").to_string_lossy());
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {path} ohlc=open,high,low,close volume=volume"
+        ))?;
+        let before = state.data_range();
+
+        assert!(matches!(
+            state.execute(&format!("open {path} ohlc=open,high,low,close y=close")),
+            Err(CommandError::Execution(_))
+        ));
+        assert_eq!(state.data_range(), before);
+        assert!(state.data().is_some_and(Dataset::has_bars));
         Ok(())
     }
 

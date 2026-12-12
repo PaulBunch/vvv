@@ -84,7 +84,11 @@ impl Dataset {
             .filter(|named| named.presentation.visible && named.presentation.y_axis == axis)
         {
             let class = Class::of(named.presentation.mark);
-            let values: Vec<f64> = named.series.points().iter().map(|point| point.y).collect();
+            let values: Vec<f64> = if let Some(bars) = named.series.bars() {
+                bars.low.iter().chain(&bars.high).copied().collect()
+            } else {
+                named.series.points().iter().map(|point| point.y).collect()
+            };
             entries.push(Entry {
                 values,
                 base: (class != Class::Point).then_some(named.presentation.base),
@@ -189,7 +193,7 @@ fn merge(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AxisKind, KeyKind, NamedSeries, Point, Series};
+    use crate::{AxisKind, KeyKind, NamedSeries, OhlcBars, Point, Series};
 
     fn series(ys: &[f64]) -> Series {
         Series::new(
@@ -255,6 +259,23 @@ mod tests {
             .display_bounds()
             .expect("bounds");
         assert_eq!((bounds.y_min, bounds.y_max), (1.0, 2.0));
+    }
+
+    #[test]
+    fn ohlc_display_bounds_use_low_and_high() {
+        let bars = OhlcBars {
+            time: vec![100.0, 200.0],
+            open: vec![10.0, 20.0],
+            high: vec![15.0, 25.0],
+            low: vec![8.0, 18.0],
+            close: vec![12.0, 22.0],
+            volume: None,
+        };
+        let bounds = dataset(vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))])
+            .display_bounds()
+            .expect("bounds");
+        assert_eq!((bounds.x_min, bounds.x_max), (100.0, 200.0));
+        assert_eq!((bounds.y_min, bounds.y_max), (8.0, 25.0));
     }
 
     #[test]
