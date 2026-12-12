@@ -123,7 +123,9 @@ Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_C
 | `range` | `r`   | `range <x_min> <x_max>` | Set the visible horizontal domain range explicitly.                                   |
 | `zoom`  | `z`   | `zoom <factor>`         | Zoom the horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
 | `pan`   | `p`   | `pan <dx> [dy]`         | Shift the visible viewport by logical delta `dx` (and optional `dy`).                 |
-| `reset` | —     | `reset`                 | Reset viewport bounds to fit the active series (`auto-fit`).                          |
+| `reset` | —     | `reset`                 | Reset viewport bounds to fit the visible series as drawn (`auto-fit`).                |
+
+`reset` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, a `histogram` contributes its bin counts on Y, and stacked `bars`/`area` use the running sums. Both value axes return to their automatic range, so each axis fits the series assigned to it. Pan and zoom never re-fit; `reset` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins the right Y axis until the next `reset`.
 
 ### Logical Annotations
 

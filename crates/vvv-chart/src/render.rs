@@ -220,8 +220,23 @@ impl ChartRenderer {
         viewport: Viewport,
         revision: u64,
     ) -> Result<(), RenderError> {
+        self.apply_core_view_auto_y(viewport, revision, false)
+    }
+
+    /// Applies the core viewport, letting both value axes follow the data when
+    /// `y_auto` is set.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the plot rejects the viewport.
+    pub fn apply_core_view_auto_y(
+        &mut self,
+        viewport: Viewport,
+        revision: u64,
+        y_auto: bool,
+    ) -> Result<(), RenderError> {
         self.plot
-            .apply_core_view(viewport, revision)
+            .apply_core_view_auto_y(viewport, revision, y_auto)
             .map(|_| ())
             .map_err(|_| RenderError::Backend("plot rejected the viewport"))
     }
@@ -252,6 +267,12 @@ impl ChartRenderer {
     /// The live viewport when interaction changed it since the last sync.
     pub fn take_engine_view(&mut self) -> Option<Viewport> {
         self.plot.take_engine_view()
+    }
+
+    /// Whether the right value axis follows its automatic range.
+    #[must_use]
+    pub fn y_auto(&self) -> bool {
+        self.plot.y_auto()
     }
 
     /// Whether the plot has pending redraw work (input or kinetic panning).

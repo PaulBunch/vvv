@@ -604,7 +604,11 @@ impl VvvApp {
             }
             if self
                 .renderer
-                .apply_core_view(self.core.viewport(), self.core.viewport_revision())
+                .apply_core_view_auto_y(
+                    self.core.viewport(),
+                    self.core.viewport_revision(),
+                    self.core.y_auto(),
+                )
                 .is_err()
             {
                 return false;
@@ -643,6 +647,7 @@ impl VvvApp {
             if self.renderer.render_frame(now_ms).is_err() {
                 return false;
             }
+            self.core.set_y_auto(self.renderer.y_auto());
             if let Some(live) = self.renderer.take_engine_view() {
                 self.core.record_engine_viewport(live);
                 ctx.request_repaint();
@@ -1554,7 +1559,7 @@ mod tests {
             )
             .map_err(|error| error.to_string())?;
         renderer
-            .apply_core_view(core.viewport(), core.viewport_revision())
+            .apply_core_view_auto_y(core.viewport(), core.viewport_revision(), core.y_auto())
             .map_err(|error| error.to_string())?;
         renderer
             .apply_annotations(

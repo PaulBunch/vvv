@@ -20,11 +20,13 @@ Not vendored: `ferrochart-winit` (desktop host, superseded by the first-party `e
 
 ## Modifications
 
-`ferrochart-plot` carries three narrow attributed patches. The first adds inside rule labels: `mark.rs` adds `RuleLabelPlace` and `RuleOptions::label_place`; `draw.rs` draws inside labels (vertical rules at the bottom edge, horizontal rules at the right edge, zones at the top-left with a narrow-band fallback); `plot.rs` skips inside labels when reserving axis width and when hiding tick labels and otherwise keeps the upstream defaults; `lib.rs` re-exports `RuleLabelPlace`. Those four files carry the dual copyright header.
+`ferrochart-plot` carries four narrow attributed patches. The first adds inside rule labels: `mark.rs` adds `RuleLabelPlace` and `RuleOptions::label_place`; `draw.rs` draws inside labels (vertical rules at the bottom edge, horizontal rules at the right edge, zones at the top-left with a narrow-band fallback); `plot.rs` skips inside labels when reserving axis width and when hiding tick labels and otherwise keeps the upstream defaults; `lib.rs` re-exports `RuleLabelPlace`. Those four files carry the dual copyright header.
 
 The second adds keyboard navigation to `interact.rs`, which upstream left to the time-series `Chart`: arrows pan the x axis by 10% and zoom it in or out against the right edge, and Home/End move the first or latest value (the mark extents; all categories for a category axis) to that edge while keeping the span. `interact.rs` carries the dual copyright header.
 
 The third adds `AxisOptions::line_visible`, which draws or hides the axis line independently of ticks, labels and grid; `axis.rs` adds the field and its default, makes `hidden()` clear both flags, and `plot.rs` (`emit_axes`) gates only the line on it, so `visible: false` hides ticks and labels while `line_visible: true` still draws the line. Both files carry the dual copyright header.
+
+The fourth adds a read-only `Plot::axis_auto(AxisId)`, exposing the existing `Axis::auto` state so the host can keep its own auto/manual Y mode in sync after input, `fit()` and `set_view()`; `plot.rs` carries the dual copyright header.
 
 `ferrochart-text` adds `TextEngine::set_default_font`, the font that answers `FontId(0)`, so the host can make its own font the engine default without changing `Plot`/`Chart`; its `src/lib.rs` carries the dual copyright header. The first-party Lilex font lives outside the vendor tree in `crates/vvv-chart/assets/fonts`; the bundled JetBrains subset stays in the engine as the fallback for glyphs Lilex lacks (`□ ▲ ▼`).
 

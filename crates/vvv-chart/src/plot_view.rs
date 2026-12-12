@@ -12,7 +12,7 @@ use ferrochart_core::frame::{Invalidation, LineDash};
 use ferrochart_core::geom::{Css, Rgba, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_plot::{
-    AxisId, AxisOptions, MarkData, MarkId, MarkKind as PlotMarkKind, MarkOptions, Plot,
+    AxisId, AxisOptions, AxisRange, MarkData, MarkId, MarkKind as PlotMarkKind, MarkOptions, Plot,
     PlotOptions, RuleId, RuleLabelPlace, RuleOptions,
 };
 use vvv_core::{
@@ -308,19 +308,49 @@ impl PlotView {
     ///
     /// A [`ferrochart_core::Error`] if the viewport is not finite and increasing.
     pub fn apply_core_view(&mut self, viewport: Viewport, revision: u64) -> Result<bool, Error> {
+        self.apply_core_view_auto_y(viewport, revision, false)
+    }
+
+    /// Applies the core X view and either fixes the right Y range or lets both
+    /// value axes follow their drawn data.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the viewport is not finite and increasing.
+    pub fn apply_core_view_auto_y(
+        &mut self,
+        viewport: Viewport,
+        revision: u64,
+        y_auto: bool,
+    ) -> Result<bool, Error> {
         if self.applied_revision == Some(revision) {
             return Ok(false);
+        }
+        if y_auto {
+            self.plot.fit();
+            // The fit event belongs to this command, not to the user.
+            for event in self.plot.drain_events() {
+                let _ = event;
+            }
         }
         self.plot.set_view(
             AxisId::X,
             viewport.x_min * self.x_scale,
             viewport.x_max * self.x_scale,
         )?;
-        self.plot
-            .set_view(AxisId::Right, viewport.y_min, viewport.y_max)?;
+        if !y_auto {
+            self.plot
+                .set_view(AxisId::Right, viewport.y_min, viewport.y_max)?;
+        }
         self.applied_revision = Some(revision);
-        self.synced_view = Some(viewport);
+        self.synced_view = if y_auto { None } else { Some(viewport) };
         Ok(true)
+    }
+
+    /// Whether the right value axis follows its automatic range.
+    #[must_use]
+    pub fn y_auto(&self) -> bool {
+        self.plot.axis_auto(AxisId::Right)
     }
 
     /// The live viewport, translated from `Plot` units back to core units.
@@ -429,6 +459,11 @@ fn y_axis_options(log: bool, used: bool, style: AxisStyle) -> AxisOptions {
         AxisOptions::log()
     } else {
         AxisOptions::linear()
+    };
+    // Mirror the core's 3% fit padding; bars and areas still snap to zero.
+    options.range = AxisRange::Auto {
+        include_zero: false,
+        margin: 0.03,
     };
     options.visible = style.visible.unwrap_or(used);
     options.line_visible = style.line_visible.unwrap_or(false);
@@ -858,6 +893,97 @@ mod tests {
         view.set_data_styled(&default_bars, 3, 1, ChartStyle::default())?;
         let options = view.plot().mark_options(id).ok_or("no options")?;
         assert!(options.band.is_nan(), "bars keep the vendor default gap");
+        Ok(())
+    }
+
+    #[test]
+    fn auto_y_refits_each_axis_after_a_series_moves() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let bars = |name: &str| {
+            let mut named = NamedSeries::new(
+                name,
+                Series::new(
+                    vec![Point { x: 0.0, y: 1.0 }, Point { x: 1.0, y: 1.0 }],
+                    AxisKind::ContinuousNumeric,
+                    KeyKind::Number,
+                ),
+            );
+            named.presentation.mark = MarkKind::Bars;
+            named.presentation.stack = Some("total".to_string());
+            named
+        };
+        let mut histogram = NamedSeries::new(
+            "hist",
+            Series::new(
+                (0..64)
+                    .map(|index| Point {
+                        x: index as f64,
+                        y: 1.0,
+                    })
+                    .collect(),
+                AxisKind::ContinuousNumeric,
+                KeyKind::Number,
+            ),
+        );
+        histogram.presentation.mark = MarkKind::Histogram;
+        histogram.presentation.bins = 2;
+        let data = Dataset::new("test", vec![bars("a"), bars("b"), histogram]);
+        let viewport = Viewport {
+            x_min: 0.0,
+            x_max: 63.0,
+            y_min: 0.0,
+            y_max: 33.0,
+        };
+
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        view.apply_core_view_auto_y(viewport, 1, true)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+        let right_before = view.plot().view(AxisId::Right).1;
+        assert!(
+            right_before > 10.0,
+            "histogram counts should reach the right axis: {right_before}"
+        );
+
+        let mut moved = data.clone();
+        moved.series[2].presentation.y_axis = YAxis::Left;
+        view.set_data_styled(&moved, 1, 2, ChartStyle::default())?;
+        view.apply_core_view_auto_y(viewport, 1, true)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+        let right_after = view.plot().view(AxisId::Right).1;
+        let left_after = view.plot().view(AxisId::Left).1;
+        assert!(
+            right_after < 5.0,
+            "right axis dropped the histogram: {right_after}"
+        );
+        assert!(
+            left_after > 10.0,
+            "left axis picked up the histogram: {left_after}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn manual_y_stays_fixed_across_presentation_changes() -> TestResult {
+        use ferrochart_core::testing::MonoMeasurer;
+
+        let data = dataset(&numeric_series());
+        let mut view = PlotView::new();
+        view.resize(400, 240);
+        view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+        assert!(view.apply_core_view_auto_y(full(), 1, false)?);
+
+        let mut updated = data.clone();
+        updated.series[0].presentation.line_width = 4.0;
+        view.set_data_styled(&updated, 1, 2, ChartStyle::default())?;
+        view.apply_core_view_auto_y(full(), 1, false)?;
+        view.plot_mut().build_frame(0.0, &MonoMeasurer);
+        assert_eq!(
+            view.plot().view(AxisId::Right),
+            (full().y_min, full().y_max)
+        );
         Ok(())
     }
 

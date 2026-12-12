@@ -5,6 +5,7 @@
 // Modified from FerroChart 0.6.0.
 // Inside rule labels do not reserve axis width and do not hide tick labels.
 // The axis line follows `line_visible`, while ticks and labels follow `visible`.
+// `axis_auto` exposes the existing automatic/manual axis state to the host.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
@@ -652,6 +653,13 @@ impl Plot {
         a.auto = false;
         self.invalidation = self.invalidation.max(Invalidation::Light);
         Ok(())
+    }
+
+    /// Whether axis `id` still follows its automatic range instead of a view
+    /// set by the user or the host.
+    #[must_use]
+    pub fn axis_auto(&self, id: AxisId) -> bool {
+        self.axis_ref(id).auto
     }
 
     /// The current range of axis `id`, as of the last frame for automatic
@@ -1361,6 +1369,26 @@ mod tests {
         p.set_data(m, MarkData::xy(vec![0.0, 1.0], vec![1.0, 2.0]))
             .expect("data");
         p
+    }
+
+    #[test]
+    fn axis_auto_reports_fit_and_explicit_views() {
+        let mut p = plot();
+        assert!(
+            !p.axis_auto(AxisId::Right),
+            "the fixture pins the right axis"
+        );
+        assert!(p.axis_auto(AxisId::X));
+        p.set_axis(AxisId::Right, AxisOptions::linear())
+            .expect("automatic right axis");
+        assert!(p.axis_auto(AxisId::Right));
+        p.set_view(AxisId::Right, 0.0, 1.0).expect("right view");
+        assert!(!p.axis_auto(AxisId::Right));
+        p.set_view(AxisId::X, 0.0, 1.0).expect("x view");
+        assert!(!p.axis_auto(AxisId::X));
+        p.fit();
+        assert!(p.axis_auto(AxisId::X));
+        assert!(p.axis_auto(AxisId::Right));
     }
 
     fn right_width(p: &mut Plot) -> f32 {
