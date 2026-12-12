@@ -5,9 +5,8 @@
 //!
 //! [`Dataset::bounds`](crate::Dataset::bounds) describes the raw data;
 //! [`Dataset::display_bounds`] adds the presentation: bars and areas include
-//! their base, histograms use bin counts, and stacked marks use running sums.
+//! their base, and stacked marks use running sums.
 
-use crate::histogram;
 use crate::{Dataset, MarkKind, Viewport, YAxis};
 
 /// How a mark contributes to the value extent.
@@ -15,7 +14,7 @@ use crate::{Dataset, MarkKind, Viewport, YAxis};
 enum Class {
     /// Line and scatter: the raw values only.
     Point,
-    /// Bars and histograms: values plus the base, positive/negative stacked apart.
+    /// Bars: values plus the base, positive/negative stacked apart.
     Bars,
     /// Areas: values plus the base, all values stacked together.
     Area,
@@ -25,7 +24,7 @@ impl Class {
     fn of(kind: MarkKind) -> Self {
         match kind {
             MarkKind::Line | MarkKind::Scatter => Self::Point,
-            MarkKind::Bars | MarkKind::Histogram => Self::Bars,
+            MarkKind::Bars => Self::Bars,
             MarkKind::Area => Self::Area,
         }
     }
@@ -41,9 +40,9 @@ struct Entry<'a> {
 impl Dataset {
     /// Bounds of the visible series as drawn, or `None` without visible data.
     ///
-    /// This is the range `fit` uses: bars and areas grow from their base,
-    /// a histogram plots bin counts on Y, and stacked bars/areas use the
-    /// running sums the renderer draws. Both value axes are merged.
+    /// This is the range `fit` uses: bars and areas grow from their base, and
+    /// stacked bars/areas use the running sums the renderer draws. Both value
+    /// axes are merged.
     #[must_use]
     pub fn display_bounds(&self) -> Option<Viewport> {
         let (x_min, x_max) = self.display_x_bounds()?;
@@ -85,14 +84,7 @@ impl Dataset {
             .filter(|named| named.presentation.visible && named.presentation.y_axis == axis)
         {
             let class = Class::of(named.presentation.mark);
-            let values = match named.presentation.mark {
-                MarkKind::Histogram => {
-                    let xs: Vec<f64> = named.series.points().iter().map(|point| point.x).collect();
-                    histogram::histogram(&xs, named.presentation.bins)
-                        .map_or_else(Vec::new, |histogram| histogram.counts)
-                }
-                _ => named.series.points().iter().map(|point| point.y).collect(),
-            };
+            let values: Vec<f64> = named.series.points().iter().map(|point| point.y).collect();
             entries.push(Entry {
                 values,
                 base: (class != Class::Point).then_some(named.presentation.base),
@@ -253,25 +245,6 @@ mod tests {
         .display_bounds()
         .expect("bounds");
         assert_eq!((bounds.y_min, bounds.y_max), (0.0, 35.0));
-    }
-
-    #[test]
-    fn histogram_plots_bin_counts() {
-        let points = vec![
-            Point { x: 0.0, y: 10.0 },
-            Point { x: 1.0, y: 20.0 },
-            Point { x: 2.0, y: 30.0 },
-            Point { x: 3.0, y: 40.0 },
-        ];
-        let mut named = NamedSeries::new(
-            "a",
-            Series::new(points, AxisKind::ContinuousNumeric, KeyKind::Number),
-        );
-        named.presentation.mark = MarkKind::Histogram;
-        named.presentation.bins = 2;
-        let bounds = dataset(vec![named]).display_bounds().expect("bounds");
-        assert_eq!((bounds.y_min, bounds.y_max), (0.0, 2.0));
-        assert_eq!((bounds.x_min, bounds.x_max), (0.0, 3.0));
     }
 
     #[test]

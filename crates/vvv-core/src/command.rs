@@ -210,11 +210,11 @@ pub const CATALOG: [CommandSpec; 20] = [
             "Set chart-level and per-series presentation.\n",
             "Chart options: axes=<all|x|left|right|y> (comma-separated), axis=<bool|auto>, ",
             "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
-            "mark=<line|area|scatter|bars|histogram>, ",
+            "mark=<line|area|scatter|bars>, ",
             "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
             "fill-alpha=<0..1>, base=<n>, step=<bool>, ",
             "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars/area), visible=<bool>, ",
-            "bins=<n> (histogram), band=<0..=1>.",
+            "band=<0..=1>.",
         ),
         category: Category::ChartSeries,
     },
@@ -1278,7 +1278,7 @@ impl CoreState {
     fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
-        const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible, bins, band";
+        const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -1307,7 +1307,6 @@ impl CoreState {
         let mut log: Option<bool> = None;
         let mut stack: Option<Option<String>> = None;
         let mut visible: Option<bool> = None;
-        let mut bins: Option<usize> = None;
         let mut band: Option<f32> = None;
 
         for (key, value) in &command.options {
@@ -1330,7 +1329,7 @@ impl CoreState {
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown mark `{value}`; expected line, area, scatter, bars or histogram"
+                            "chart: unknown mark `{value}`; expected line, area, scatter or bars"
                         ))
                     })?);
                 }
@@ -1366,7 +1365,6 @@ impl CoreState {
                 "log" => log = Some(parse_option_bool("chart", "log", value)?),
                 "stack" => stack = Some((!value.is_empty()).then(|| value.clone())),
                 "visible" => visible = Some(parse_option_bool("chart", "visible", value)?),
-                "bins" => bins = Some(parse_bin_count(value)?),
                 "band" => band = Some(parse_band(value)?),
                 other => {
                     return Err(CommandError::execution(format!(
@@ -1388,7 +1386,6 @@ impl CoreState {
             || log.is_some()
             || stack.is_some()
             || visible.is_some()
-            || bins.is_some()
             || band.is_some();
 
         if series_ref.is_some() && !has_series_keys {
@@ -1520,9 +1517,9 @@ impl CoreState {
                     match &presentation.stack {
                         Some(value) => {
                             let note = match presentation.mark {
-                                MarkKind::Bars | MarkKind::Area | MarkKind::Histogram => "",
+                                MarkKind::Bars | MarkKind::Area => "",
                                 MarkKind::Line | MarkKind::Scatter => {
-                                    " (inactive until mark=bars|area|histogram)"
+                                    " (inactive until mark=bars|area)"
                                 }
                             };
                             series_items.push(format!("stack {value}{note}"));
@@ -1534,10 +1531,6 @@ impl CoreState {
                     presentation.visible = value;
                     series_items.push(format!("visible {}", presentation.visible));
                 }
-                if let Some(value) = bins {
-                    presentation.bins = value;
-                    series_items.push(format!("bins {value}"));
-                }
                 if let Some(value) = band {
                     presentation.band = Some(value);
                     series_items.push(format!("band {value}"));
@@ -1546,10 +1539,7 @@ impl CoreState {
                 // Stacked bars/areas always grow from 0, so a non-zero base is
                 // silently ineffective; say so only when this command touches
                 // `base` or `stack`, and only for marks that actually stack.
-                let stacking_mark = matches!(
-                    presentation.mark,
-                    MarkKind::Bars | MarkKind::Area | MarkKind::Histogram
-                );
+                let stacking_mark = matches!(presentation.mark, MarkKind::Bars | MarkKind::Area);
                 if (base.is_some() || stack_set)
                     && stacking_mark
                     && presentation.stack.is_some()
@@ -1760,19 +1750,6 @@ fn parse_fill_alpha(value: &str) -> Result<f32, CommandError> {
         .ok_or_else(|| {
             CommandError::execution(format!(
                 "chart: fill-alpha must be a finite number in 0..=1, got `{value}`"
-            ))
-        })
-}
-
-/// Histogram bin count: an integer in `1..=1_000_000`.
-fn parse_bin_count(value: &str) -> Result<usize, CommandError> {
-    value
-        .parse::<usize>()
-        .ok()
-        .filter(|count| (1..=1_000_000).contains(count))
-        .ok_or_else(|| {
-            CommandError::execution(format!(
-                "chart: bins must be an integer in 1..=1000000, got `{value}`"
             ))
         })
 }
@@ -2253,17 +2230,6 @@ mod tests {
         assert_eq!((expected.y_min, expected.y_max), (10.0, 100.0));
         bars.execute("fit")?;
         assert_eq!(bars.viewport(), fitted(expected));
-
-        let mut histogram =
-            open_chart_dataset("fit-histogram", "x,a\n0,10\n1,20\n2,30\n3,40\n", "a")?;
-        histogram.execute("chart mark=histogram bins=2")?;
-        let expected = histogram
-            .data()
-            .and_then(Dataset::display_bounds)
-            .ok_or("histogram bounds")?;
-        assert_eq!((expected.y_min, expected.y_max), (0.0, 2.0));
-        histogram.execute("fit")?;
-        assert_eq!(histogram.viewport(), fitted(expected));
 
         let mut stacked = open_chart_dataset("fit-stack", "x,a,b\n0,10,5\n1,20,15\n", "a,b")?;
         stacked.execute("chart series=1,2 mark=bars stack=total")?;
@@ -3303,7 +3269,7 @@ mod tests {
         assert!(
             output
                 .message
-                .contains("stack total (inactive until mark=bars|area|histogram)"),
+                .contains("stack total (inactive until mark=bars|area)"),
             "{}",
             output.message
         );
@@ -3455,38 +3421,49 @@ mod tests {
     }
 
     #[test]
-    fn chart_command_sets_histogram_bins_and_band() -> TestResult {
-        let mut state = open_chart_dataset("chart-histogram", "x,a\n1,10\n2,20\n", "a")?;
-        let output = state.execute("chart mark=histogram bins=7 band=0.5")?;
-        assert!(
-            output.message.contains("mark histogram"),
-            "{}",
-            output.message
-        );
-        assert!(output.message.contains("bins 7"), "{}", output.message);
+    fn chart_command_sets_band() -> TestResult {
+        let mut state = open_chart_dataset("chart-band", "x,a\n1,10\n2,20\n", "a")?;
+        let output = state.execute("chart mark=bars band=0.5")?;
+        assert!(output.message.contains("mark bars"), "{}", output.message);
         assert!(output.message.contains("band 0.5"), "{}", output.message);
         let presentation = series_presentation(&state, 0);
-        assert_eq!(presentation.mark, MarkKind::Histogram);
-        assert_eq!(presentation.bins, 7);
+        assert_eq!(presentation.mark, MarkKind::Bars);
         assert_eq!(presentation.band, Some(0.5));
         Ok(())
     }
 
     #[test]
-    fn chart_command_rejects_bad_bins_and_band_atomically() -> TestResult {
-        let mut state = open_chart_dataset("chart-bin-band", "x,a\n1,10\n2,20\n", "a")?;
+    fn chart_command_rejects_removed_histogram_and_bins() -> TestResult {
+        let mut state = open_chart_dataset("chart-removed-histogram", "x,a\n1,10\n2,20\n", "a")?;
         let revision = state.presentation_revision();
         let before = series_presentation(&state, 0).clone();
 
-        for line in [
-            "chart bins=0",
-            "chart bins=1000001",
-            "chart bins=abc",
-            "chart bin=2",
-            "chart band=0",
-            "chart band=1.5",
-            "chart band=nan",
-        ] {
+        for line in ["chart mark=histogram", "chart bins=20"] {
+            assert!(
+                state.execute(line).is_err(),
+                "expected an error for `{line}`"
+            );
+            assert_eq!(
+                state.presentation_revision(),
+                revision,
+                "revision changed after `{line}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &before,
+                "series changed after `{line}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn chart_command_rejects_bad_band_atomically() -> TestResult {
+        let mut state = open_chart_dataset("chart-band-atomic", "x,a\n1,10\n2,20\n", "a")?;
+        let revision = state.presentation_revision();
+        let before = series_presentation(&state, 0).clone();
+
+        for line in ["chart band=0", "chart band=1.5", "chart band=nan"] {
             assert!(
                 state.execute(line).is_err(),
                 "expected an error for `{line}`"
@@ -3838,7 +3815,7 @@ mod tests {
             "axis-line=<bool|auto>",
             "grid=<bool|auto>",
             "series=<name|n>",
-            "mark=<line|area|scatter|bars|histogram>",
+            "mark=<line|area|scatter|bars>",
             "color=<#rrggbb|empty>",
             "line-width=<n>",
             "line-style=<solid|dashed|dotted>",
@@ -3849,7 +3826,6 @@ mod tests {
             "log=<bool>",
             "stack=<name|empty>",
             "visible=<bool>",
-            "bins=<n>",
             "band=<0..=1>",
         ] {
             assert!(

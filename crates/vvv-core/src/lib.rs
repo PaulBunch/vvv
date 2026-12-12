@@ -7,7 +7,6 @@ pub mod command;
 pub mod csv;
 pub mod datetime;
 mod display;
-pub mod histogram;
 pub mod presentation;
 pub mod profile;
 pub mod profile_store;

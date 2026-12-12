@@ -113,8 +113,6 @@ pub enum MarkKind {
     Scatter,
     /// Vertical bars.
     Bars,
-    /// Binned distribution derived from the series.
-    Histogram,
 }
 
 impl MarkKind {
@@ -126,7 +124,6 @@ impl MarkKind {
             Self::Area => "area",
             Self::Scatter => "scatter",
             Self::Bars => "bars",
-            Self::Histogram => "histogram",
         }
     }
 
@@ -138,7 +135,6 @@ impl MarkKind {
             "area" => Some(Self::Area),
             "scatter" => Some(Self::Scatter),
             "bars" => Some(Self::Bars),
-            "histogram" => Some(Self::Histogram),
             _ => None,
         }
     }
@@ -312,9 +308,9 @@ pub struct Presentation {
     pub line_width: f32,
     /// Line dash pattern.
     pub line_style: LineStyle,
-    /// Opacity of the fill for `area`, `bars`, `histogram` and `scatter`,
-    /// 0 to 1; `None` keeps the per-mark default (`0.30` for `area`, otherwise
-    /// opaque). Ignored by `line`, which has no fill.
+    /// Opacity of the fill for `area`, `bars` and `scatter`, 0 to 1; `None`
+    /// keeps the per-mark default (`0.30` for `area`, otherwise opaque).
+    /// Ignored by `line`, which has no fill.
     pub fill_alpha: Option<f32>,
     /// Base line that `area` and `bars` grow from (the vendor `base_value`).
     pub base: f64,
@@ -329,8 +325,6 @@ pub struct Presentation {
     pub stack: Option<String>,
     /// Whether the series is drawn.
     pub visible: bool,
-    /// Number of equal X-value bins for a `histogram` mark.
-    pub bins: usize,
     /// Fraction of a slot a bar fills; `None` keeps the vendor default.
     pub band: Option<f32>,
 }
@@ -352,7 +346,6 @@ impl Default for Presentation {
             log: false,
             stack: None,
             visible: true,
-            bins: 20,
             band: None,
         }
     }
@@ -379,7 +372,6 @@ mod tests {
         assert!(!presentation.log);
         assert_eq!(presentation.stack, None);
         assert!(presentation.visible);
-        assert_eq!(presentation.bins, 20);
         assert_eq!(presentation.band, None);
     }
 
@@ -402,7 +394,6 @@ mod tests {
             MarkKind::Area,
             MarkKind::Scatter,
             MarkKind::Bars,
-            MarkKind::Histogram,
         ] {
             assert_eq!(MarkKind::from_token(kind.as_str()), Some(kind));
             assert_eq!(MarkKind::from_token(&kind.to_string()), Some(kind));
@@ -452,7 +443,6 @@ mod tests {
             log: true,
             stack: Some("volume".to_string()),
             visible: false,
-            bins: 40,
             band: Some(0.6),
         };
         let json = serde_json::to_value(&presentation)?;
@@ -460,7 +450,6 @@ mod tests {
         assert_eq!(json["color"], json!("#8ec07c"));
         assert_eq!(json["line_style"], json!("dashed"));
         assert_eq!(json["y_axis"], json!("right"));
-        assert_eq!(json["bins"], json!(40));
         assert!(
             json["band"]
                 .as_f64()
