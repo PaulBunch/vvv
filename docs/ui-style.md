@@ -225,7 +225,7 @@ Manual annotations have no tag (absence means human). DSL- and agent-created ann
 - `Theme.background = bg.canvas`, `grid = grid`, `text = text.muted`, `line = series 1`, `font_size = 12`.
 - Axis lines are hidden in Stage 1: the chart theme passes `axis_line = bg.canvas`, so only the grid carries the scale. `axis.line` stays reserved in the palette for a later axis-emphasis decision.
 - The chart texture is inset `8 px` from the panel edges (`chart.inset`) so axis labels do not touch the window or neighbouring panels.
-- The fitted viewport gets breathing room on all four sides: **`3%`** of the data span per side, applied when a dataset opens or `reset` runs, so pan/zoom never re-applies it. The core pads X; the value axes use the same `3%` in their automatic range. The value can be tuned after the first render.
+- The fitted viewport gets breathing room on all four sides: **`3%`** of the data span per side, applied when a dataset opens or `fit` runs, so pan/zoom never re-applies it. The core pads X; the value axes use the same `3%` in their automatic range. The value can be tuned after the first render.
 - Crosshair and axis readouts use the same tabular mono and fixed decimals as the status bar.
 
 ## Visual iteration (non-blocking)

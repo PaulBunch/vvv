@@ -48,7 +48,7 @@ MCP Adapter (Stage 4) ──────────────────┘
 **Positionals are a deliberate exception** for:
 
 - file paths: `open <path>`, `save [path]`, `load-session <path>`;
-- domain coordinates and numeric operands: `range <x_min> <x_max>`, `zoom <factor>`, `pan <dx> [dy]`, `vline <x>`, `hline <y>`, `zone <x1> <x2>`;
+- domain coordinates and numeric operands: `range <min> <max>`, `zoom <factor>`, `pan <dx> [dy]`, `vline <x>`, `hline <y>`, `zone <x1> <x2>`;
 - a single name or identifier: `profile-save <name>`, `help [command]`.
 
 **Positionals are not allowed** for flags and behaviour settings (`numbers`, `pad`, `label`, `delimiter`, `on-error`, ...): those are always `key=value`. Do not introduce subcommand-style options (`table numbers`) when `key=value` covers them.
@@ -118,32 +118,61 @@ Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_C
 
 ### Viewport & Navigation
 
-| Command | Alias | Syntax                  | Description                                                                           |
-| :------ | :---- | :---------------------- | :------------------------------------------------------------------------------------ |
-| `range` | `r`   | `range <x_min> <x_max>` | Set the visible horizontal domain range explicitly.                                   |
-| `zoom`  | `z`   | `zoom <factor>`         | Zoom the horizontal viewport around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
-| `pan`   | `p`   | `pan <dx> [dy]`         | Shift the visible viewport by logical delta `dx` (and optional `dy`).                 |
-| `reset` | —     | `reset`                 | Reset viewport bounds to fit the visible series as drawn (`auto-fit`).                |
+| Command | Alias | Syntax                               | Description                                                                     |
+| :------ | :---- | :----------------------------------- | :------------------------------------------------------------------------------ |
+| `range` | `r`   | `range <min> <max> [axis=<id>]`      | Set the visible range of one axis explicitly.                                   |
+| `zoom`  | `z`   | `zoom <factor> [axis=<id>]`          | Zoom the selected axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
+| `pan`   | `p`   | `pan <dx> [dy] [axis=<id>]`          | Shift the viewport by logical delta `dx` (and optional `dy`).                   |
+| `fit`   | —     | `fit [axes=<id>[,<id>...]]`          | Auto-fit the selected axes to the visible series as drawn.                      |
+| `view`  | —     | `view axis=<id> mode=<auto\|manual>` | Switch one axis between an automatic and a manual range.                        |
 
-`reset` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, a `histogram` contributes its bin counts on Y, and stacked `bars`/`area` use the running sums. Both value axes return to their automatic range, so each axis fits the series assigned to it. Pan and zoom never re-fit; `reset` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins the right Y axis until the next `reset`.
+**Options — `range`, `zoom`, `pan`, `fit`, `view`**
+
+| Option | Values                                                 | Default                                     | Meaning                           |
+| :----- | :----------------------------------------------------- | :------------------------------------------ | :-------------------------------- |
+| `axis` | `x`, `left`, `right`                                   | `x` for `range`/`zoom`; `right` for Y `pan` | Single axis the value applies to. |
+| `axes` | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`                                       | Axes fitted by `fit`.             |
+| `mode` | `auto`, `manual`                                       | —                                           | Range mode set by `view`.         |
+
+`axis=` takes exactly one id and `axes=` takes a comma-separated list; a command accepts one or the other, never both. For `pan`, `dx` always moves X while `dy` moves the right value axis unless `axis=left` selects the left one; `axis=x` with `dy`, and any `axis=` without `dy`, are rejected.
+
+`fit` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, a `histogram` contributes its bin counts on Y, and stacked `bars`/`area` use the running sums. Every selected axis returns to its automatic range, so each value axis fits the series assigned to it. `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X. `view` switches one axis between `auto` and `manual` without moving its current visible range. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins a value axis until a `fit` that includes it.
+
+```text
+range 1700000000 1710000000
+range 0 10 axis=left
+zoom 2 axis=left
+pan 5 -3
+pan 2 axis=left
+fit
+fit axes=left,right
+view axis=right mode=manual
+view axis=x mode=auto
+```
 
 ### Logical Annotations
 
-| Command             | Alias | Syntax                          | Description                                               |
-| :------------------ | :---- | :------------------------------ | :-------------------------------------------------------- |
-| `vline`             | `vl`  | `vline <x> [label=<text>]`      | Place a vertical marker line at logical coordinate `x`.   |
-| `hline`             | `hl`  | `hline <y> [label=<text>]`      | Place a horizontal marker line at logical coordinate `y`. |
-| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>]` | Highlight a logical X interval `[x1, x2]`.                |
-| `clear-annotations` | `ca`  | `clear-annotations`             | Remove all user annotations from the active state.        |
+| Command             | Alias | Syntax                                        | Description                                               |
+| :------------------ | :---- | :-------------------------------------------- | :-------------------------------------------------------- |
+| `vline`             | `vl`  | `vline <x> [label=<text>] [axis=x]`           | Place a vertical marker line at logical coordinate `x`.   |
+| `hline`             | `hl`  | `hline <y> [label=<text>] [axis=left\|right]` | Place a horizontal marker line at logical coordinate `y`. |
+| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>] [axis=x]`      | Highlight a logical X interval `[x1, x2]`.                |
+| `clear-annotations` | `ca`  | `clear-annotations`                           | Remove all user annotations from the active state.        |
 
 **Options — `vline`, `hline`, `zone`**
 
-| Option  | Values                            | Default | Meaning                                   |
-| :------ | :-------------------------------- | :------ | :---------------------------------------- |
-| `label` | text; quote it when it has spaces | none    | Annotation caption shown with the marker. |
+| Option  | Values                                              | Default      | Meaning                                   |
+| :------ | :-------------------------------------------------- | :----------- | :---------------------------------------- |
+| `label` | text; quote it when it has spaces                   | none         | Annotation caption shown with the marker. |
+| `axis`  | `x` for `vline`/`zone`; `left`, `right` for `hline` | `x`, `right` | Axis the annotation is anchored to.       |
+
+`vline` and `zone` mark the horizontal axis, so `axis=x` is their only accepted value. `hline` defaults to the right value axis and rejects `axis=x`.
 
 ```text
 vline 42 label=Breakout
+vline 42 axis=x
+hline 3 axis=left
+hline 1.25 label=Resistance axis=right
 zone 100 200 label="Entry zone"
 ```
 
@@ -181,22 +210,22 @@ Chart-level options:
 
 Series-level options:
 
-| Option       | Values                                         | Default     | Meaning                                                                |
-| :----------- | :--------------------------------------------- | :---------- | :--------------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                            |
-| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` bins the X values.      |
-| `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.        |
-| `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`.     |
-| `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.             |
-| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                       |
-| `base`       | finite number                                  | `0`         | Base line `area`/`bars` grow from; ignored by other marks.             |
-| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.        |
-| `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                             |
-| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                           |
-| `stack`      | name; empty clears                             | overlay     | Bars/area stack group; same name and mark kind add up.                 |
-| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                       |
-| `bins`       | integer `1..=1000000`                          | `20`        | Equal X-value bins for `histogram`; ignored by other marks.            |
-| `band`       | finite number `0 < band <= 1`                  | vendor      | Bar slot fraction; `histogram` defaults to `1.0`, `bars` to `0.8`.     |
+| Option       | Values                                         | Default     | Meaning                                                            |
+| :----------- | :--------------------------------------------- | :---------- | :----------------------------------------------------------------- |
+| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                        |
+| `mark`       | `line`, `area`, `scatter`, `bars`, `histogram` | `line`      | Mark kind; `area` fills down to 0, `histogram` bins the X values.  |
+| `color`      | `#rrggbb`; empty clears                        | palette     | Explicit series color; empty returns to the positional palette.    |
+| `line-width` | finite number `> 0`                            | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`. |
+| `line-style` | `solid`, `dashed`, `dotted`                    | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.         |
+| `fill-alpha` | finite number in `0.0..=1.0`                   | `0.30`      | Opacity of `area` fills; ignored by other marks.                   |
+| `base`       | finite number                                  | `0`         | Base line `area`/`bars` grow from; ignored by other marks.         |
+| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Draw `line`/`area` edges as steps instead of straight segments.    |
+| `y-axis`     | `left`, `right`                                | `right`     | Value axis the series is measured against.                         |
+| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `false`     | Logarithmic value axis on this series' side.                       |
+| `stack`      | name; empty clears                             | overlay     | Bars/area stack group; same name and mark kind add up.             |
+| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)         | `true`      | Draw the series.                                                   |
+| `bins`       | integer `1..=1000000`                          | `20`        | Equal X-value bins for `histogram`; ignored by other marks.        |
+| `band`       | finite number `0 < band <= 1`                  | vendor      | Bar slot fraction; `histogram` defaults to `1.0`, `bars` to `0.8`. |
 
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
@@ -313,9 +342,9 @@ For Stage 1 Task 4 (_Unified command surface_), keep the scope tight:
 - Provide the prompt state/filtering helper (or minimal `egui` command-bar widget) in `vvv-ui` backed by the `vvv-core` catalog, without building full side panels yet.
 - File I/O in `open` / `save` may use lightweight state/stub hooks if Stage 1 Task 6 (CSV loader) is not yet implemented, keeping the command signatures stable.
 
-## 7. Approved Command-Model Decisions (Next Implementation)
+## 7. Approved Command-Model Decisions
 
-These decisions are approved for the next command-surface step. The catalog above still reflects the current build until that step lands; in particular, the current `reset` auto-fit becomes `fit`.
+These decisions are implemented in the catalog above: `fit` replaced the old auto-fit `reset`, and the `axis=`/`axes=` selectors are available. The hard `reset` in §7.3 remains a future task.
 
 ### 7.1 Axis selectors
 
@@ -347,7 +376,7 @@ vline 42 axis=x
 - `fit [axes=...]` auto-fits the selected axes (default: all). It never asks for confirmation.
 - `range`, `zoom` and `pan` set the targeted axis to manual. `pan` by X never changes a Y mode.
 - `view axis=<id> mode=auto|manual` switches one axis explicitly without changing its current range. Switching to manual keeps the current visible range; switching to auto hands the axis back to the data.
-- A port of view modes is per axis, persisted with the viewport in sessions, and reported by `status`.
+- View modes are per axis and persisted with the viewport in sessions.
 - `auto` currently means the vendor `AxisRange::Auto` over all visible data. Fitting Y to only the data inside the current X viewport is a separate future mode (`auto-window`, see [ROADMAP.md](../ROADMAP.md)).
 
 ### 7.3 Destructive commands and `reset`
@@ -360,4 +389,4 @@ vline 42 axis=x
   - headless/script/agent input: fail with an actionable hint to rerun with `confirm=true` instead of blocking on a prompt.
 - `confirm=true` is an explicit opt-in, not a replacement for validation; a rejected command still changes nothing.
 
-Implementation status: the catalog still names the current auto-fit command `reset` and has no `axis=` selectors. The `fit`/`axis`/`axes`/`view` model described here is the target for the next command-surface step.
+Implementation status: the catalog above implements `fit`, per-axis `auto`/`manual`, and the `axis=`/`axes=` selectors. The hard `reset` and the other destructive commands in §7.3 remain future work.
