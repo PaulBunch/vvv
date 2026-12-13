@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Modified from FerroChart 0.6.0.
-// Arrow/Home/End keyboard navigation for the generic plot.
+// Arrow/Home/End keyboard navigation for the generic plot; Shift + wheel or
+// drag pans an x or y axis.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Input handling (pan, zoom, kinetic panning, hover, click) and the events
@@ -116,6 +117,12 @@ pub(crate) enum Gesture {
         axis: AxisId,
         last: PointPx,
     },
+    /// Shift + dragging along a y axis pans it.
+    PanAxis {
+        id: u64,
+        axis: AxisId,
+        last: PointPx,
+    },
 }
 
 /// Kinetic panning: velocity in px/ms and the time of the last step.
@@ -168,6 +175,7 @@ impl Plot {
                 kind,
                 pos,
                 button: Button::Left,
+                mods,
                 time_ms,
                 ..
             } => {
@@ -193,6 +201,10 @@ impl Plot {
                             self.set_pointer(Some(p));
                         }
                         consumed(self.hover_cursor())
+                    }
+                    Region::Axis(axis) if mods.shift => {
+                        self.input.gesture = Gesture::PanAxis { id, axis, last: p };
+                        consumed(axis_cursor(axis))
                     }
                     Region::Axis(axis) if self.scalable(axis) => {
                         self.input.gesture = Gesture::Scale { id, axis, last: p };
@@ -221,6 +233,19 @@ impl Plot {
                         consumed(self.hover_cursor())
                     }
                     Gesture::Pan { id: d, .. } if d == id => self.drag_to(p, time_ms),
+                    Gesture::PanAxis { id: d, axis, last } if d == id => {
+                        let n = self.category_count(axis);
+                        let delta = if axis == AxisId::X {
+                            p.x - last.x
+                        } else {
+                            p.y - last.y
+                        };
+                        if self.axis_mut(axis).pan_px(f64::from(delta), n) {
+                            self.view_changed();
+                        }
+                        self.input.gesture = Gesture::PanAxis { id, axis, last: p };
+                        consumed(axis_cursor(axis))
+                    }
                     Gesture::Scale { id: d, axis, last } if d == id => {
                         self.scale_drag(axis, last, p);
                         self.input.gesture = Gesture::Scale { id, axis, last: p };
@@ -282,6 +307,10 @@ impl Plot {
                         self.input.gesture = Gesture::Idle;
                         consumed(axis_cursor(axis))
                     }
+                    Gesture::PanAxis { id: d, axis, .. } if d == id => {
+                        self.input.gesture = Gesture::Idle;
+                        consumed(axis_cursor(axis))
+                    }
                     _ => InputResult::default(),
                 }
             }
@@ -293,6 +322,7 @@ impl Plot {
                     Gesture::Press { id: d, .. }
                     | Gesture::Pan { id: d, .. }
                     | Gesture::Scale { id: d, .. }
+                    | Gesture::PanAxis { id: d, .. }
                         if d == id =>
                     {
                         self.input.gesture = Gesture::Idle;
@@ -339,9 +369,19 @@ impl Plot {
             InputEvent::DoubleClick {
                 pos,
                 button: Button::Left,
-            } if self.region(pos.to_px(dpr)) == Region::Plot => {
-                self.fit();
-                consumed(self.hover_cursor())
+            } => {
+                let p = pos.to_px(dpr);
+                match self.region(p) {
+                    Region::Plot => {
+                        self.fit();
+                        consumed(self.hover_cursor())
+                    }
+                    Region::Axis(axis) => {
+                        self.fit_axis(axis);
+                        consumed(axis_cursor(axis))
+                    }
+                    Region::Outside => InputResult::default(),
+                }
             }
             _ => InputResult::default(),
         }
@@ -572,6 +612,10 @@ impl Plot {
         let zoom = (-f64::from(dy) * WHEEL_ZOOM).exp();
         let nx = self.category_count(AxisId::X);
         let changed = match region {
+            Region::Axis(id @ (AxisId::Left | AxisId::Right)) if mods.shift => {
+                let n = self.category_count(id);
+                self.axis_mut(id).pan_px(f64::from(dy * dpr), n)
+            }
             Region::Axis(id @ (AxisId::Left | AxisId::Right)) => {
                 self.axis_mut(id).zoom_px(f64::from(p.y), zoom)
             }
@@ -719,5 +763,237 @@ fn axis_cursor(a: AxisId) -> CursorIcon {
         CursorIcon::EwResize
     } else {
         CursorIcon::NsResize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::axis::AxisOptions;
+    use crate::mark::{MarkData, MarkKind, MarkOptions};
+    use crate::plot::PlotOptions;
+    use ferrochart_core::geom::{RectPx, SizeCss};
+    use ferrochart_core::testing::MonoMeasurer;
+
+    fn plot() -> Plot {
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 1.0);
+        p.set_axis(AxisId::Left, AxisOptions::linear())
+            .expect("left axis");
+        p.set_axis(AxisId::Right, AxisOptions::linear())
+            .expect("right axis");
+        let m = p
+            .add_mark(MarkKind::Line, MarkOptions::default())
+            .expect("mark");
+        p.set_data(m, MarkData::xy(vec![0.0, 1.0], vec![1.0, 2.0]))
+            .expect("data");
+        p.build_frame(0.0, &MonoMeasurer);
+        p
+    }
+
+    fn center(r: RectPx) -> PointCss {
+        PointCss {
+            x: r.x + r.w * 0.5,
+            y: r.y + r.h * 0.5,
+        }
+    }
+
+    fn mods(shift: bool) -> Modifiers {
+        Modifiers {
+            shift,
+            ..Modifiers::default()
+        }
+    }
+
+    fn same(a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12
+    }
+
+    fn drag_axis(p: &mut Plot, r: RectPx, shift: bool) {
+        let start = center(r);
+        let end = PointCss {
+            x: start.x,
+            y: start.y + 20.0,
+        };
+        let events = [
+            InputEvent::PointerDown {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: start,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 0.0,
+            },
+            InputEvent::PointerMove {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: end,
+                mods: mods(shift),
+                time_ms: 16.0,
+            },
+            InputEvent::PointerUp {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: end,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 32.0,
+            },
+        ];
+        for event in events {
+            assert!(p.handle_input(event).consumed);
+        }
+    }
+
+    fn wheel_axis(p: &mut Plot, r: RectPx, shift: bool) {
+        let result = p.handle_input(InputEvent::Wheel {
+            pos: center(r),
+            delta: WheelDelta::Lines { x: 0.0, y: 1.0 },
+            mods: mods(shift),
+        });
+        assert!(result.consumed);
+    }
+
+    fn drag_axis_h(p: &mut Plot, r: RectPx, shift: bool) {
+        let start = center(r);
+        let end = PointCss {
+            x: start.x + 20.0,
+            y: start.y,
+        };
+        let events = [
+            InputEvent::PointerDown {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: start,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 0.0,
+            },
+            InputEvent::PointerMove {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: end,
+                mods: mods(shift),
+                time_ms: 16.0,
+            },
+            InputEvent::PointerUp {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: end,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 32.0,
+            },
+        ];
+        for event in events {
+            assert!(p.handle_input(event).consumed);
+        }
+    }
+
+    #[test]
+    fn shift_wheel_pans_only_the_hovered_y_axis() {
+        let mut p = plot();
+        let x = p.view(AxisId::X);
+        let left = p.view(AxisId::Left);
+        let right = p.view(AxisId::Right);
+        let left_axis = p.layout().left_axis;
+
+        wheel_axis(&mut p, left_axis, true);
+
+        assert!(!same(p.view(AxisId::Left), left));
+        assert!(same(p.view(AxisId::X), x));
+        assert!(same(p.view(AxisId::Right), right));
+        assert!(!p.axis_auto(AxisId::Left));
+
+        let mut p = plot();
+        let x = p.view(AxisId::X);
+        let left = p.view(AxisId::Left);
+        let right = p.view(AxisId::Right);
+        let right_axis = p.layout().right_axis;
+
+        wheel_axis(&mut p, right_axis, true);
+
+        assert!(!same(p.view(AxisId::Right), right));
+        assert!(same(p.view(AxisId::X), x));
+        assert!(same(p.view(AxisId::Left), left));
+    }
+
+    #[test]
+    fn shift_drag_pans_only_the_hovered_y_axis() {
+        for axis in [AxisId::Left, AxisId::Right] {
+            let mut p = plot();
+            let x = p.view(AxisId::X);
+            let left = p.view(AxisId::Left);
+            let right = p.view(AxisId::Right);
+            let rect = match axis {
+                AxisId::Left => p.layout().left_axis,
+                AxisId::Right => p.layout().right_axis,
+                AxisId::X => unreachable!(),
+            };
+
+            drag_axis(&mut p, rect, true);
+
+            match axis {
+                AxisId::Left => {
+                    assert!(!same(p.view(AxisId::Left), left));
+                    assert!(same(p.view(AxisId::Right), right));
+                }
+                AxisId::Right => {
+                    assert!(!same(p.view(AxisId::Right), right));
+                    assert!(same(p.view(AxisId::Left), left));
+                }
+                AxisId::X => unreachable!(),
+            }
+            assert!(same(p.view(AxisId::X), x));
+            assert!(!p.axis_auto(axis));
+        }
+    }
+
+    #[test]
+    fn axis_drag_and_wheel_without_shift_still_zoom() {
+        let mut p = plot();
+        let x = p.view(AxisId::X);
+        let left = p.view(AxisId::Left);
+        let left_axis = p.layout().left_axis;
+
+        drag_axis(&mut p, left_axis, false);
+        let dragged = p.view(AxisId::Left);
+        assert!((dragged.1 - dragged.0) > (left.1 - left.0));
+        assert!(same(p.view(AxisId::X), x));
+
+        let before_wheel = p.view(AxisId::Left);
+        wheel_axis(&mut p, left_axis, false);
+        let after_wheel = p.view(AxisId::Left);
+        assert!(!same(after_wheel, before_wheel));
+        assert!(same(p.view(AxisId::X), x));
+    }
+
+    #[test]
+    fn shift_drag_on_x_axis_pans_only_the_x_axis() {
+        let mut p = plot();
+        let x = p.view(AxisId::X);
+        let left = p.view(AxisId::Left);
+        let right = p.view(AxisId::Right);
+        let x_axis = p.layout().x_axis;
+
+        drag_axis_h(&mut p, x_axis, true);
+
+        assert!(!same(p.view(AxisId::X), x));
+        assert!(same(p.view(AxisId::Left), left));
+        assert!(same(p.view(AxisId::Right), right));
+        assert!(!p.axis_auto(AxisId::X));
+    }
+
+    #[test]
+    fn x_axis_drag_without_shift_still_zooms() {
+        let mut p = plot();
+        let x = p.view(AxisId::X);
+        let left = p.view(AxisId::Left);
+        let x_axis = p.layout().x_axis;
+
+        drag_axis_h(&mut p, x_axis, false);
+        let dragged = p.view(AxisId::X);
+        assert!((dragged.1 - dragged.0) < (x.1 - x.0));
+        assert!(same(p.view(AxisId::Left), left));
     }
 }

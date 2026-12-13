@@ -167,9 +167,13 @@ impl PlotView {
             match self.marks.get(index).copied() {
                 Some(id) if self.plot.mark_kind(id) == Some(kind) => {
                     self.plot.set_mark_options(id, options)?;
-                    if data_changed {
-                        self.plot
-                            .set_data(id, mark_data(&named.series, self.x_scale))?;
+                    // A scatter's dot size lives in `MarkData`, so a
+                    // presentation change (marker size) must refresh it too.
+                    if data_changed || kind == PlotMarkKind::Scatter {
+                        self.plot.set_data(
+                            id,
+                            mark_data(&named.series, self.x_scale, &named.presentation),
+                        )?;
                     }
                 }
                 Some(id) => {
@@ -178,14 +182,18 @@ impl PlotView {
                     self.plot.remove_mark(id)?;
                     let new_id = self.plot.add_mark(kind, options)?;
                     self.marks[index] = new_id;
-                    self.plot
-                        .set_data(new_id, mark_data(&named.series, self.x_scale))?;
+                    self.plot.set_data(
+                        new_id,
+                        mark_data(&named.series, self.x_scale, &named.presentation),
+                    )?;
                 }
                 None => {
                     let id = self.plot.add_mark(kind, options)?;
                     self.marks.push(id);
-                    self.plot
-                        .set_data(id, mark_data(&named.series, self.x_scale))?;
+                    self.plot.set_data(
+                        id,
+                        mark_data(&named.series, self.x_scale, &named.presentation),
+                    )?;
                 }
             }
         }
@@ -467,6 +475,14 @@ fn axis_options(series: &Series, style: AxisStyle) -> AxisOptions {
         (AxisKind::Categorical, _) => AxisOptions::category(),
         _ => AxisOptions::linear(),
     };
+    // A 3% horizontal air margin matches the `Chart` auto fit; a category
+    // axis keeps its own zero margin.
+    if series.axis_kind() != AxisKind::Categorical {
+        options.range = AxisRange::Auto {
+            include_zero: false,
+            margin: 0.03,
+        };
+    }
     options.visible = style.visible.unwrap_or(options.visible);
     options.line_visible = style.line_visible.unwrap_or(false);
     options.grid = style
@@ -482,6 +498,10 @@ fn plot_mark_kind(kind: MarkKind) -> PlotMarkKind {
         MarkKind::Area => PlotMarkKind::Area,
         MarkKind::Scatter => PlotMarkKind::Scatter,
         MarkKind::Bars => PlotMarkKind::Bars,
+        // `candles` and `ohlc-bars` need OHLC bars; on a non-OHLC dataset
+        // they fall back to a line so the mark stays visible instead of being
+        // ignored (the command rejects these marks on X-Y data).
+        MarkKind::Candles | MarkKind::OhlcBars => PlotMarkKind::Line,
     }
 }
 
@@ -492,10 +512,11 @@ fn y_axis_options(log: bool, used: bool, style: AxisStyle) -> AxisOptions {
     } else {
         AxisOptions::linear()
     };
-    // Mirror the core's 3% fit padding; bars and areas still snap to zero.
+    // Mirror the core's 10% price fit padding; bars and areas still snap to
+    // zero. Matches the `Chart` PRICE_MARGINS.
     options.range = AxisRange::Auto {
         include_zero: false,
-        margin: 0.03,
+        margin: 0.10,
     };
     options.visible = style.visible.unwrap_or(used);
     options.line_visible = style.line_visible.unwrap_or(false);
@@ -539,14 +560,22 @@ fn resolved_color(presentation: &Presentation, index: usize) -> Color {
 }
 
 /// Vendor mark data for one core series.
-fn mark_data(series: &Series, x_scale: f64) -> MarkData {
+fn mark_data(series: &Series, x_scale: f64, presentation: &Presentation) -> MarkData {
     let x = series
         .points()
         .iter()
         .map(|point| point.x * x_scale)
         .collect();
     let y = series.points().iter().map(|point| point.y).collect();
-    MarkData::xy(x, y)
+    let mut data = MarkData::xy(x, y);
+    // The vendor sizes scatter dots per point, not through `MarkOptions`.
+    // `marker-size` owns that diameter; `None` keeps the vendor default.
+    if presentation.mark == MarkKind::Scatter
+        && let Some(size) = presentation.marker_size
+    {
+        data.size = Some(vec![size; data.len()]);
+    }
+    data
 }
 
 /// Vendor mark options for one series presentation.
@@ -554,16 +583,25 @@ fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -
     let base_color = Rgba::hex(resolved_color(presentation, index).to_rgb24());
     // One fill-opacity key for every fill mark: `area` fades through the
     // vendor's `fill_alpha` (its edge stays opaque); bars and scatter dots
-    // carry the alpha on their color. `line` has no fill.
+    // carry the alpha on their color. `line` has no fill. Areas use 0.25 to
+    // match the plot engine's default fill.
     let fill_alpha = presentation.fill_alpha.unwrap_or(match presentation.mark {
-        MarkKind::Area => 0.30,
+        MarkKind::Area => 0.25,
         _ => 1.0,
     });
     let color = match presentation.mark {
-        MarkKind::Area | MarkKind::Line => base_color,
+        MarkKind::Area | MarkKind::Line | MarkKind::Candles | MarkKind::OhlcBars => base_color,
         MarkKind::Scatter | MarkKind::Bars => {
             base_color.with_alpha((fill_alpha * 255.0).round() as u8)
         }
+    };
+    let down_color = presentation.down_color.map(|c| Rgba::hex(c.to_rgb24()));
+    // An area's fill below the base falls back to the theme down color, so the
+    // two sides of the base read as up/down; other marks keep `None` unless
+    // the series sets a down color (bars use it for declining items).
+    let down_color = match presentation.mark {
+        MarkKind::Area => Some(down_color.unwrap_or(crate::theme::GRUVBOX_DARK.down)),
+        _ => down_color,
     };
     MarkOptions {
         y_axis: match presentation.y_axis {
@@ -571,6 +609,7 @@ fn mark_options(presentation: &Presentation, index: usize, stack: Option<u32>) -
             YAxis::Right => AxisId::Right,
         },
         color: Some(color),
+        down_color,
         line_width: Css(presentation.line_width),
         line_style: match presentation.line_style {
             LineStyle::Solid => LineDash::Solid,
@@ -777,6 +816,60 @@ mod tests {
     }
 
     #[test]
+    fn scatter_marker_size_sets_the_point_size() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Scatter;
+        named.presentation.marker_size = Some(7.0);
+        let data = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&data, 1)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let points = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(points.size, Some(vec![7.0; 64]));
+
+        // A presentation-only marker-size change refreshes the mark data.
+        let mut updated = data.clone();
+        updated.series[0].presentation.marker_size = Some(11.0);
+        assert!(view.set_data_styled(&updated, 1, 2, ChartStyle::default())?);
+        let points = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(points.size, Some(vec![11.0; 64]));
+
+        // `line-width` alone no longer sizes scatter dots.
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Scatter;
+        named.presentation.line_width = 7.0;
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let data = view.plot().mark_data(id).ok_or("no data")?;
+        assert_eq!(data.size, None);
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_maps_down_color() -> TestResult {
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Bars;
+        named.presentation.down_color = Some(Color::hex(0xFB_4934));
+        let dataset = Dataset::new("test", vec![named]);
+
+        let mut view = PlotView::new();
+        assert!(view.set_data(&dataset, 1)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.down_color, Some(Rgba::hex(0xFB_4934)));
+
+        // Unset keeps the theme down color.
+        let mut named = NamedSeries::new("a", numeric_series());
+        named.presentation.mark = MarkKind::Bars;
+        assert!(view.set_data(&Dataset::new("test", vec![named]), 2)?);
+        let id = *view.marks.first().ok_or("no mark")?;
+        let options = view.plot().mark_options(id).ok_or("no options")?;
+        assert_eq!(options.down_color, None);
+        Ok(())
+    }
+
+    #[test]
     fn presentation_maps_area_fill_and_step() -> TestResult {
         let mut named = NamedSeries::new("a", numeric_series());
         named.presentation.mark = MarkKind::Area;
@@ -793,6 +886,8 @@ mod tests {
         assert!((options.fill_alpha - 0.4).abs() < f32::EPSILON);
         // The area edge stays opaque; only the fill fades.
         assert_eq!(options.color.ok_or("no color")?.a, 255);
+        // Below the base the area uses the theme down color by default.
+        assert_eq!(options.down_color, Some(crate::theme::GRUVBOX_DARK.down));
         assert_eq!(options.base_value, 100.0);
         assert!(options.step_line);
         Ok(())
@@ -817,7 +912,7 @@ mod tests {
         let options = view.plot().mark_options(id).ok_or("no options")?;
         assert_eq!(options.color.ok_or("no color")?.a, 255, "line has no fill");
 
-        // Unset: bars stay opaque, area falls back to binjr's 0.30.
+        // Unset: bars stay opaque, area falls back to the 0.25 fill.
         let mut bars = NamedSeries::new("a", numeric_series());
         bars.presentation.mark = MarkKind::Bars;
         view.set_data(&Dataset::new("test", vec![bars]), 3)?;
@@ -831,7 +926,12 @@ mod tests {
         view.set_data(&Dataset::new("test", vec![area]), 4)?;
         let id = *view.marks.first().ok_or("no mark")?;
         let options = view.plot().mark_options(id).ok_or("no options")?;
-        assert!((options.fill_alpha - 0.30).abs() < f32::EPSILON);
+        assert!((options.fill_alpha - 0.25).abs() < f32::EPSILON);
+        assert_eq!(
+            options.down_color,
+            Some(crate::theme::GRUVBOX_DARK.down),
+            "area below the base uses the theme down color"
+        );
         Ok(())
     }
 
@@ -937,6 +1037,21 @@ mod tests {
         assert!(view.plot().axis_auto(AxisId::X));
         assert!(view.plot().axis_auto(AxisId::Left));
         assert!(view.plot().axis_auto(AxisId::Right));
+        // Auto margins match the Chart: 3% on X, 10% on both value axes.
+        assert_eq!(
+            view.plot().axis(AxisId::X).range,
+            AxisRange::Auto {
+                include_zero: false,
+                margin: 0.03,
+            }
+        );
+        assert_eq!(
+            view.plot().axis(AxisId::Right).range,
+            AxisRange::Auto {
+                include_zero: false,
+                margin: 0.10,
+            }
+        );
         // An automatic X is handed to the data, never pinned by the host.
         let (x_min, x_max) = view.plot().view(AxisId::X);
         assert!(x_max > x_min);
@@ -1029,6 +1144,7 @@ mod tests {
             x: side,
             left: side,
             right: side,
+            ..ChartStyle::default()
         };
         let mut view = PlotView::new();
         assert!(view.set_data_styled(&dataset(&numeric_series()), 1, 1, style)?);
@@ -1139,6 +1255,7 @@ mod tests {
                 visible: Some(true),
                 ..AxisStyle::default()
             },
+            ..ChartStyle::default()
         };
         view.set_data_styled(&data, 1, 2, style)?;
         let left = view.plot().axis(AxisId::Left);
@@ -1166,6 +1283,7 @@ mod tests {
             x: side,
             left: side,
             right: side,
+            ..ChartStyle::default()
         };
         view.set_data_styled(&data, 1, 2, style)?;
         for id in [AxisId::X, AxisId::Right] {

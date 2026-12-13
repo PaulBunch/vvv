@@ -629,6 +629,14 @@ impl Plot {
         self.view_changed();
     }
 
+    /// Axis `id` back to its configured range (an automatic range follows the
+    /// data again); the other axes keep their view.
+    pub fn fit_axis(&mut self, id: AxisId) {
+        self.axis_mut(id).reset_range();
+        self.input.kinetic = None;
+        self.view_changed();
+    }
+
     /// Shows values `lo..hi` on axis `id` (category units on a category
     /// axis); the axis stops following the data until [`fit`](Self::fit).
     /// No `ViewChanged` event: that reports changes made by the user (a host
@@ -922,15 +930,18 @@ impl Plot {
                     0.0
                 }
         } else {
-            pad
+            0.0
         };
         let titled = (self.left.opts.visible && self.left.opts.title.is_some())
             || (self.right.opts.visible && self.right.opts.title.is_some());
-        let top = (pad + if titled { line + pad } else { 0.0 })
-            .max(line * 0.5 + 2.0)
-            .round();
+        let top = if titled {
+            (pad + line + pad).round()
+        } else {
+            0.0
+        };
         let plot_h = (h - top - x_h).max(0.0).round();
-        let mut widths = [pad, pad];
+        // A hidden axis reserves no gutter: the plot starts at the frame edge.
+        let mut widths = [0.0, 0.0];
         let ncat = [
             self.category_count(AxisId::X),
             self.category_count(AxisId::Left),
@@ -1598,5 +1609,103 @@ mod tests {
         p.build_frame(0.0, &MonoMeasurer);
         let during = text_runs(p.frame());
         assert!(during < full, "{during} of {full}");
+    }
+
+    /// Without a left axis or titles the plot starts at the frame edge; a
+    /// hidden x axis leaves no bottom gutter.
+    #[test]
+    fn hidden_axes_and_titles_leave_no_gutter() {
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 1.0);
+        p.build_frame(0.0, &MonoMeasurer);
+        let layout = p.layout();
+        assert_eq!(layout.plot.x, 0.0);
+        assert_eq!(layout.plot.y, 0.0);
+        assert!(layout.x_axis.h > 0.0, "the visible x axis keeps its height");
+        assert_eq!(layout.plot.bottom(), layout.x_axis.y);
+
+        let x = p.axis(AxisId::X).clone().hidden();
+        p.set_axis(AxisId::X, x).expect("x axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        let layout = p.layout();
+        assert_eq!(layout.x_axis.h, 0.0);
+        assert_eq!(layout.plot.bottom(), 400.0);
+        assert_eq!(layout.plot.y, 0.0);
+
+        // A visible left axis reserves a gutter; its labels keep a pad inset.
+        let left = p.axis(AxisId::Left).clone();
+        p.set_axis(
+            AxisId::Left,
+            AxisOptions {
+                visible: true,
+                ..left
+            },
+        )
+        .expect("left axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        let layout = p.layout();
+        assert!(layout.plot.x > 6.0, "left gutter {}", layout.plot.x);
+        assert_eq!(layout.left_axis.w, layout.plot.x);
+    }
+
+    #[test]
+    fn double_click_fits_the_clicked_axis_or_all() {
+        use ferrochart_core::geom::PointCss;
+        use ferrochart_core::interaction::{Button, InputEvent};
+
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 1.0);
+        p.set_axis(AxisId::Left, AxisOptions::linear())
+            .expect("left axis");
+        let m = p
+            .add_mark(MarkKind::Line, MarkOptions::default())
+            .expect("mark");
+        p.set_data(m, MarkData::xy(vec![0.0, 1.0], vec![1.0, 2.0]))
+            .expect("data");
+        p.build_frame(0.0, &MonoMeasurer);
+
+        let double_click = |p: &mut Plot, r: RectPx| {
+            let pos = PointCss {
+                x: r.x + r.w * 0.5,
+                y: r.y + r.h * 0.5,
+            };
+            p.handle_input(InputEvent::DoubleClick {
+                pos,
+                button: Button::Left,
+            })
+        };
+        let all_manual = |p: &mut Plot| {
+            p.set_view(AxisId::X, 0.0, 1.0).expect("x view");
+            p.set_view(AxisId::Left, 1.0, 2.0).expect("left view");
+            p.set_view(AxisId::Right, 2.0, 3.0).expect("right view");
+        };
+
+        all_manual(&mut p);
+        let layout = p.layout();
+        assert!(double_click(&mut p, layout.x_axis).consumed);
+        assert!(p.axis_auto(AxisId::X));
+        assert!(!p.axis_auto(AxisId::Left));
+        assert!(!p.axis_auto(AxisId::Right));
+
+        p.set_view(AxisId::X, 0.0, 1.0).expect("x view");
+        let layout = p.layout();
+        assert!(double_click(&mut p, layout.left_axis).consumed);
+        assert!(p.axis_auto(AxisId::Left));
+        assert!(!p.axis_auto(AxisId::X));
+        assert!(!p.axis_auto(AxisId::Right));
+
+        p.set_view(AxisId::Left, 1.0, 2.0).expect("left view");
+        let layout = p.layout();
+        assert!(double_click(&mut p, layout.right_axis).consumed);
+        assert!(p.axis_auto(AxisId::Right));
+        assert!(!p.axis_auto(AxisId::X));
+        assert!(!p.axis_auto(AxisId::Left));
+
+        all_manual(&mut p);
+        let layout = p.layout();
+        assert!(double_click(&mut p, layout.plot).consumed);
+        assert!(p.axis_auto(AxisId::X));
+        assert!(p.axis_auto(AxisId::Left));
+        assert!(p.axis_auto(AxisId::Right));
     }
 }

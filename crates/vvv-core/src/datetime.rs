@@ -259,11 +259,41 @@ fn read_fraction(bytes: &[u8], index: &mut usize) -> Option<f64> {
     Some(numerator / denominator)
 }
 
-/// Parses `YYYY-MM-DD[ T]HH:MM[:SS[.fff]][Z]` as Unix seconds, UTC.
+/// Parses an ISO-8601 datetime into Unix seconds (UTC).
 ///
-/// Kept in sync with the auto-detect previously inline in `csv.rs`.
+/// Accepts `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` and
+/// `YYYY-MM-DDTHH:MM:SS[.fff]`, with `T`, `t` or a space as the date/time
+/// separator and an optional `Z`/`z` or fixed offset (`±HH`, `±HHMM`,
+/// `±HH:MM`) after the time. An east-of-UTC offset is subtracted. Returns
+/// `None` for an unparsable or out-of-range value.
+#[must_use]
+pub fn parse_iso8601(value: &str) -> Option<f64> {
+    parse_iso(value)
+}
+
+/// Formats Unix seconds as UTC `YYYY-MM-DDTHH:MM:SSZ`.
+///
+/// Rounds to the nearest second. A non-finite value is returned as its
+/// `Display` form so callers never lose the original error marker.
+#[must_use]
+pub fn format_iso8601(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return seconds.to_string();
+    }
+    let total = seconds.round() as i64;
+    let days = total.div_euclid(86_400);
+    let of_day = total.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = of_day / 3600;
+    let minute = (of_day % 3600) / 60;
+    let second = of_day % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Parses the built-in ISO-8601 auto-detect accepted by [`parse`].
 fn parse_iso(raw: &str) -> Option<f64> {
-    let (date, time) = match raw.find(['T', ' ']) {
+    let raw = raw.trim();
+    let (date, time) = match raw.find(['T', 't', ' ']) {
         Some(position) => (&raw[..position], Some(&raw[position + 1..])),
         None => (raw, None),
     };
@@ -278,7 +308,16 @@ fn parse_iso(raw: &str) -> Option<f64> {
 
     let mut seconds = days_from_civil(year, month, day) as f64 * 86_400.0;
     if let Some(time) = time {
-        let time = time.strip_suffix('Z').unwrap_or(time);
+        let (time, offset) =
+            if let Some(stripped) = time.strip_suffix('Z').or_else(|| time.strip_suffix('z')) {
+                (stripped, 0.0)
+            } else if let Some(position) = time.find(['+', '-']) {
+                let offset = f64::from(parse_offset(&time[position..])?);
+                (&time[..position], offset)
+            } else {
+                (time, 0.0)
+            };
+
         let mut parts = time.split(':');
         let hour: u32 = parts.next()?.parse().ok()?;
         let minute: u32 = parts.next()?.parse().ok()?;
@@ -305,8 +344,30 @@ fn parse_iso(raw: &str) -> Option<f64> {
                 seconds += fraction.parse::<f64>().ok()? / denominator;
             }
         }
+        // A time in an east-of-UTC zone is earlier in UTC.
+        seconds -= offset;
     }
     Some(seconds)
+}
+
+/// Civil date for days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_pivot = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_pivot + 2) / 5 + 1;
+    let month = if month_pivot < 10 {
+        month_pivot + 3
+    } else {
+        month_pivot - 9
+    };
+    let year = year + i64::from(month <= 2);
+    (year as i32, month as u32, day as u32)
 }
 
 /// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
@@ -421,6 +482,90 @@ mod tests {
     fn empty_and_whitespace_reject() {
         assert_eq!(parse("", None, Zone::Utc, None), None);
         assert_eq!(parse("   ", None, Zone::Utc, None), None);
+    }
+
+    #[test]
+    fn iso8601_accepts_separators_and_optional_seconds() {
+        assert_eq!(parse_iso8601("2024-01-02"), Some(JAN_2_2024));
+        assert_eq!(parse_iso8601("2024-01-02T00:00"), Some(JAN_2_2024));
+        assert_eq!(parse_iso8601("2024-01-02T00:00:00"), Some(JAN_2_2024));
+        assert_eq!(parse_iso8601("2024-01-02t00:00:00"), Some(JAN_2_2024));
+        assert_eq!(parse_iso8601("2024-01-02 00:00:00"), Some(JAN_2_2024));
+        assert_eq!(parse_iso8601("2024-01-02T03:04"), Some(1_704_164_640.0));
+        assert_eq!(parse_iso8601("2024-01-02T03:04:05"), Some(1_704_164_645.0));
+        assert_eq!(
+            parse_iso8601("2024-01-02T03:04:05.500"),
+            Some(1_704_164_645.5)
+        );
+        assert_eq!(parse_iso8601("2024-01-02T03:04:05Z"), Some(1_704_164_645.0));
+        assert_eq!(parse_iso8601("2024-01-02T03:04:05z"), Some(1_704_164_645.0));
+    }
+
+    #[test]
+    fn iso8601_accepts_explicit_offsets() {
+        // +03:00 is three hours ahead of UTC, so subtract it.
+        assert_eq!(
+            parse_iso8601("2024-01-02T03:04:05+03:00"),
+            Some(1_704_153_845.0)
+        );
+        assert_eq!(
+            parse_iso8601("2024-01-02T03:04:05+03"),
+            Some(1_704_153_845.0)
+        );
+        assert_eq!(
+            parse_iso8601("2024-01-02T03:04:05+0300"),
+            Some(1_704_153_845.0)
+        );
+        // -03:30 is west of UTC, so add it.
+        assert_eq!(
+            parse_iso8601("2024-01-02T00:00:00-03:30"),
+            Some(1_704_166_200.0)
+        );
+        assert_eq!(
+            parse_iso8601("2024-01-02T00:00:00-0330"),
+            Some(1_704_166_200.0)
+        );
+        assert_eq!(parse_iso8601("2024-01-02T00:00:00+03:60"), None);
+    }
+
+    #[test]
+    fn iso8601_rejects_invalid_values() {
+        assert_eq!(parse_iso8601(""), None);
+        assert_eq!(parse_iso8601("not-a-date"), None);
+        assert_eq!(parse_iso8601("2024-13-02"), None);
+        assert_eq!(parse_iso8601("2024-01-02T25:00:00"), None);
+        assert_eq!(parse_iso8601("2024-01-02T03:04:60"), None);
+        assert_eq!(parse_iso8601("2024-01-02T03:04:05."), None);
+    }
+
+    #[test]
+    fn format_iso8601_round_trips_through_parse() {
+        for seconds in [
+            0.0,
+            JAN_2_2024,
+            1_704_164_645.0,
+            1_704_240_000.0,
+            -1.0,
+            -86_400.0,
+        ] {
+            let formatted = format_iso8601(seconds);
+            assert_eq!(parse_iso8601(&formatted), Some(seconds), "{formatted}");
+        }
+    }
+
+    #[test]
+    fn format_iso8601_handles_epoch_and_negative_seconds() {
+        assert_eq!(format_iso8601(0.0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_iso8601(-1.0), "1969-12-31T23:59:59Z");
+        assert_eq!(format_iso8601(JAN_2_2024), "2024-01-02T00:00:00Z");
+        // Rounding is to the nearest whole second.
+        assert_eq!(format_iso8601(JAN_2_2024 + 0.6), "2024-01-02T00:00:01Z");
+    }
+
+    #[test]
+    fn format_iso8601_preserves_non_finite_text() {
+        assert_eq!(format_iso8601(f64::INFINITY), f64::INFINITY.to_string());
+        assert_eq!(format_iso8601(f64::NAN), f64::NAN.to_string());
     }
 
     #[test]

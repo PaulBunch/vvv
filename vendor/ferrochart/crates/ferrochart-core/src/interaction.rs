@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Double-click fit behavior and Shift + price/time-axis panning.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Platform-independent input events and the interaction state machine:
 //! panning with kinetic scrolling, wheel and pinch zoom, axis dragging,
 //! keyboard navigation and the crosshair.
@@ -408,7 +416,18 @@ pub(crate) enum Drag {
         last_y: f32,
         pane: PaneId,
     },
+    /// Shift + dragging the price axis pans it instead of zooming.
+    PanningPrice {
+        id: u64,
+        last_y: f32,
+        pane: PaneId,
+    },
     ScalingTime {
+        id: u64,
+        last_x: f32,
+    },
+    /// Shift + dragging the time axis pans it instead of zooming.
+    PanningTime {
         id: u64,
         last_x: f32,
     },
@@ -439,9 +458,13 @@ impl Drag {
             | Self::Panning { pane, .. }
             | Self::Pinching { pane, .. }
             | Self::ScalingPrice { pane, .. }
+            | Self::PanningPrice { pane, .. }
             | Self::EditingDrawing { pane, .. } => Some(pane),
             Self::ResizingPanes { upper, .. } => Some(upper),
-            Self::Idle | Self::ScalingTime { .. } | Self::TouchCrosshair { .. } => None,
+            Self::Idle
+            | Self::ScalingTime { .. }
+            | Self::PanningTime { .. }
+            | Self::TouchCrosshair { .. } => None,
         }
     }
 
@@ -540,7 +563,7 @@ impl Chart {
     pub(crate) fn end_disabled_gestures(&mut self) {
         let g = self.gestures;
         let stop = match self.input.drag {
-            Drag::Panning { .. } => !g.pan,
+            Drag::Panning { .. } | Drag::PanningPrice { .. } | Drag::PanningTime { .. } => !g.pan,
             Drag::Pinching { .. } | Drag::ScalingPrice { .. } | Drag::ScalingTime { .. } => !g.zoom,
             Drag::TouchCrosshair { .. } => !g.crosshair,
             _ => false,
@@ -974,8 +997,10 @@ impl Chart {
             }
             Drag::PressPending { id: d, .. }
             | Drag::Panning { id: d, .. }
+            | Drag::PanningPrice { id: d, .. }
             | Drag::ScalingPrice { id: d, .. }
             | Drag::ScalingTime { id: d, .. }
+            | Drag::PanningTime { id: d, .. }
             | Drag::ResizingPanes { id: d, .. }
             | Drag::TouchCrosshair { id: d }
                 if d == id =>
@@ -1089,6 +1114,7 @@ impl Chart {
                 kind,
                 pos,
                 button,
+                mods,
                 time_ms,
                 ..
             } => {
@@ -1132,6 +1158,26 @@ impl Chart {
                             self.set_pointer(Some(p));
                         }
                         consumed(CursorIcon::Crosshair)
+                    }
+                    Region::PriceAxis(pane) if mods.shift => {
+                        if !self.gestures.pan {
+                            not_mine(self)
+                        } else {
+                            self.input.drag = Drag::PanningPrice {
+                                id,
+                                last_y: p.y,
+                                pane,
+                            };
+                            consumed(CursorIcon::NsResize)
+                        }
+                    }
+                    Region::TimeAxis if mods.shift => {
+                        if !self.gestures.pan {
+                            not_mine(self)
+                        } else {
+                            self.input.drag = Drag::PanningTime { id, last_x: p.x };
+                            consumed(CursorIcon::EwResize)
+                        }
                     }
                     Region::PriceAxis(_) | Region::TimeAxis if !self.gestures.zoom => {
                         not_mine(self)
@@ -1248,6 +1294,22 @@ impl Chart {
                         consumed(CursorIcon::Crosshair)
                     }
                     Drag::Panning { id: d, .. } if d == id => self.pan_to(p, time_ms),
+                    Drag::PanningPrice {
+                        id: d,
+                        last_y,
+                        pane,
+                    } if d == id => {
+                        if let Some(pane) = self.pane_mut(pane) {
+                            let h = f64::from(pane.plot.h);
+                            pane.price_scale.pan_px(f64::from(p.y - last_y), h);
+                        }
+                        self.input.drag = Drag::PanningPrice {
+                            id,
+                            last_y: p.y,
+                            pane,
+                        };
+                        consumed(CursorIcon::NsResize)
+                    }
                     Drag::ScalingPrice {
                         id: d,
                         last_y,
@@ -1274,6 +1336,14 @@ impl Chart {
                         let right = self.layout.plot.w;
                         self.zoom_time(right, (dx * AXIS_DRAG_ZOOM).exp());
                         self.input.drag = Drag::ScalingTime { id, last_x: p.x };
+                        consumed(CursorIcon::EwResize)
+                    }
+                    Drag::PanningTime { id: d, last_x } if d == id => {
+                        let dx = p.x - last_x;
+                        if dx != 0.0 {
+                            self.time_scale.scroll_by(Px(dx));
+                        }
+                        self.input.drag = Drag::PanningTime { id, last_x: p.x };
                         consumed(CursorIcon::EwResize)
                     }
                     _ => InputResult::default(),
@@ -1348,8 +1418,10 @@ impl Chart {
                 }
                 let (Drag::PressPending { id: d, .. }
                 | Drag::Panning { id: d, .. }
+                | Drag::PanningPrice { id: d, .. }
                 | Drag::ScalingPrice { id: d, .. }
                 | Drag::ScalingTime { id: d, .. }
+                | Drag::PanningTime { id: d, .. }
                 | Drag::ResizingPanes { id: d, .. }) = drag
                 else {
                     return InputResult {
@@ -1431,9 +1503,21 @@ impl Chart {
                         consumed(CursorIcon::NsResize)
                     }
                     Region::TimeAxis => {
-                        let spacing = self.default_bar_spacing.to_px(dpr).0;
-                        self.time_scale.set_bar_spacing(f64::from(spacing));
+                        self.fit_content();
+                        // With no bars there is nothing to fit: keep the
+                        // configured default spacing instead.
+                        if self.time_index.is_empty() {
+                            let spacing = self.default_bar_spacing.to_px(dpr).0;
+                            self.time_scale.set_bar_spacing(f64::from(spacing));
+                        }
                         consumed(CursorIcon::EwResize)
+                    }
+                    Region::Plot(_) => {
+                        self.fit_content();
+                        for pane in &mut self.panes {
+                            pane.price_scale.set_auto_scale(true);
+                        }
+                        consumed(CursorIcon::Crosshair)
                     }
                     _ => InputResult::default(),
                 }
@@ -1498,7 +1582,15 @@ impl Chart {
         }
         self.input.kinetic = None;
         let dpr = self.dpr;
-        if mods.shift {
+        if mods.shift
+            && let Region::PriceAxis(pane) = region
+        {
+            // Shift + wheel over a price axis pans that axis vertically.
+            if let Some(pane) = self.pane_mut(pane) {
+                let h = f64::from(pane.plot.h);
+                pane.price_scale.pan_px(f64::from(dy * dpr), h);
+            }
+        } else if mods.shift {
             // Shift + wheel pans; vertical wheels pan horizontally.
             let d = if dx.abs() > dy.abs() { dx } else { dy };
             self.time_scale.scroll_by(Px(-d * dpr));
@@ -1600,6 +1692,57 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chart::{SeriesData, SeriesOptions};
+    use crate::data::OhlcColumns;
+    use crate::frame::SeriesKind;
+    use crate::geom::SizeCss;
+    use crate::price_scale::ScaleSide;
+    use crate::testing::MonoMeasurer;
+
+    fn candle_chart() -> Chart {
+        let mut chart = Chart::new(crate::ChartOptions::default());
+        chart.resize(SizeCss { w: 800.0, h: 400.0 }, 1.0);
+        let pane = chart.main_pane();
+        let id = chart
+            .add_series(pane, SeriesKind::Candlestick, SeriesOptions::default())
+            .unwrap();
+        let n = 100;
+        let times: Vec<i64> = (0..n as i64).map(|i| i * 60_000).collect();
+        chart
+            .set_data(
+                id,
+                SeriesData::Ohlc(OhlcColumns {
+                    time: times,
+                    open: vec![10.0; n],
+                    high: vec![11.0; n],
+                    low: vec![9.0; n],
+                    close: vec![10.0; n],
+                    volume: Some(vec![1.0; n]),
+                }),
+            )
+            .unwrap();
+        chart.build_frame(0.0, &MonoMeasurer);
+        chart
+    }
+
+    fn center(r: crate::geom::RectPx) -> PointCss {
+        PointCss {
+            x: r.x + r.w * 0.5,
+            y: r.y + r.h * 0.5,
+        }
+    }
+
+    fn mods(shift: bool) -> Modifiers {
+        Modifiers {
+            shift,
+            ..Modifiers::default()
+        }
+    }
+
+    fn span(chart: &mut Chart) -> f64 {
+        let (from, to) = chart.time_scale().visible_range();
+        to - from
+    }
 
     #[test]
     fn velocity_uses_recent_samples() {
@@ -1610,5 +1753,218 @@ mod tests {
         assert!((s.release_velocity(95.0) - 0.5).abs() < 1e-9);
         // A pause before release: no kinetic phase.
         assert!(s.release_velocity(200.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn double_click_time_axis_fits_all_bars_without_resetting_spacing() {
+        let mut chart = candle_chart();
+        chart.time_scale().set_bar_spacing(20.0);
+        assert!(span(&mut chart) < 100.0);
+
+        let pos = center(chart.layout().time_axis);
+        let result = chart.handle_input(InputEvent::DoubleClick {
+            pos,
+            button: Button::Left,
+        });
+        assert!(result.consumed);
+        assert!((span(&mut chart) - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn double_click_price_axis_restores_auto_scale() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        chart
+            .price_scale(pane, ScaleSide::Right)
+            .unwrap()
+            .set_range(5.0, 6.0)
+            .unwrap();
+
+        let pos = center(chart.layout().price_axis);
+        let result = chart.handle_input(InputEvent::DoubleClick {
+            pos,
+            button: Button::Left,
+        });
+        assert!(result.consumed);
+        assert!(
+            chart
+                .price_scale(pane, ScaleSide::Right)
+                .unwrap()
+                .auto_scale()
+        );
+    }
+
+    #[test]
+    fn double_click_plot_fits_time_and_auto_scales_price() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        chart.time_scale().set_bar_spacing(20.0);
+        chart
+            .price_scale(pane, ScaleSide::Right)
+            .unwrap()
+            .set_range(5.0, 6.0)
+            .unwrap();
+
+        let pos = center(chart.layout().plot);
+        let result = chart.handle_input(InputEvent::DoubleClick {
+            pos,
+            button: Button::Left,
+        });
+        assert!(result.consumed);
+        assert!((span(&mut chart) - 100.0).abs() < 1e-6);
+        assert!(
+            chart
+                .price_scale(pane, ScaleSide::Right)
+                .unwrap()
+                .auto_scale()
+        );
+    }
+
+    #[test]
+    fn shift_wheel_over_price_axis_pans_price_not_time() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        let time_before = chart.time_scale().visible_range();
+        let price_before = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+
+        let pos = center(chart.layout().price_axis);
+        let result = chart.handle_input(InputEvent::Wheel {
+            pos,
+            delta: WheelDelta::Lines { x: 0.0, y: 1.0 },
+            mods: mods(true),
+        });
+        assert!(result.consumed);
+        let price_after = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+        assert!(price_after != price_before);
+        assert!(
+            !chart
+                .price_scale(pane, ScaleSide::Right)
+                .unwrap()
+                .auto_scale()
+        );
+        let time_after = chart.time_scale().visible_range();
+        assert!((time_after.0 - time_before.0).abs() < 1e-12);
+        assert!((time_after.1 - time_before.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn shift_drag_on_price_axis_pans_price_not_time() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        let time_before = chart.time_scale().visible_range();
+        let price_before = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+
+        let pos = center(chart.layout().price_axis);
+        let down = PointCss { x: pos.x, y: pos.y };
+        let next = PointCss {
+            x: pos.x,
+            y: pos.y + 24.0,
+        };
+        let events = [
+            InputEvent::PointerDown {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: down,
+                button: Button::Left,
+                mods: mods(true),
+                time_ms: 0.0,
+            },
+            InputEvent::PointerMove {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: next,
+                mods: mods(true),
+                time_ms: 16.0,
+            },
+            InputEvent::PointerUp {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: next,
+                button: Button::Left,
+                mods: mods(true),
+                time_ms: 32.0,
+            },
+        ];
+        for event in events {
+            assert!(chart.handle_input(event).consumed);
+        }
+
+        let price_after = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+        assert!(price_after != price_before);
+        assert!(
+            !chart
+                .price_scale(pane, ScaleSide::Right)
+                .unwrap()
+                .auto_scale()
+        );
+        let time_after = chart.time_scale().visible_range();
+        assert!((time_after.0 - time_before.0).abs() < 1e-12);
+        assert!((time_after.1 - time_before.1).abs() < 1e-12);
+    }
+
+    fn drag_time_axis(chart: &mut Chart, shift: bool) {
+        let pos = center(chart.layout().time_axis);
+        let down = PointCss { x: pos.x, y: pos.y };
+        let next = PointCss {
+            x: pos.x + 24.0,
+            y: pos.y,
+        };
+        let events = [
+            InputEvent::PointerDown {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: down,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 0.0,
+            },
+            InputEvent::PointerMove {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: next,
+                mods: mods(shift),
+                time_ms: 16.0,
+            },
+            InputEvent::PointerUp {
+                id: 0,
+                kind: PointerKind::Mouse,
+                pos: next,
+                button: Button::Left,
+                mods: mods(shift),
+                time_ms: 32.0,
+            },
+        ];
+        for event in events {
+            assert!(chart.handle_input(event).consumed);
+        }
+    }
+
+    #[test]
+    fn shift_drag_on_time_axis_pans_time_not_price() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        let time_before = chart.time_scale().visible_range();
+        let price_before = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+
+        drag_time_axis(&mut chart, true);
+
+        let time_after = chart.time_scale().visible_range();
+        assert!((time_after.0 - time_before.0).abs() > 1e-9);
+        let price_after = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+        assert!(price_after == price_before);
+    }
+
+    #[test]
+    fn time_axis_drag_without_shift_still_zooms() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        let span_before = span(&mut chart);
+        let price_before = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+
+        drag_time_axis(&mut chart, false);
+
+        assert!(span(&mut chart) < span_before);
+        let price_after = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
+        assert!(price_after == price_before);
     }
 }

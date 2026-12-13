@@ -113,6 +113,10 @@ pub enum MarkKind {
     Scatter,
     /// Vertical bars.
     Bars,
+    /// OHLC candles.
+    Candles,
+    /// OHLC bars (open/high/low/close ticks).
+    OhlcBars,
 }
 
 impl MarkKind {
@@ -124,6 +128,8 @@ impl MarkKind {
             Self::Area => "area",
             Self::Scatter => "scatter",
             Self::Bars => "bars",
+            Self::Candles => "candles",
+            Self::OhlcBars => "ohlc-bars",
         }
     }
 
@@ -135,6 +141,8 @@ impl MarkKind {
             "area" => Some(Self::Area),
             "scatter" => Some(Self::Scatter),
             "bars" => Some(Self::Bars),
+            "candles" => Some(Self::Candles),
+            "ohlc-bars" | "ohlc" => Some(Self::OhlcBars),
             _ => None,
         }
     }
@@ -285,8 +293,9 @@ pub struct AxisStyle {
 ///
 /// Each axis carries its own [`AxisStyle`], so `chart axes=` can target one
 /// side without touching the others. Series keep their own [`Presentation`];
-/// this struct only covers view-level axis chrome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// this struct only covers view-level axis chrome plus the OHLC volume
+/// overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartStyle {
     /// Horizontal (X) axis chrome.
     pub x: AxisStyle,
@@ -294,6 +303,19 @@ pub struct ChartStyle {
     pub left: AxisStyle,
     /// Right value axis chrome.
     pub right: AxisStyle,
+    /// Draw the OHLC volume overlay; ignored by non-OHLC datasets.
+    pub volume: bool,
+}
+
+impl Default for ChartStyle {
+    fn default() -> Self {
+        Self {
+            x: AxisStyle::default(),
+            left: AxisStyle::default(),
+            right: AxisStyle::default(),
+            volume: true,
+        }
+    }
 }
 
 /// How one series is drawn.
@@ -304,12 +326,21 @@ pub struct Presentation {
     pub mark: MarkKind,
     /// Explicit series color; `None` uses [`SERIES_PALETTE`] by series index.
     pub color: Option<Color>,
+    /// Explicit down-candle color for OHLC marks; `None` keeps the theme's
+    /// down color. Stored for non-OHLC series too and applied by the chart
+    /// layer when a candle or bar supports it.
+    #[serde(default)]
+    pub down_color: Option<Color>,
     /// Line and stroke width in logical pixels.
     pub line_width: f32,
+    /// Marker diameter in logical pixels for scatter marks; `None` keeps the
+    /// vendor default. Independent of `line-width`, which no longer sizes
+    /// scatter dots.
+    pub marker_size: Option<f32>,
     /// Line dash pattern.
     pub line_style: LineStyle,
     /// Opacity of the fill for `area`, `bars` and `scatter`, 0 to 1; `None`
-    /// keeps the per-mark default (`0.30` for `area`, otherwise opaque).
+    /// keeps the per-mark default (`0.25` for `area`, otherwise opaque).
     /// Ignored by `line`, which has no fill.
     pub fill_alpha: Option<f32>,
     /// Base line that `area` and `bars` grow from (the vendor `base_value`).
@@ -334,9 +365,11 @@ impl Default for Presentation {
         Self {
             mark: MarkKind::Line,
             color: None,
+            down_color: None,
             line_width: 2.0,
+            marker_size: None,
             line_style: LineStyle::Solid,
-            // `area` defaults to binjr's 0.30; other fills are opaque.
+            // `area` defaults to 0.25; other fills are opaque.
             fill_alpha: None,
             base: 0.0,
             step: false,
@@ -363,7 +396,9 @@ mod tests {
         let presentation = Presentation::default();
         assert_eq!(presentation.mark, MarkKind::Line);
         assert_eq!(presentation.color, None);
+        assert_eq!(presentation.down_color, None);
         assert_eq!(presentation.line_width, 2.0);
+        assert_eq!(presentation.marker_size, None);
         assert_eq!(presentation.line_style, LineStyle::Solid);
         assert_eq!(presentation.fill_alpha, None);
         assert_eq!(presentation.base, 0.0);
@@ -382,6 +417,7 @@ mod tests {
         assert_eq!(style.x, auto);
         assert_eq!(style.left, auto);
         assert_eq!(style.right, auto);
+        assert!(style.volume);
         assert_eq!(auto.visible, None);
         assert_eq!(auto.line_visible, None);
         assert_eq!(auto.grid, None);
@@ -394,11 +430,15 @@ mod tests {
             MarkKind::Area,
             MarkKind::Scatter,
             MarkKind::Bars,
+            MarkKind::Candles,
+            MarkKind::OhlcBars,
         ] {
             assert_eq!(MarkKind::from_token(kind.as_str()), Some(kind));
             assert_eq!(MarkKind::from_token(&kind.to_string()), Some(kind));
         }
-        assert_eq!(MarkKind::from_token("candles"), None);
+        assert_eq!(MarkKind::from_token("candles"), Some(MarkKind::Candles));
+        assert_eq!(MarkKind::from_token("ohlc"), Some(MarkKind::OhlcBars));
+        assert_eq!(MarkKind::from_token("histogram"), None);
     }
 
     #[test]
@@ -432,9 +472,11 @@ mod tests {
     #[test]
     fn presentation_round_trips_through_json() -> TestResult {
         let presentation = Presentation {
-            mark: MarkKind::Scatter,
+            mark: MarkKind::Candles,
             color: Some(Color::hex(0x8EC07C)),
+            down_color: Some(Color::hex(0xFB4934)),
             line_width: 1.5,
+            marker_size: Some(4.0),
             line_style: LineStyle::Dashed,
             fill_alpha: Some(0.5),
             base: 100.0,
@@ -446,8 +488,10 @@ mod tests {
             band: Some(0.6),
         };
         let json = serde_json::to_value(&presentation)?;
-        assert_eq!(json["mark"], json!("scatter"));
+        assert_eq!(json["mark"], json!("candles"));
         assert_eq!(json["color"], json!("#8ec07c"));
+        assert_eq!(json["down_color"], json!("#fb4934"));
+        assert_eq!(json["marker_size"], json!(4.0));
         assert_eq!(json["line_style"], json!("dashed"));
         assert_eq!(json["y_axis"], json!("right"));
         assert!(
@@ -469,6 +513,8 @@ mod tests {
         assert!(parsed.log);
         assert_eq!(parsed.mark, MarkKind::Line);
         assert_eq!(parsed.color, None);
+        assert_eq!(parsed.down_color, None);
+        assert_eq!(parsed.marker_size, None);
         Ok(())
     }
 

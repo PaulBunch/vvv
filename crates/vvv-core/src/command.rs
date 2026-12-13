@@ -141,6 +141,7 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "pan <dx> [dy] [axis=<id>]",
         summary: concat!(
             "Shift the visible viewport by logical delta `dx` (and optional `dy`).\n",
+            "On a timestamp X axis `dx` may be a duration (`30m`, `2h`, `1d5h32m`, `-2h30m`).\n",
             "Options: axis=<left|right>; required with `dy`, defaults to right.",
         ),
         category: Category::Viewport,
@@ -209,9 +210,10 @@ pub const CATALOG: [CommandSpec; 20] = [
         summary: concat!(
             "Set chart-level and per-series presentation.\n",
             "Chart options: axes=<all|x|left|right|y> (comma-separated), axis=<bool|auto>, ",
-            "axis-line=<bool|auto>, grid=<bool|auto>. Series options: series=<name|n> (comma-separated), ",
-            "mark=<line|area|scatter|bars>, ",
-            "color=<#rrggbb|empty>, line-width=<n>, line-style=<solid|dashed|dotted>, ",
+            "axis-line=<bool|auto>, grid=<bool|auto>, volume=<bool> (OHLC only). Series options: ",
+            "series=<name|n> (comma-separated), ",
+            "mark=<line|area|scatter|bars|candles|ohlc-bars>, ",
+            "color=<#rrggbb[,<#rrggbb>]|empty>, line-width=<n>, marker-size=<n>, line-style=<solid|dashed|dotted>, ",
             "fill-alpha=<0..1>, base=<n>, step=<bool>, ",
             "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars/area), visible=<bool>, ",
             "band=<0..=1>.",
@@ -696,6 +698,14 @@ impl CoreState {
             }
         };
         dataset.name = dataset_name(&path);
+        if dataset.has_bars()
+            && let Some(named) = dataset
+                .series
+                .iter_mut()
+                .find(|named| named.series.is_ohlc())
+        {
+            named.presentation.mark = MarkKind::Candles;
+        }
         let range = dataset.bounds().ok_or_else(|| {
             CommandError::execution(format!("open: {}: no data rows", path.display()))
         })?;
@@ -844,21 +854,37 @@ impl CoreState {
 
     fn command_range(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis"])?;
-        let min = number_arg(command, 0, "<min>")?;
-        let max = number_arg(command, 1, "<max>")?;
+        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
+        if self.is_ohlc() && axis == ViewAxis::Left {
+            return Err(ohlc_left_axis_error("range"));
+        }
+        let min_raw = required_arg(command, 0, "<min>")?;
+        let max_raw = required_arg(command, 1, "<max>")?;
+        let (min, max) = if axis == ViewAxis::X {
+            (
+                self.parse_x_coordinate("range", min_raw, "<min>")?,
+                self.parse_x_coordinate("range", max_raw, "<max>")?,
+            )
+        } else {
+            (
+                number_arg(command, 0, "<min>")?,
+                number_arg(command, 1, "<max>")?,
+            )
+        };
         if min >= max {
             return Err(CommandError::execution(
                 "range: <min> must be less than <max>",
             ));
         }
-        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
-        if self.is_ohlc() && axis == ViewAxis::Left {
-            return Err(ohlc_left_axis_error("range"));
-        }
         *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
+        let range = if axis == ViewAxis::X {
+            format!("[{}, {}]", self.format_x(min), self.format_x(max))
+        } else {
+            format!("[{min}, {max}]")
+        };
         Ok(CommandOutput::with_effects(
-            format!("range set to [{min}, {max}] on {axis}"),
+            format!("range set to {range} on {axis}"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -884,8 +910,13 @@ impl CoreState {
         let (min, max) = (center - half_span, center + half_span);
         *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
+        let range = if axis == ViewAxis::X {
+            format!("[{}, {}]", self.format_x(min), self.format_x(max))
+        } else {
+            format!("[{min}, {max}]")
+        };
         Ok(CommandOutput::with_effects(
-            format!("zoom {factor} applied on {axis}; range [{min}, {max}]"),
+            format!("zoom {factor} applied on {axis}; range {range}"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -895,7 +926,8 @@ impl CoreState {
 
     fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis"])?;
-        let dx = number_arg(command, 0, "<dx>")?;
+        let dx_raw = required_arg(command, 0, "<dx>")?;
+        let dx = self.parse_x_delta("pan", dx_raw, "<dx>")?;
         let dy = if command.positional.len() > 1 {
             Some(number_arg(command, 1, "[dy]")?)
         } else {
@@ -934,7 +966,11 @@ impl CoreState {
         }
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!("panned by dx={dx} dy={}", dy.unwrap_or(0.0)),
+            format!(
+                "panned by dx={} dy={}",
+                self.format_x_delta(dx),
+                dy.unwrap_or(0.0)
+            ),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
@@ -1040,7 +1076,8 @@ impl CoreState {
 
     fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
-        let x = number_arg(command, 0, "<x>")?;
+        let x_raw = required_arg(command, 0, "<x>")?;
+        let x = self.parse_x_coordinate("vline", x_raw, "<x>")?;
         if let Some(axis) = axis_option(command)?
             && axis != ViewAxis::X
         {
@@ -1054,7 +1091,7 @@ impl CoreState {
         });
         self.touch_annotations();
         Ok(CommandOutput::with_effects(
-            format!("vertical line at {x}"),
+            format!("vertical line at {}", self.format_x(x)),
             Effects {
                 annotations_dirty: true,
                 ..Effects::default()
@@ -1095,8 +1132,10 @@ impl CoreState {
 
     fn command_zone(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
-        let x1 = number_arg(command, 0, "<x1>")?;
-        let x2 = number_arg(command, 1, "<x2>")?;
+        let x1_raw = required_arg(command, 0, "<x1>")?;
+        let x2_raw = required_arg(command, 1, "<x2>")?;
+        let x1 = self.parse_x_coordinate("zone", x1_raw, "<x1>")?;
+        let x2 = self.parse_x_coordinate("zone", x2_raw, "<x2>")?;
         if x1 >= x2 {
             return Err(CommandError::execution("zone: <x1> must be less than <x2>"));
         }
@@ -1114,7 +1153,7 @@ impl CoreState {
         });
         self.touch_annotations();
         Ok(CommandOutput::with_effects(
-            format!("zone [{x1}, {x2}]"),
+            format!("zone [{}, {}]", self.format_x(x1), self.format_x(x2)),
             Effects {
                 annotations_dirty: true,
                 ..Effects::default()
@@ -1172,25 +1211,42 @@ impl CoreState {
         if let Some(range) = data_range {
             message.push_str(&format!(
                 "\ndata: x [{}, {}] y [{}, {}]",
-                range.x_min, range.x_max, range.y_min, range.y_max
+                self.format_x(range.x_min),
+                self.format_x(range.x_max),
+                range.y_min,
+                range.y_max
             ));
         }
         message.push_str(&format!(
-            "\npoints: {points}\nannotations: {annotations}\nviewport: x [{x_min}, {x_max}] y [{y_min}, {y_max}]"
+            "\npoints: {points}\nannotations: {annotations}\nviewport: x [{}, {}] y [{y_min}, {y_max}]",
+            self.format_x(x_min),
+            self.format_x(x_max)
         ));
         let view = self.view;
-        message.push_str(&format!(
-            "\nview: x {} [{}, {}] left {} [{}, {}] right {} [{}, {}]",
-            view.x.mode,
-            view.x.min,
-            view.x.max,
-            view.left.mode,
-            view.left.min,
-            view.left.max,
-            view.right.mode,
-            view.right.min,
-            view.right.max
-        ));
+        if self.is_ohlc() {
+            message.push_str(&format!(
+                "\nview: x {} [{}, {}] right {} [{}, {}] (left n/a on OHLC)",
+                view.x.mode,
+                self.format_x(view.x.min),
+                self.format_x(view.x.max),
+                view.right.mode,
+                view.right.min,
+                view.right.max
+            ));
+        } else {
+            message.push_str(&format!(
+                "\nview: x {} [{}, {}] left {} [{}, {}] right {} [{}, {}]",
+                view.x.mode,
+                self.format_x(view.x.min),
+                self.format_x(view.x.max),
+                view.left.mode,
+                view.left.min,
+                view.left.max,
+                view.right.mode,
+                view.right.min,
+                view.right.max
+            ));
+        }
         CommandOutput {
             message,
             payload: Some(Payload::Status(report)),
@@ -1301,19 +1357,9 @@ impl CoreState {
     fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
-        const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
-        const OHLC_SERIES_KEYS: &[&str] = &[
-            "mark",
-            "line-width",
-            "line-style",
-            "fill-alpha",
-            "base",
-            "step",
-            "y-axis",
-            "log",
-            "stack",
-            "band",
-        ];
+        const SERIES_KEYS: &str = "mark, color, line-width, marker-size, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
+        // Keys that stay unavailable on OHLC datasets regardless of the mark.
+        const OHLC_BLOCKED_KEYS: &[&str] = &["y-axis", "stack", "band"];
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -1330,10 +1376,12 @@ impl CoreState {
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
+        let mut volume: Option<bool> = None;
         let mut series_ref: Option<Vec<String>> = None;
         let mut mark: Option<MarkKind> = None;
-        let mut color: Option<Option<Color>> = None;
+        let mut color: Option<(ColorUpdate, ColorUpdate)> = None;
         let mut line_width: Option<f32> = None;
+        let mut marker_size: Option<f32> = None;
         let mut line_style: Option<LineStyle> = None;
         let mut fill_alpha: Option<f32> = None;
         let mut base: Option<f64> = None;
@@ -1352,6 +1400,7 @@ impl CoreState {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
                 }
                 "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
+                "volume" => volume = Some(parse_option_bool("chart", "volume", value)?),
                 "series" => {
                     let refs = split_list(value);
                     if refs.is_empty() {
@@ -1364,22 +1413,13 @@ impl CoreState {
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown mark `{value}`; expected line, area, scatter or bars"
+                            "chart: unknown mark `{value}`; expected line, area, scatter, bars, candles or ohlc-bars"
                         ))
                     })?);
                 }
-                "color" => {
-                    color = Some(if value.is_empty() {
-                        None
-                    } else {
-                        Some(Color::from_token(value).ok_or_else(|| {
-                            CommandError::execution(format!(
-                                "chart: unknown color `{value}`; expected #rrggbb"
-                            ))
-                        })?)
-                    });
-                }
+                "color" => color = Some(parse_color_option("chart", value)?),
                 "line-width" => line_width = Some(parse_line_width(value)?),
+                "marker-size" => marker_size = Some(parse_marker_size(value)?),
                 "line-style" => {
                     line_style = Some(LineStyle::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
@@ -1410,12 +1450,7 @@ impl CoreState {
         }
 
         if self.is_ohlc() {
-            if axis_line.is_some() {
-                return Err(CommandError::execution(
-                    "chart: axis-line is not applicable to OHLC datasets",
-                ));
-            }
-            let blocked: Vec<&str> = OHLC_SERIES_KEYS
+            let blocked: Vec<&str> = OHLC_BLOCKED_KEYS
                 .iter()
                 .copied()
                 .filter(|key| command.options.contains_key(*key))
@@ -1423,9 +1458,49 @@ impl CoreState {
             if !blocked.is_empty() {
                 let verb = if blocked.len() == 1 { "is" } else { "are" };
                 return Err(CommandError::execution(format!(
-                    "chart: {} {verb} not applicable to OHLC datasets; supported series options are color and visible",
+                    "chart: {} {verb} not applicable to OHLC datasets; supported series options are mark, color, line-width, marker-size, line-style, fill-alpha, base, step, log and visible",
                     blocked.join(", ")
                 )));
+            }
+            // The close-projection-only keys are valid only for the marks the
+            // vendor engine actually applies them to. An OHLC dataset has a
+            // single series, so the effective mark is the requested one or the
+            // current presentation's.
+            let current = self
+                .data
+                .as_ref()
+                .and_then(Dataset::first)
+                .map_or(MarkKind::Candles, |named| named.presentation.mark);
+            let effective = mark.unwrap_or(current);
+            // Scatter dots are sized by `marker-size`, not `line-width`.
+            if effective == MarkKind::Scatter && line_width.is_some() {
+                return Err(CommandError::execution(
+                    "chart: line-width is not applicable to scatter marks; use marker-size",
+                ));
+            }
+            if marker_size.is_some() && effective != MarkKind::Scatter {
+                return Err(CommandError::execution(
+                    "chart: marker-size is only applicable to scatter marks",
+                ));
+            }
+            for (key, allowed) in [
+                (
+                    "line-width",
+                    matches!(effective, MarkKind::Line | MarkKind::Area),
+                ),
+                (
+                    "line-style",
+                    matches!(effective, MarkKind::Line | MarkKind::Area),
+                ),
+                ("step", matches!(effective, MarkKind::Line | MarkKind::Area)),
+                ("base", matches!(effective, MarkKind::Area | MarkKind::Bars)),
+            ] {
+                if command.options.contains_key(key) && !allowed {
+                    return Err(CommandError::execution(format!(
+                        "chart: {key} is not applicable to mark={} on OHLC datasets",
+                        effective.as_str()
+                    )));
+                }
             }
             if axes
                 .as_ref()
@@ -1435,12 +1510,27 @@ impl CoreState {
                     "chart: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
                 ));
             }
+        } else if volume.is_some() {
+            return Err(CommandError::execution(
+                "chart: volume is only available for OHLC datasets",
+            ));
+        } else if let Some(kind) = mark
+            && matches!(kind, MarkKind::Candles | MarkKind::OhlcBars)
+        {
+            return Err(CommandError::execution(format!(
+                "chart: mark={} is only available for OHLC datasets",
+                kind.as_str()
+            )));
         }
 
-        let has_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
+        // `volume` is chart-level but not axis-scoped: it never satisfies an
+        // `axes=` selector on its own.
+        let has_axis_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
+        let has_chart_keys = has_axis_chart_keys || volume.is_some();
         let has_series_keys = mark.is_some()
             || color.is_some()
             || line_width.is_some()
+            || marker_size.is_some()
             || line_style.is_some()
             || fill_alpha.is_some()
             || base.is_some()
@@ -1456,7 +1546,7 @@ impl CoreState {
                 "chart: series= needs at least one series option ({SERIES_KEYS})"
             )));
         }
-        if axes.is_some() && !has_chart_keys {
+        if axes.is_some() && !has_axis_chart_keys {
             return Err(CommandError::execution(
                 "chart: axes= needs at least one chart option (axis, axis-line, grid)",
             ));
@@ -1499,6 +1589,10 @@ impl CoreState {
                 }
             }
             chart_items.push(format!("grid {}", tri_state_label(value)));
+        }
+        if let Some(value) = volume {
+            style.volume = value;
+            chart_items.push(format!("volume {value}"));
         }
 
         let mut series_apply: Vec<(usize, Presentation, String)> = Vec::new();
@@ -1547,16 +1641,49 @@ impl CoreState {
                     presentation.mark = value;
                     series_items.push(format!("mark {}", presentation.mark));
                 }
-                if color.is_some() {
-                    presentation.color = color.flatten();
-                    series_items.push(match presentation.color {
-                        Some(value) => format!("color {}", value.to_token()),
-                        None => "color palette".to_string(),
-                    });
+                // Scatter sizing is its own key; reject a mixed key before any
+                // target is mutated, so a multi-series command stays atomic.
+                if line_width.is_some() && presentation.mark == MarkKind::Scatter {
+                    return Err(CommandError::execution(
+                        "chart: line-width is not applicable to scatter marks; use marker-size",
+                    ));
+                }
+                if marker_size.is_some() && presentation.mark != MarkKind::Scatter {
+                    return Err(CommandError::execution(
+                        "chart: marker-size is only applicable to scatter marks",
+                    ));
+                }
+                if let Some((up, down)) = color {
+                    match up {
+                        ColorUpdate::Unchanged => {}
+                        ColorUpdate::Clear => {
+                            presentation.color = None;
+                            series_items.push("color palette".to_string());
+                        }
+                        ColorUpdate::Set(value) => {
+                            presentation.color = Some(value);
+                            series_items.push(format!("color {}", value.to_token()));
+                        }
+                    }
+                    match down {
+                        ColorUpdate::Unchanged => {}
+                        ColorUpdate::Clear => {
+                            presentation.down_color = None;
+                            series_items.push("down palette".to_string());
+                        }
+                        ColorUpdate::Set(value) => {
+                            presentation.down_color = Some(value);
+                            series_items.push(format!("down {}", value.to_token()));
+                        }
+                    }
                 }
                 if let Some(value) = line_width {
                     presentation.line_width = value;
                     series_items.push(format!("line-width {value}"));
+                }
+                if let Some(value) = marker_size {
+                    presentation.marker_size = Some(value);
+                    series_items.push(format!("marker-size {value}"));
                 }
                 if let Some(value) = line_style {
                     presentation.line_style = value;
@@ -1588,9 +1715,10 @@ impl CoreState {
                         Some(value) => {
                             let note = match presentation.mark {
                                 MarkKind::Bars | MarkKind::Area => "",
-                                MarkKind::Line | MarkKind::Scatter => {
-                                    " (inactive until mark=bars|area)"
-                                }
+                                MarkKind::Line
+                                | MarkKind::Scatter
+                                | MarkKind::Candles
+                                | MarkKind::OhlcBars => " (inactive until mark=bars|area)",
                             };
                             series_items.push(format!("stack {value}{note}"));
                         }
@@ -1649,6 +1777,98 @@ impl CoreState {
             self.set_chart_style(style);
         }
         Ok(CommandOutput::new(parts.join("; ")))
+    }
+
+    /// Parses an X coordinate as Unix seconds or, on a timestamp domain, an
+    /// ISO-8601 datetime.
+    fn parse_x_coordinate(
+        &self,
+        command: &str,
+        raw: &str,
+        what: &str,
+    ) -> Result<f64, CommandError> {
+        let timestamp = self.domain_key() == Some(KeyKind::Timestamp);
+        if timestamp && let Some(seconds) = crate::datetime::parse_iso8601(raw) {
+            return Ok(seconds);
+        }
+        let expected = if timestamp {
+            "Unix seconds or an ISO-8601 datetime"
+        } else {
+            "a number"
+        };
+        raw.parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| {
+                CommandError::execution(format!(
+                    "{command}: invalid {what} `{raw}`; expected {expected}"
+                ))
+            })
+    }
+
+    /// Parses a horizontal pan delta as seconds or, on a timestamp domain, a
+    /// duration such as `30m`, `2h`, `1d5h32m` or `-2h30m`.
+    fn parse_x_delta(&self, command: &str, raw: &str, what: &str) -> Result<f64, CommandError> {
+        let timestamp = self.domain_key() == Some(KeyKind::Timestamp);
+        if timestamp && let Some(seconds) = parse_duration(raw) {
+            return Ok(seconds);
+        }
+        let expected = if timestamp {
+            "seconds or a duration like 30m, 2h, 1d5h32m"
+        } else {
+            "a number"
+        };
+        raw.parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| {
+                CommandError::execution(format!(
+                    "{command}: invalid {what} `{raw}`; expected {expected}"
+                ))
+            })
+    }
+
+    /// Formats an X coordinate as UTC ISO-8601 on a timestamp domain, else as
+    /// a plain number.
+    fn format_x(&self, value: f64) -> String {
+        if self.domain_key() == Some(KeyKind::Timestamp) {
+            crate::datetime::format_iso8601(value)
+        } else {
+            format!("{value}")
+        }
+    }
+
+    /// Formats an X delta (a pan distance) as a duration on a timestamp
+    /// domain; a delta must not be printed as an absolute date.
+    fn format_x_delta(&self, seconds: f64) -> String {
+        if self.domain_key() != Some(KeyKind::Timestamp) {
+            return format!("{seconds}");
+        }
+        let sign = if seconds < 0.0 { "-" } else { "" };
+        let abs = seconds.abs();
+        if abs.fract() > f64::EPSILON {
+            return format!("{sign}{abs}s");
+        }
+        let mut remainder = abs as u64;
+        let mut out = String::new();
+        for (unit, scale) in [
+            ("w", 604_800_u64),
+            ("d", 86_400),
+            ("h", 3_600),
+            ("m", 60),
+            ("s", 1),
+        ] {
+            let count = remainder / scale;
+            if count > 0 {
+                out.push_str(&count.to_string());
+                out.push_str(unit);
+                remainder %= scale;
+            }
+        }
+        if out.is_empty() {
+            out.push_str("0s");
+        }
+        format!("{sign}{out}")
     }
 
     fn anchor_x(&self, x: f64) -> Anchor {
@@ -1831,6 +2051,18 @@ fn parse_line_width(value: &str) -> Result<f32, CommandError> {
         .ok_or_else(|| {
             CommandError::execution(format!(
                 "chart: line-width must be a finite number > 0, got `{value}`"
+            ))
+        })
+}
+
+fn parse_marker_size(value: &str) -> Result<f32, CommandError> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "chart: marker-size must be a finite number > 0, got `{value}`"
             ))
         })
 }
@@ -2030,7 +2262,18 @@ fn validate_log_conflicts(
             if !presentation.visible || presentation.y_axis != side {
                 continue;
             }
-            if named.series.points().iter().any(|point| point.y <= 0.0) {
+            if let Some(bars) = named.series.bars() {
+                // OHLC prices span low..high, so every low and high must be
+                // positive for a log price axis.
+                if bars.low.iter().any(|&low| low <= 0.0)
+                    || bars.high.iter().any(|&high| high <= 0.0)
+                {
+                    return Err(CommandError::execution(format!(
+                        "chart: log axis needs positive prices; series `{}` has non-positive lows",
+                        named.name
+                    )));
+                }
+            } else if named.series.points().iter().any(|point| point.y <= 0.0) {
                 return Err(CommandError::execution(format!(
                     "chart: log axis on the {} side needs positive values; series `{}` has non-positive Y",
                     side.as_str(),
@@ -2040,6 +2283,95 @@ fn validate_log_conflicts(
         }
     }
     Ok(())
+}
+
+/// One channel of the `chart color=<up>[,<down>]` update.
+#[derive(Debug, Clone, Copy)]
+enum ColorUpdate {
+    /// Leave the current color untouched.
+    Unchanged,
+    /// Return to the theme/palette default.
+    Clear,
+    /// Set an explicit color.
+    Set(Color),
+}
+
+/// Parses `#up`, `#up,#down`, an empty value (clear both) or an empty side
+/// in a pair (leave that side unchanged).
+fn parse_color_option(
+    command: &str,
+    value: &str,
+) -> Result<(ColorUpdate, ColorUpdate), CommandError> {
+    if value.trim().is_empty() {
+        return Ok((ColorUpdate::Clear, ColorUpdate::Clear));
+    }
+    let parse = |raw: &str| -> Result<ColorUpdate, CommandError> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Ok(ColorUpdate::Unchanged);
+        }
+        Color::from_token(raw).map(ColorUpdate::Set).ok_or_else(|| {
+            CommandError::execution(format!(
+                "{command}: unknown color `{raw}`; expected #rrggbb"
+            ))
+        })
+    };
+
+    if !value.contains(',') {
+        return Ok((parse(value)?, ColorUpdate::Unchanged));
+    }
+
+    let mut parts = value.split(',');
+    let up = parts.next().unwrap_or_default();
+    let down = parts.next().unwrap_or_default();
+    if parts.next().is_some() {
+        return Err(CommandError::execution(format!(
+            "{command}: color= takes at most two colors (up,down)"
+        )));
+    }
+    Ok((parse(up)?, parse(down)?))
+}
+
+/// Parses `[+-]<segment>...` where each segment is `<number><unit>` with
+/// unit `s`, `m`, `h`, `d` or `w`, into seconds. Segments may be fractional
+/// and combined (`1d5h32m`, `-2h30m`, `1.5h`). A bare number is not a
+/// duration so callers can fall back to seconds.
+fn parse_duration(raw: &str) -> Option<f64> {
+    let (sign, body) = match raw.as_bytes().first().copied()? {
+        b'+' => (1.0, &raw[1..]),
+        b'-' => (-1.0, &raw[1..]),
+        _ => (1.0, raw),
+    };
+    if body.is_empty() {
+        return None;
+    }
+    let mut total = 0.0;
+    let mut rest = body;
+    while !rest.is_empty() {
+        let number_end = rest
+            .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+            .unwrap_or(rest.len());
+        if number_end == 0 {
+            return None;
+        }
+        let number = rest[..number_end].parse::<f64>().ok()?;
+        if !number.is_finite() {
+            return None;
+        }
+        rest = &rest[number_end..];
+        let unit = rest.chars().next()?;
+        let scale = match unit.to_ascii_lowercase() {
+            's' => 1.0,
+            'm' => 60.0,
+            'h' => 3_600.0,
+            'd' => 86_400.0,
+            'w' => 604_800.0,
+            _ => return None,
+        };
+        total += number * scale;
+        rest = &rest[unit.len_utf8()..];
+    }
+    Some(sign * total)
 }
 
 fn parse_option_char(key: &str, value: &str) -> Result<Option<char>, CommandError> {
@@ -2565,6 +2897,127 @@ mod tests {
 
         let output = state.execute("status")?;
         assert!(output.message.contains("axis: continuous-datetime"));
+        Ok(())
+    }
+
+    #[test]
+    fn x_commands_accept_iso8601_on_a_timestamp_domain() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("timestamp.csv")))?;
+
+        let output = state.execute("range 2024-01-02 2024-01-03")?;
+        assert!(
+            output.message.contains("2024-01-02T00:00:00Z"),
+            "{}",
+            output.message
+        );
+        let x = state.axis_view(ViewAxis::X);
+        assert_eq!(x.mode, ViewMode::Manual);
+        assert_eq!((x.min, x.max), (1_704_153_600.0, 1_704_240_000.0));
+
+        state.execute("range 2024-01-02T00:00:00 2024-01-03T00:00:00")?;
+        let x = state.axis_view(ViewAxis::X);
+        assert_eq!((x.min, x.max), (1_704_153_600.0, 1_704_240_000.0));
+
+        state.execute(r#"range "2024-01-02 03:04:05" "2024-01-03 03:04:05""#)?;
+        let x = state.axis_view(ViewAxis::X);
+        assert_eq!((x.min, x.max), (1_704_164_645.0, 1_704_251_045.0));
+
+        // Pan accepts a duration on a timestamp X axis and reports it as one.
+        state.execute("range 2024-01-02 2024-01-03")?;
+        let output = state.execute("pan 1h")?;
+        assert!(output.message.contains("dx=1h"), "{}", output.message);
+        assert_eq!(state.axis_view(ViewAxis::X).min, 1_704_157_200.0);
+        state.execute("pan 30m")?;
+        assert_eq!(state.axis_view(ViewAxis::X).min, 1_704_159_000.0);
+        let output = state.execute("pan -1d")?;
+        assert!(output.message.contains("dx=-1d"), "{}", output.message);
+        let x = state.axis_view(ViewAxis::X);
+        assert_eq!((x.min, x.max), (1_704_072_600.0, 1_704_159_000.0));
+
+        // A plain number is still seconds.
+        state.execute("range 2024-01-02 2024-01-03")?;
+        state.execute("pan 60")?;
+        assert_eq!(state.axis_view(ViewAxis::X).min, 1_704_153_660.0);
+
+        state.execute("vline 2024-01-02")?;
+        state.execute("zone 2024-01-02 2024-01-03")?;
+        assert_eq!(
+            state.annotations(),
+            [
+                Annotation::VerticalLine {
+                    x: Anchor::Timestamp(1_704_153_600),
+                    label: None,
+                },
+                Annotation::Zone {
+                    x1: Anchor::Timestamp(1_704_153_600),
+                    x2: Anchor::Timestamp(1_704_240_000),
+                    label: None,
+                },
+            ]
+        );
+
+        let output = state.execute("status")?;
+        assert!(
+            output.message.contains("2024-01-02T00:00:00Z"),
+            "{}",
+            output.message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pan_accepts_composite_durations_on_a_timestamp_axis() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("timestamp.csv")))?;
+        for (delta, seconds) in [
+            ("1d5h32m", 106_320.0),
+            ("1d5m", 86_700.0),
+            ("-2h30m", -9_000.0),
+        ] {
+            state.execute("range 2024-01-02 2024-01-03")?;
+            let output = state.execute(&format!("pan {delta}"))?;
+            assert!(
+                output.message.contains(&format!("dx={delta}")),
+                "`{delta}`: {}",
+                output.message
+            );
+            assert_eq!(state.axis_view(ViewAxis::X).min, 1_704_153_600.0 + seconds);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pan_rejects_a_duration_on_a_numeric_axis() -> TestResult {
+        let mut state = open_chart_dataset("pan-numeric", "x,a\n0,1\n1,2\n", "a")?;
+        state.execute("range 0 10")?;
+
+        let error = state.execute("pan 1h").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "pan: invalid <dx> `1h`; expected a number"
+        );
+
+        // `range` uses the same numeric-coordinate rule.
+        let error = state.execute("range 1h 2h").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "range: invalid <min> `1h`; expected a number"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn range_on_y_still_requires_numbers() -> TestResult {
+        let mut state = CoreState::new();
+        state.execute(&open_command(&fixture("timestamp.csv")))?;
+        let before = state.view;
+
+        let error = state
+            .execute("range 2024-01-02 2024-01-03 axis=right")
+            .unwrap_err();
+        assert!(error.to_string().contains("invalid <min>"), "{}", error);
+        assert_eq!(state.view, before);
         Ok(())
     }
 
@@ -3325,6 +3778,7 @@ mod tests {
             x: side,
             left: side,
             right: side,
+            ..ChartStyle::default()
         }
     }
 
@@ -3360,6 +3814,73 @@ mod tests {
         let mut state = open_chart_dataset("chart-area", "x,a\n1,10\n2,20\n", "a")?;
         state.execute("chart mark=area")?;
         assert_eq!(series_presentation(&state, 0).mark, MarkKind::Area);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_marker_size_applies_to_scatter_only() -> TestResult {
+        let mut state = open_chart_dataset("chart-marker-size", "x,a\n1,10\n2,20\n", "a")?;
+        let output = state.execute("chart mark=scatter marker-size=7")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.mark, MarkKind::Scatter);
+        assert_eq!(presentation.marker_size, Some(7.0));
+        assert!(
+            output.message.contains("marker-size 7"),
+            "{}",
+            output.message
+        );
+
+        state.execute("chart mark=line")?;
+        let before = series_presentation(&state, 0).clone();
+        let error = state.execute("chart marker-size=5").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: marker-size is only applicable to scatter marks"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_line_width_is_rejected_on_scatter() -> TestResult {
+        let mut state = open_chart_dataset("chart-line-width-scatter", "x,a\n1,10\n2,20\n", "a")?;
+        state.execute("chart mark=scatter")?;
+        let before = series_presentation(&state, 0).clone();
+        let error = state.execute("chart line-width=3").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: line-width is not applicable to scatter marks; use marker-size"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+
+        // Switching to scatter and setting line-width in one command also fails.
+        let error = state
+            .execute("chart mark=scatter line-width=3")
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: line-width is not applicable to scatter marks; use marker-size"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn chart_marker_size_validates_every_target_before_mutating() -> TestResult {
+        let mut state = open_chart_dataset(
+            "chart-marker-size-atomic",
+            "x,a,b\n1,10,100\n2,20,200\n",
+            "a,b",
+        )?;
+        state.execute("chart series=a mark=scatter")?;
+        let before = series_presentation(&state, 0).clone();
+        // `a` is scatter but `b` is still a line, so the whole command fails.
+        let error = state.execute("chart series=a,b marker-size=7").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: marker-size is only applicable to scatter marks"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+        assert_eq!(series_presentation(&state, 1).marker_size, None);
         Ok(())
     }
 
@@ -3520,6 +4041,76 @@ mod tests {
         let presentation = series_presentation(&state, 0);
         assert_eq!(presentation.color, None);
         assert_eq!(presentation.stack, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_color_sets_up_and_down_colors() -> TestResult {
+        let mut state = open_chart_dataset("chart-color-pair", "x,a\n1,10\n2,20\n", "a")?;
+
+        state.execute("chart color=#112233")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, Some(Color::hex(0x112233)));
+        assert_eq!(presentation.down_color, None);
+
+        // Whitespace around the two elements is trimmed.
+        state.execute("chart color=\"#112233, #445566\"")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, Some(Color::hex(0x112233)));
+        assert_eq!(presentation.down_color, Some(Color::hex(0x445566)));
+
+        // A single color leaves the down color untouched.
+        state.execute("chart color=#aabbcc")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, Some(Color::hex(0xaabbcc)));
+        assert_eq!(presentation.down_color, Some(Color::hex(0x445566)));
+
+        // Only the down side is set; up stays untouched.
+        state.execute("chart color=,#ddeeff")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, Some(Color::hex(0xaabbcc)));
+        assert_eq!(presentation.down_color, Some(Color::hex(0xddeeff)));
+
+        // Only the up side is set; down stays untouched.
+        state.execute("chart color=#010203,")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, Some(Color::hex(0x010203)));
+        assert_eq!(presentation.down_color, Some(Color::hex(0xddeeff)));
+
+        // A fully empty value clears both sides.
+        let output = state.execute("chart color=")?;
+        assert!(
+            output.message.contains("color palette"),
+            "{}",
+            output.message
+        );
+        assert!(
+            output.message.contains("down palette"),
+            "{}",
+            output.message
+        );
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.color, None);
+        assert_eq!(presentation.down_color, None);
+        Ok(())
+    }
+
+    #[test]
+    fn chart_color_rejects_more_than_two_colors_atomically() -> TestResult {
+        let mut state = open_chart_dataset("chart-color-atomic", "x,a\n1,10\n2,20\n", "a")?;
+        let revision = state.presentation_revision();
+        let before = series_presentation(&state, 0).clone();
+
+        let error = state
+            .execute("chart color=#112233,#445566,#778899")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("at most two colors"),
+            "{}",
+            error
+        );
+        assert_eq!(state.presentation_revision(), revision);
+        assert_eq!(series_presentation(&state, 0), &before);
         Ok(())
     }
 
@@ -3917,9 +4508,10 @@ mod tests {
             "axis=<bool|auto>",
             "axis-line=<bool|auto>",
             "grid=<bool|auto>",
+            "volume=<bool>",
             "series=<name|n>",
-            "mark=<line|area|scatter|bars>",
-            "color=<#rrggbb|empty>",
+            "mark=<line|area|scatter|bars|candles|ohlc-bars>",
+            "color=<#rrggbb[,<#rrggbb>]|empty>",
             "line-width=<n>",
             "line-style=<solid|dashed|dotted>",
             "fill-alpha=<0..1>",
@@ -4160,6 +4752,12 @@ mod tests {
         state.execute("fit")?;
         assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
         assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+        let status = state.execute("status")?;
+        assert!(
+            status.message.contains("(left n/a on OHLC)"),
+            "{}",
+            status.message
+        );
         Ok(())
     }
 
@@ -4236,23 +4834,108 @@ mod tests {
     }
 
     #[test]
+    fn ohlc_chart_toggles_the_volume_overlay() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        assert!(state.chart_style().volume);
+
+        let output = state.execute("chart volume=false")?;
+        assert!(
+            output.message.contains("chart volume false"),
+            "{}",
+            output.message
+        );
+        assert!(!state.chart_style().volume);
+
+        let output = state.execute("chart volume=yes")?;
+        assert!(
+            output.message.contains("chart volume true"),
+            "{}",
+            output.message
+        );
+        assert!(state.chart_style().volume);
+        Ok(())
+    }
+
+    #[test]
+    fn volume_is_rejected_on_plain_datasets_and_without_an_axis_option() -> TestResult {
+        let mut state = open_chart_dataset("chart-volume-plain", "x,a\n1,10\n2,20\n", "a")?;
+        let style = state.chart_style();
+        let error = state.execute("chart volume=false").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: volume is only available for OHLC datasets"
+        );
+        assert_eq!(state.chart_style(), style);
+
+        // `volume` is chart-level but not axis-scoped, so `axes=` still needs a
+        // real axis option next to it.
+        let mut ohlc = open_ohlc_fixture()?;
+        let style = ohlc.chart_style();
+        let error = ohlc.execute("chart axes=x volume=false").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: axes= needs at least one chart option (axis, axis-line, grid)"
+        );
+        assert_eq!(ohlc.chart_style(), style);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_defaults_to_candles_and_accepts_every_mark() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        assert_eq!(series_presentation(&state, 0).mark, MarkKind::Candles);
+
+        for (token, kind) in [
+            ("candles", MarkKind::Candles),
+            ("line", MarkKind::Line),
+            ("area", MarkKind::Area),
+            ("scatter", MarkKind::Scatter),
+            ("bars", MarkKind::Bars),
+            ("ohlc-bars", MarkKind::OhlcBars),
+            ("ohlc", MarkKind::OhlcBars),
+        ] {
+            state.execute(&format!("chart mark={token}"))?;
+            assert_eq!(series_presentation(&state, 0).mark, kind, "mark={token}");
+        }
+
+        // `fill-alpha` applies to every OHLC mark; `base` needs `area`/`bars`.
+        state.execute("chart fill-alpha=0.4")?;
+        assert_eq!(series_presentation(&state, 0).fill_alpha, Some(0.4));
+        state.execute("chart mark=area base=100")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.base, 100.0);
+        Ok(())
+    }
+
+    #[test]
+    fn candles_mark_is_rejected_on_plain_datasets() -> TestResult {
+        let mut state = open_chart_dataset("chart-candles-plain", "x,a\n1,10\n2,20\n", "a")?;
+        let before = series_presentation(&state, 0).clone();
+
+        let error = state.execute("chart mark=candles").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: mark=candles is only available for OHLC datasets"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+
+        let error = state.execute("chart mark=ohlc-bars").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: mark=ohlc-bars is only available for OHLC datasets"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+        Ok(())
+    }
+
+    #[test]
     fn ohlc_chart_rejects_inapplicable_keys() -> TestResult {
         let mut state = open_ohlc_fixture()?;
         let style = state.chart_style();
         let presentation = series_presentation(&state, 0).clone();
 
-        for key in [
-            "mark=line",
-            "line-width=2",
-            "line-style=dashed",
-            "fill-alpha=0.5",
-            "base=0",
-            "step=true",
-            "y-axis=left",
-            "log=true",
-            "stack=x",
-            "band=0.5",
-        ] {
+        // These stay unavailable on OHLC datasets for every mark.
+        for key in ["y-axis=left", "stack=x", "band=0.5"] {
             let command = format!("chart {key}");
             assert!(
                 matches!(state.execute(&command), Err(CommandError::Execution(message)) if message.contains("not applicable to OHLC datasets")),
@@ -4270,17 +4953,168 @@ mod tests {
             );
         }
 
-        assert!(matches!(
-            state.execute("chart axis-line=true"),
-            Err(CommandError::Execution(message))
-                if message == "chart: axis-line is not applicable to OHLC datasets"
-        ));
+        // Candles (the default) do not apply the close-projection-only keys.
+        for (option, expected) in [
+            (
+                "line-width=2",
+                "chart: line-width is not applicable to mark=candles on OHLC datasets",
+            ),
+            (
+                "line-style=dashed",
+                "chart: line-style is not applicable to mark=candles on OHLC datasets",
+            ),
+            (
+                "step=true",
+                "chart: step is not applicable to mark=candles on OHLC datasets",
+            ),
+            (
+                "base=1",
+                "chart: base is not applicable to mark=candles on OHLC datasets",
+            ),
+        ] {
+            let command = format!("chart {option}");
+            assert!(
+                matches!(state.execute(&command), Err(CommandError::Execution(message)) if message == expected),
+                "accepted {command}"
+            );
+            assert_eq!(
+                state.chart_style(),
+                style,
+                "style changed after `{command}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &presentation,
+                "presentation changed after `{command}`"
+            );
+        }
 
-        assert!(matches!(
-            state.execute("chart mark=bars line-style=dashed"),
-            Err(CommandError::Execution(message))
-                if message.contains("mark, line-style are not applicable to OHLC datasets")
-        ));
+        // `fill-alpha` is supported on OHLC and changes the series.
+        state.execute("chart fill-alpha=0.5")?;
+        assert_eq!(series_presentation(&state, 0).fill_alpha, Some(0.5));
+
+        // `axis-line` is supported on OHLC: it changes the chart-level style.
+        state.execute("chart axes=right axis-line=false")?;
+        assert_eq!(state.chart_style().right.line_visible, Some(false));
+        state.execute("chart axes=x axis-line=true")?;
+        assert_eq!(state.chart_style().x.line_visible, Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_chart_accepts_close_keys_on_the_matching_marks() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+
+        // Area: line-width, line-style, step, base and log all apply.
+        state.execute(
+            "chart mark=area line-width=3 line-style=dashed step=true base=100 log=true",
+        )?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.mark, MarkKind::Area);
+        assert_eq!(presentation.line_width, 3.0);
+        assert_eq!(presentation.line_style, LineStyle::Dashed);
+        assert!(presentation.step);
+        assert_eq!(presentation.base, 100.0);
+        assert!(presentation.log);
+
+        // Bars: base and fill-alpha apply.
+        state.execute("chart mark=bars base=50 fill-alpha=0.4")?;
+        let presentation = series_presentation(&state, 0);
+        assert_eq!(presentation.mark, MarkKind::Bars);
+        assert_eq!(presentation.base, 50.0);
+        assert_eq!(presentation.fill_alpha, Some(0.4));
+
+        // Scatter: marker-size is the marker diameter.
+        state.execute("chart mark=scatter marker-size=5")?;
+        assert_eq!(series_presentation(&state, 0).marker_size, Some(5.0));
+
+        // `log=false` is always accepted, even on non-positive prices.
+        state.execute("chart log=false")?;
+        assert!(!series_presentation(&state, 0).log);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_chart_rejects_close_keys_by_mark() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        let presentation = series_presentation(&state, 0).clone();
+
+        for (command, expected) in [
+            (
+                "chart mark=candles line-width=2",
+                "chart: line-width is not applicable to mark=candles on OHLC datasets",
+            ),
+            (
+                "chart mark=ohlc-bars line-width=2",
+                "chart: line-width is not applicable to mark=ohlc-bars on OHLC datasets",
+            ),
+            (
+                "chart mark=scatter line-style=dashed",
+                "chart: line-style is not applicable to mark=scatter on OHLC datasets",
+            ),
+            (
+                "chart mark=bars line-style=dashed",
+                "chart: line-style is not applicable to mark=bars on OHLC datasets",
+            ),
+            (
+                "chart mark=scatter step=true",
+                "chart: step is not applicable to mark=scatter on OHLC datasets",
+            ),
+            (
+                "chart mark=bars step=true",
+                "chart: step is not applicable to mark=bars on OHLC datasets",
+            ),
+            (
+                "chart mark=line base=1",
+                "chart: base is not applicable to mark=line on OHLC datasets",
+            ),
+            (
+                "chart mark=scatter line-width=5",
+                "chart: line-width is not applicable to scatter marks; use marker-size",
+            ),
+            (
+                "chart mark=line marker-size=5",
+                "chart: marker-size is only applicable to scatter marks",
+            ),
+        ] {
+            assert!(
+                matches!(state.execute(command), Err(CommandError::Execution(message)) if message == expected),
+                "accepted {command}"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &presentation,
+                "presentation changed after `{command}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_log_rejects_non_positive_prices() -> TestResult {
+        let dataset = temp_file("ohlc-log-negative", "csv");
+        std::fs::write(
+            &dataset,
+            "time,open,high,low,close\n2024-01-02T00:00:00Z,100,110,95,105\n2024-01-02T01:00:00Z,105,112,-1,108\n",
+        )?;
+        let mut state = CoreState::new();
+        state.execute(&format!(
+            "open {} datetime-column=time ohlc=open,high,low,close",
+            quote(&dataset.to_string_lossy())
+        ))?;
+        let _ = std::fs::remove_file(&dataset);
+        let before = series_presentation(&state, 0).clone();
+
+        let error = state.execute("chart log=true").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "chart: log axis needs positive prices; series `ohlc` has non-positive lows"
+        );
+        assert_eq!(series_presentation(&state, 0), &before);
+
+        // Disabling log is always accepted.
+        state.execute("chart log=false")?;
+        assert!(!series_presentation(&state, 0).log);
         Ok(())
     }
 

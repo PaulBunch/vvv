@@ -4,6 +4,8 @@
 //
 // Modified from FerroChart 0.6.0.
 // Added `SeriesOptions::visible`; hidden series keep data and skip drawing, scaling and hit-testing.
+// Volume `SeriesOptions::color`/`down_color` override the theme colors; the axis lines are drawn independently of the axis gutters and labels; `set_fit_margin` leaves air around `fit_content`.
+// A volume series' visibility is independent of its source series; hiding the source leaves the volume drawn.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
@@ -1062,6 +1064,8 @@ pub struct Chart {
     validation: ValidationMode,
     default_right_offset: f64,
     pub(crate) default_bar_spacing: Css,
+    /// Empty space at both ends of `fit_content` as a fraction of the bars.
+    fit_margin: f64,
     size: SizeCss,
     pub(crate) dpr: f32,
     pub(crate) panes: Vec<Pane>,
@@ -1253,6 +1257,7 @@ impl Chart {
             validation: options.ohlc_validation,
             default_right_offset: options.right_offset,
             default_bar_spacing: options.bar_spacing,
+            fit_margin: 0.0,
             size: SizeCss::default(),
             dpr,
             panes: vec![Pane::new(PaneId(0), 1.0)],
@@ -1569,25 +1574,15 @@ impl Chart {
             .ok_or(Error::UnknownId)
     }
 
-    /// Whether series `k` is drawn: it is visible and, for a volume series,
-    /// so is its source. A hidden series keeps its data but is skipped by
-    /// drawing, autoscaling, hit-testing, the last-value label and the
-    /// crosshair.
+    /// Whether series `k` is drawn: it is visible. A hidden series keeps its
+    /// data but is skipped by drawing, autoscaling, hit-testing, the last-value
+    /// label and the crosshair. A volume series no longer follows its source's
+    /// visibility, so hiding the OHLC series leaves the volume drawn.
     fn series_shown(&self, k: usize) -> bool {
         let Some(e) = self.series.get(k) else {
             return false;
         };
-        if !e.opts.visible {
-            return false;
-        }
-        if e.kind == SeriesKind::Volume {
-            return e
-                .opts
-                .source
-                .and_then(|s| self.series.iter().find(|x| x.id == s))
-                .is_some_and(|src| src.opts.visible);
-        }
-        true
+        e.opts.visible
     }
 
     /// Adds a candlestick series on the main pane with the default options:
@@ -3333,7 +3328,16 @@ impl Chart {
 
     /// Shows all bars.
     pub fn fit_content(&mut self) {
-        self.time_scale.fit_content();
+        self.time_scale.fit_content_with_margin(self.fit_margin);
+    }
+
+    /// Sets the empty space at both ends of [`fit_content`](Self::fit_content)
+    /// as a fraction of the bar count (clamped to `0..=1`); non-finite values
+    /// are ignored. The default is `0`.
+    pub fn set_fit_margin(&mut self, margin: f64) {
+        if margin.is_finite() {
+            self.fit_margin = margin.clamp(0.0, 1.0);
+        }
     }
 
     /// Scrolls so that the last bar is visible with the configured
@@ -3455,7 +3459,10 @@ impl Chart {
                 });
                 (c, c)
             }
-            SeriesKind::Volume => (t.volume_up, t.volume_down),
+            SeriesKind::Volume => (
+                o.color.unwrap_or(t.volume_up),
+                o.down_color.unwrap_or(t.volume_down),
+            ),
             _ => (o.color.unwrap_or(t.up), o.down_color.unwrap_or(t.down)),
         };
         st.up = up;
@@ -5963,8 +5970,14 @@ impl Chart {
         let (w, h) = (self.frame.size_px.w, self.frame.size_px.h);
         let layout = self.layout;
         let look = self.appearance;
-        if look.price_axis {
-            let x = layout.price_axis.x + 0.5;
+        // The axis lines are independent of the gutters and labels: without a
+        // price gutter the line sits on the frame edge instead.
+        if look.price_axis_line {
+            let x = if look.price_axis {
+                layout.price_axis.x + 0.5
+            } else {
+                (w - 0.5).max(0.0)
+            };
             let l = Self::line(
                 PointPx { x, y: 0.0 },
                 PointPx {
@@ -5981,13 +5994,19 @@ impl Chart {
             let l = Self::line(PointPx { x: 0.0, y }, PointPx { x: w, y }, axis);
             self.frame.push_line(LayerId::Main, l);
         }
+        if look.time_axis_line {
+            let y = if look.time_axis {
+                layout.time_axis.y + 0.5
+            } else {
+                (h - 0.5).max(0.0)
+            };
+            if y < h {
+                let l = Self::line(PointPx { x: 0.0, y }, PointPx { x: w, y }, axis);
+                self.frame.push_line(LayerId::Main, l);
+            }
+        }
         if !look.time_axis {
             return;
-        }
-        let y = layout.time_axis.y + 0.5;
-        if y < h {
-            let l = Self::line(PointPx { x: 0.0, y }, PointPx { x: w, y }, axis);
-            self.frame.push_line(LayerId::Main, l);
         }
 
         let y = (layout.time_axis.y + time_h * 0.5).round();
@@ -8348,32 +8367,156 @@ mod tests {
         use crate::testing::MonoMeasurer;
 
         let (mut chart, id) = loaded(200, ChartOptions::default());
-        let mut opts = *chart.series_options(id).unwrap();
-        opts.visible = false;
-        chart.set_series_options(id, opts).unwrap();
-        chart.build_frame(0.0, &MonoMeasurer);
+        let volume = chart
+            .series
+            .iter()
+            .find(|e| e.kind == SeriesKind::Volume)
+            .map(|e| e.id)
+            .expect("volume series");
 
-        let draws = |chart: &Chart| -> usize {
+        let candle_draws = |chart: &Chart| -> usize {
             chart.frame().layers[LayerId::Main as usize]
                 .cmds
                 .iter()
                 .filter(|c| {
-                    matches!(c, DrawCmd::Series(s) if s.series == id || s.kind == SeriesKind::Volume)
+                    matches!(c, DrawCmd::Series(s) if s.series == id && s.kind != SeriesKind::Volume)
                 })
                 .count()
         };
-        assert_eq!(draws(&chart), 0, "a hidden series is drawn");
-        // Not scaled: the untouched default range is kept.
+        let volume_draws = |chart: &Chart| -> usize {
+            chart.frame().layers[LayerId::Main as usize]
+                .cmds
+                .iter()
+                .filter(|c| matches!(c, DrawCmd::Series(s) if s.kind == SeriesKind::Volume))
+                .count()
+        };
+        let set_visible = |chart: &mut Chart, series: SeriesId, visible: bool| {
+            let mut opts = *chart.series_options(series).unwrap();
+            opts.visible = visible;
+            chart.set_series_options(series, opts).unwrap();
+        };
+
+        // Hiding both before the first frame draws nothing and keeps the
+        // untouched default range.
+        set_visible(&mut chart, id, false);
+        set_visible(&mut chart, volume, false);
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(candle_draws(&chart), 0, "a hidden series is drawn");
+        assert_eq!(volume_draws(&chart), 0, "a hidden volume is drawn");
         assert_eq!(chart.panes[0].price_scale.range(), (0.0, 1.0));
         // The data are still there.
         let t = *chart.time_index.times().first().unwrap();
         assert!(at(&chart, id, t).is_some());
 
-        let mut opts = *chart.series_options(id).unwrap();
-        opts.visible = true;
-        chart.set_series_options(id, opts).unwrap();
+        // Hiding only the candle leaves its volume drawn: a volume series no
+        // longer follows its source's visibility.
+        set_visible(&mut chart, volume, true);
         chart.build_frame(0.0, &MonoMeasurer);
-        assert_eq!(draws(&chart), 2, "candles and volume return");
+        assert_eq!(candle_draws(&chart), 0);
+        assert_eq!(volume_draws(&chart), 1, "volume followed its hidden source");
+
+        // Showing the candle again returns both draws and rescales the axis.
+        set_visible(&mut chart, id, true);
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(candle_draws(&chart), 1, "candles return");
+        assert_eq!(volume_draws(&chart), 1, "volume returns");
         assert_ne!(chart.panes[0].price_scale.range(), (0.0, 1.0));
+    }
+
+    fn axis_line_count(chart: &Chart) -> usize {
+        let color = chart.theme().axis_line;
+        main_lines(chart)
+            .iter()
+            .filter(|l| l.stroke.color == color)
+            .count()
+    }
+
+    /// The price and time axis lines follow their own flags: hiding a line
+    /// keeps the tick labels, and a line without its gutter sits on the edge.
+    #[test]
+    fn axis_lines_are_independent_of_labels_and_gutters() {
+        use crate::testing::MonoMeasurer;
+        let (mut chart, _) = loaded(40, ChartOptions::default());
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(axis_line_count(&chart), 2, "price and time lines");
+        let labels = chart.frame().pools.text_runs.len();
+
+        let look = chart.appearance();
+        chart.set_appearance(Appearance {
+            price_axis_line: false,
+            ..look
+        });
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(axis_line_count(&chart), 1, "only the time line remains");
+        assert_eq!(chart.frame().pools.text_runs.len(), labels);
+
+        chart.set_appearance(Appearance {
+            price_axis_line: true,
+            time_axis_line: false,
+            ..look
+        });
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(axis_line_count(&chart), 1, "only the price line remains");
+        assert_eq!(chart.frame().pools.text_runs.len(), labels);
+
+        // A line without its gutter is drawn on the frame edge.
+        chart.set_appearance(Appearance {
+            price_axis: false,
+            price_axis_line: true,
+            ..look
+        });
+        chart.build_frame(0.0, &MonoMeasurer);
+        let color = chart.theme().axis_line;
+        let price = main_lines(&chart)
+            .into_iter()
+            .find(|l| l.stroke.color == color && (l.from.x - l.to.x).abs() < 0.01)
+            .expect("no price line");
+        assert!(price.from.x > 799.0, "line at {}", price.from.x);
+
+        chart.set_appearance(Appearance::sparkline());
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(axis_line_count(&chart), 0, "a sparkline has no axis lines");
+    }
+
+    #[test]
+    fn volume_series_honor_color_and_down_color() {
+        use crate::testing::MonoMeasurer;
+        let (mut chart, _) = loaded(10, ChartOptions::default());
+        let volume = chart
+            .series
+            .iter()
+            .find(|e| e.kind == SeriesKind::Volume)
+            .map(|e| e.id)
+            .expect("volume series");
+        let up = Rgba::hex(0x12_3456);
+        let down = Rgba::hex(0xAB_CDEF);
+        let mut opts = *chart.series_options(volume).unwrap();
+        opts.color = Some(up);
+        opts.down_color = Some(down);
+        chart.set_series_options(volume, opts).unwrap();
+        chart.build_frame(0.0, &MonoMeasurer);
+        let draw = series_draws(&chart)
+            .into_iter()
+            .find(|d| d.kind == SeriesKind::Volume)
+            .expect("no volume draw");
+        let style = chart.frame().styles[draw.style.0 as usize];
+        assert_eq!((style.up, style.down), (up, down));
+
+        // Without explicit colors the theme's translucent volume colors apply.
+        let mut opts = *chart.series_options(volume).unwrap();
+        opts.color = None;
+        opts.down_color = None;
+        chart.set_series_options(volume, opts).unwrap();
+        chart.build_frame(0.0, &MonoMeasurer);
+        let draw = series_draws(&chart)
+            .into_iter()
+            .find(|d| d.kind == SeriesKind::Volume)
+            .expect("no volume draw");
+        let style = chart.frame().styles[draw.style.0 as usize];
+        assert_eq!(
+            (style.up, style.down),
+            (chart.theme().volume_up, chart.theme().volume_down)
+        );
+        assert_eq!(style.up.a, 110, "theme volume stays translucent");
     }
 }

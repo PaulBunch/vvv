@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// The price and time axis lines can be drawn independently of ticks, labels and gutters.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! How a chart looks and which input it takes, beyond the theme colors:
 //! axes, grid and padding (r25).
 //!
@@ -75,6 +83,12 @@ pub struct Appearance {
     pub price_axis: bool,
     /// The time axis. Hidden: the panes take the full height.
     pub time_axis: bool,
+    /// The price axis line, independent of ticks and labels. Hidden: no line
+    /// at the right edge, even when `price_axis` is on.
+    pub price_axis_line: bool,
+    /// The time axis line, independent of ticks and labels. Hidden: no line
+    /// at the bottom edge, even when `time_axis` is on.
+    pub time_axis_line: bool,
     /// Grid lines.
     pub grid: GridLines,
     /// Space around the plot area.
@@ -86,6 +100,8 @@ impl Default for Appearance {
         Self {
             price_axis: true,
             time_axis: true,
+            price_axis_line: true,
+            time_axis_line: true,
             grid: GridLines::default(),
             padding: Padding::default(),
         }
@@ -98,6 +114,8 @@ impl Appearance {
         Self {
             price_axis: false,
             time_axis: false,
+            price_axis_line: false,
+            time_axis_line: false,
             grid: GridLines::NONE,
             padding: Padding::all(Css(2.0)),
         }

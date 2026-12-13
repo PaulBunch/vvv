@@ -23,7 +23,10 @@ enum Class {
 impl Class {
     fn of(kind: MarkKind) -> Self {
         match kind {
-            MarkKind::Line | MarkKind::Scatter => Self::Point,
+            // Candles and OHLC bars span low..high and do not extend to a base.
+            MarkKind::Line | MarkKind::Scatter | MarkKind::Candles | MarkKind::OhlcBars => {
+                Self::Point
+            }
             MarkKind::Bars => Self::Bars,
             MarkKind::Area => Self::Area,
         }

@@ -1005,6 +1005,7 @@ mod tests {
             x: side,
             left: side,
             right: side,
+            ..ChartStyle::default()
         };
         state.set_chart_style(style);
         assert_eq!(state.chart_style(), style);

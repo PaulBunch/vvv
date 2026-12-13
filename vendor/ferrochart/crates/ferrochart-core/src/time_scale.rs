@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// `fit_content_with_margin` leaves horizontal air around all bars.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! The global time scale (bar spacing, right offset, index <-> x) and the
 //! weight-based time tick algorithm, with pure-algorithm calendar math.
 //!
@@ -429,8 +437,8 @@ pub struct TimeScale {
 /// only known then), or until the user pans or zooms.
 #[derive(Clone, Copy, Debug)]
 enum Pending {
-    /// All bars.
-    Fit,
+    /// All bars, with `margin` (a fraction of the bar count) at both ends.
+    Fit { margin: f64 },
     /// Logical indices at the left and the right plot edge.
     Span { from: f64, to: f64 },
 }
@@ -520,7 +528,19 @@ impl TimeScale {
 
     /// Shows all bars.
     pub fn fit_content(&mut self) {
-        self.pending = Some(Pending::Fit);
+        self.fit_content_with_margin(0.0);
+    }
+
+    /// Shows all bars with `margin` (a fraction of the bar count) of empty
+    /// space at both ends; a non-finite or negative margin is zero.
+    pub fn fit_content_with_margin(&mut self, margin: f64) {
+        self.pending = Some(Pending::Fit {
+            margin: if margin.is_finite() {
+                margin.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        });
         self.apply_pending();
         self.changed = true;
     }
@@ -586,9 +606,11 @@ impl TimeScale {
             return false;
         }
         match pending {
-            Pending::Fit => {
-                self.bar_spacing = self.width / self.bars as f64;
-                self.right_offset = 0.0;
+            Pending::Fit { margin } => {
+                let bars = self.bars as f64;
+                let pad = bars * margin;
+                self.bar_spacing = self.width / (bars + 2.0 * pad).max(1.0);
+                self.right_offset = pad;
             }
             Pending::Span { from, to } => {
                 self.bar_spacing = self.width / (to - from);
