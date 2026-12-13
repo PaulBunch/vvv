@@ -852,10 +852,8 @@ impl CoreState {
             ));
         }
         let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
-        if self.is_ohlc() && axis != ViewAxis::X {
-            return Err(CommandError::execution(
-                "range: value axes are not supported for OHLC datasets yet",
-            ));
+        if self.is_ohlc() && axis == ViewAxis::Left {
+            return Err(ohlc_left_axis_error("range"));
         }
         *self.view.axis_mut(axis) = AxisView::manual(min, max);
         self.touch_viewport();
@@ -877,10 +875,8 @@ impl CoreState {
             ));
         }
         let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
-        if self.is_ohlc() && axis != ViewAxis::X {
-            return Err(CommandError::execution(
-                "zoom: value axes are not supported for OHLC datasets yet",
-            ));
+        if self.is_ohlc() && axis == ViewAxis::Left {
+            return Err(ohlc_left_axis_error("zoom"));
         }
         let current = self.view.axis(axis);
         let center = (current.min + current.max) / 2.0;
@@ -905,11 +901,6 @@ impl CoreState {
         } else {
             None
         };
-        if self.is_ohlc() && (dy.is_some() || command.options.contains_key("axis")) {
-            return Err(CommandError::execution(
-                "pan: value axes are not supported for OHLC datasets yet",
-            ));
-        }
         let y_axis = match axis_option(command)? {
             Some(ViewAxis::Left) => Some(YAxis::Left),
             Some(ViewAxis::Right) => Some(YAxis::Right),
@@ -920,6 +911,9 @@ impl CoreState {
             }
             None => None,
         };
+        if self.is_ohlc() && y_axis == Some(YAxis::Left) {
+            return Err(ohlc_left_axis_error("pan"));
+        }
         if command.options.contains_key("axis") && dy.is_none() {
             return Err(CommandError::execution("pan: axis= requires a dy argument"));
         }
@@ -960,6 +954,11 @@ impl CoreState {
             Some(value) => parse_axes_targets("fit", value)?,
             None => vec![AxesSelector::All],
         };
+        if self.is_ohlc() && selectors.contains(&AxesSelector::Left) {
+            return Err(CommandError::execution(
+                "fit: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
+            ));
+        }
         let mut axes: Vec<ViewAxis> = Vec::new();
         for selector in &selectors {
             for axis in selector.view_axes() {
@@ -967,6 +966,9 @@ impl CoreState {
                     axes.push(axis);
                 }
             }
+        }
+        if self.is_ohlc() {
+            axes.retain(|axis| *axis != ViewAxis::Left);
         }
 
         let display = self.data.as_ref().map(|dataset| {
@@ -1013,10 +1015,8 @@ impl CoreState {
             .get("axis")
             .ok_or_else(|| CommandError::execution("view: missing axis=<x|left|right>"))?;
         let axis = parse_single_axis("view", axis_raw)?;
-        if self.is_ohlc() && axis != ViewAxis::X {
-            return Err(CommandError::execution(
-                "view: value axes are not supported for OHLC datasets yet",
-            ));
+        if self.is_ohlc() && axis == ViewAxis::Left {
+            return Err(ohlc_left_axis_error("view"));
         }
         let mode_raw = command
             .options
@@ -1040,11 +1040,6 @@ impl CoreState {
 
     fn command_vline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
-        if self.is_ohlc() {
-            return Err(CommandError::execution(
-                "vline: annotations are not available for OHLC datasets yet",
-            ));
-        }
         let x = number_arg(command, 0, "<x>")?;
         if let Some(axis) = axis_option(command)?
             && axis != ViewAxis::X
@@ -1069,11 +1064,6 @@ impl CoreState {
 
     fn command_hline(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
-        if self.is_ohlc() {
-            return Err(CommandError::execution(
-                "hline: annotations are not available for OHLC datasets yet",
-            ));
-        }
         let y = number_arg(command, 0, "<y>")?;
         let axis = match axis_option(command)? {
             None => YAxis::Right,
@@ -1085,6 +1075,9 @@ impl CoreState {
                 ));
             }
         };
+        if self.is_ohlc() && axis == YAxis::Left {
+            return Err(ohlc_left_axis_error("hline"));
+        }
         self.annotations.push(Annotation::HorizontalLine {
             y,
             axis,
@@ -1102,11 +1095,6 @@ impl CoreState {
 
     fn command_zone(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis"])?;
-        if self.is_ohlc() {
-            return Err(CommandError::execution(
-                "zone: annotations are not available for OHLC datasets yet",
-            ));
-        }
         let x1 = number_arg(command, 0, "<x1>")?;
         let x2 = number_arg(command, 1, "<x2>")?;
         if x1 >= x2 {
@@ -1311,14 +1299,21 @@ impl CoreState {
     /// Every value, the target series and the resulting log axis are validated
     /// before any state changes, so a bad command leaves the chart untouched.
     fn command_chart(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        if self.is_ohlc() {
-            return Err(CommandError::execution(
-                "chart: presentation settings are not available for OHLC datasets yet",
-            ));
-        }
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
         const SERIES_KEYS: &str = "mark, color, line-width, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
+        const OHLC_SERIES_KEYS: &[&str] = &[
+            "mark",
+            "line-width",
+            "line-style",
+            "fill-alpha",
+            "base",
+            "step",
+            "y-axis",
+            "log",
+            "stack",
+            "band",
+        ];
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -1414,6 +1409,34 @@ impl CoreState {
             }
         }
 
+        if self.is_ohlc() {
+            if axis_line.is_some() {
+                return Err(CommandError::execution(
+                    "chart: axis-line is not applicable to OHLC datasets",
+                ));
+            }
+            let blocked: Vec<&str> = OHLC_SERIES_KEYS
+                .iter()
+                .copied()
+                .filter(|key| command.options.contains_key(*key))
+                .collect();
+            if !blocked.is_empty() {
+                let verb = if blocked.len() == 1 { "is" } else { "are" };
+                return Err(CommandError::execution(format!(
+                    "chart: {} {verb} not applicable to OHLC datasets; supported series options are color and visible",
+                    blocked.join(", ")
+                )));
+            }
+            if axes
+                .as_ref()
+                .is_some_and(|selectors| selectors.contains(&AxesSelector::Left))
+            {
+                return Err(CommandError::execution(
+                    "chart: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
+                ));
+            }
+        }
+
         let has_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
         let has_series_keys = mark.is_some()
             || color.is_some()
@@ -1439,7 +1462,14 @@ impl CoreState {
             ));
         }
 
-        let selectors = axes.clone().unwrap_or_else(|| vec![AxesSelector::All]);
+        let mut selectors = axes.clone().unwrap_or_else(|| vec![AxesSelector::All]);
+        if self.is_ohlc() {
+            for selector in &mut selectors {
+                if *selector == AxesSelector::Y {
+                    *selector = AxesSelector::Right;
+                }
+            }
+        }
         let mut style = self.chart_style;
         let mut chart_items = Vec::new();
         if axes.is_some() {
@@ -2073,6 +2103,13 @@ fn axis_option(command: &Command) -> Result<Option<ViewAxis>, CommandError> {
         .get("axis")
         .map(|value| parse_single_axis(&command.name, value))
         .transpose()
+}
+
+/// Left value axis is not rendered on OHLC datasets, so it cannot be targeted.
+fn ohlc_left_axis_error(command: &str) -> CommandError {
+    CommandError::execution(format!(
+        "{command}: the left value axis is not available on OHLC datasets; use axis=right"
+    ))
 }
 
 /// One axis id: `x`, `left` or `right`; a comma list is rejected.
@@ -4077,61 +4114,193 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn ohlc_guards_reject_value_axis_and_chart_commands() -> TestResult {
+    fn open_ohlc_fixture() -> Result<CoreState, Box<dyn std::error::Error>> {
         let path = quote(&fixture("ohlc.csv").to_string_lossy());
         let mut state = CoreState::new();
         state.execute(&format!(
             "open {path} ohlc=open,high,low,close volume=volume"
         ))?;
+        Ok(state)
+    }
+
+    #[test]
+    fn ohlc_accepts_right_value_axis_and_x_navigation() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+
+        state.execute("range 1704153600 1704171600 axis=right")?;
+        let right = state.axis_view(ViewAxis::Right);
+        assert_eq!(right.mode, ViewMode::Manual);
+        assert_eq!((right.min, right.max), (1_704_153_600.0, 1_704_171_600.0));
+
+        state.execute("zoom 2 axis=right")?;
+        let right = state.axis_view(ViewAxis::Right);
+        assert_eq!(right.mode, ViewMode::Manual);
+        assert!((right.min - 1_704_158_100.0).abs() < 1e-6);
+        assert!((right.max - 1_704_167_100.0).abs() < 1e-6);
+
+        state.execute("pan 1 2")?;
+        let right = state.axis_view(ViewAxis::Right);
+        assert_eq!(right.mode, ViewMode::Manual);
+        assert!((right.min - 1_704_158_102.0).abs() < 1e-6);
+        assert!((right.max - 1_704_167_102.0).abs() < 1e-6);
+
+        state.execute("pan 1 2 axis=right")?;
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+
+        state.execute("view axis=right mode=manual")?;
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+
+        state.execute("range 1704153600 1704171600")?;
+        let x = state.axis_view(ViewAxis::X);
+        assert_eq!(x.mode, ViewMode::Manual);
+        assert_eq!((x.min, x.max), (1_704_153_600.0, 1_704_171_600.0));
+
+        state.execute("zoom 2")?;
+        state.execute("pan 100")?;
+        state.execute("fit")?;
+        assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
+        assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Auto);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_rejects_left_value_axis() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        let before = state.view;
 
         for (command, expected) in [
             (
-                "chart grid=false",
-                "chart: presentation settings are not available for OHLC datasets yet",
-            ),
-            (
-                "range 1704153600 1704171600 axis=right",
-                "range: value axes are not supported for OHLC datasets yet",
+                "range 0 10 axis=left",
+                "range: the left value axis is not available on OHLC datasets; use axis=right",
             ),
             (
                 "zoom 2 axis=left",
-                "zoom: value axes are not supported for OHLC datasets yet",
+                "zoom: the left value axis is not available on OHLC datasets; use axis=right",
             ),
             (
-                "pan 1 2",
-                "pan: value axes are not supported for OHLC datasets yet",
+                "view axis=left mode=manual",
+                "view: the left value axis is not available on OHLC datasets; use axis=right",
             ),
             (
-                "pan 1 axis=right",
-                "pan: value axes are not supported for OHLC datasets yet",
+                "pan 1 1 axis=left",
+                "pan: the left value axis is not available on OHLC datasets; use axis=right",
             ),
             (
-                "view axis=right mode=manual",
-                "view: value axes are not supported for OHLC datasets yet",
-            ),
-            (
-                "vline 1704153600",
-                "vline: annotations are not available for OHLC datasets yet",
-            ),
-            (
-                "hline 100",
-                "hline: annotations are not available for OHLC datasets yet",
-            ),
-            (
-                "zone 1704153600 1704171600",
-                "zone: annotations are not available for OHLC datasets yet",
+                "fit axes=left",
+                "fit: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
             ),
         ] {
             assert!(
                 matches!(state.execute(command), Err(CommandError::Execution(message)) if message == expected),
                 "accepted {command}"
             );
+            assert_eq!(state.view, before, "view changed after `{command}`");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_chart_supports_color_visible_axis_grid() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        let generation = state.data_generation();
+
+        state.execute("chart color=#8ec07c")?;
+        assert_eq!(
+            series_presentation(&state, 0).color,
+            Some(Color::rgb(0x8e, 0xc0, 0x7c))
+        );
+
+        state.execute("chart visible=false")?;
+        assert!(!series_presentation(&state, 0).visible);
+
+        state.execute("chart axes=x grid=false")?;
+        let style = state.chart_style();
+        assert_eq!(style.x.grid, Some(false));
+        assert_eq!(style.left.grid, None);
+        assert_eq!(style.right.grid, None);
+
+        state.execute("chart axes=right axis=false")?;
+        let style = state.chart_style();
+        assert_eq!(style.right.visible, Some(false));
+        assert_eq!(style.x.visible, None);
+        assert_eq!(style.left.visible, None);
+
+        state.execute("chart axis=auto")?;
+        let style = state.chart_style();
+        assert_eq!(style.x.visible, None);
+        assert_eq!(style.left.visible, None);
+        assert_eq!(style.right.visible, None);
+
+        assert_eq!(state.data_generation(), generation);
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_chart_rejects_inapplicable_keys() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+        let style = state.chart_style();
+        let presentation = series_presentation(&state, 0).clone();
+
+        for key in [
+            "mark=line",
+            "line-width=2",
+            "line-style=dashed",
+            "fill-alpha=0.5",
+            "base=0",
+            "step=true",
+            "y-axis=left",
+            "log=true",
+            "stack=x",
+            "band=0.5",
+        ] {
+            let command = format!("chart {key}");
+            assert!(
+                matches!(state.execute(&command), Err(CommandError::Execution(message)) if message.contains("not applicable to OHLC datasets")),
+                "accepted {command}"
+            );
+            assert_eq!(
+                state.chart_style(),
+                style,
+                "style changed after `{command}`"
+            );
+            assert_eq!(
+                series_presentation(&state, 0),
+                &presentation,
+                "presentation changed after `{command}`"
+            );
         }
 
-        for command in ["range 1704153600 1704171600", "zoom 2", "pan 100", "fit"] {
-            state.execute(command)?;
-        }
+        assert!(matches!(
+            state.execute("chart axis-line=true"),
+            Err(CommandError::Execution(message))
+                if message == "chart: axis-line is not applicable to OHLC datasets"
+        ));
+
+        assert!(matches!(
+            state.execute("chart mark=bars line-style=dashed"),
+            Err(CommandError::Execution(message))
+                if message.contains("mark, line-style are not applicable to OHLC datasets")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn ohlc_annotations_are_accepted() -> TestResult {
+        let mut state = open_ohlc_fixture()?;
+
+        state.execute("vline 1704153600")?;
+        state.execute("hline 100")?;
+        state.execute("zone 1704153600 1704171600")?;
+        assert_eq!(state.annotations().len(), 3);
+
+        assert!(matches!(
+            state.execute("hline 100 axis=left"),
+            Err(CommandError::Execution(message))
+                if message == "hline: the left value axis is not available on OHLC datasets; use axis=right"
+        ));
+        assert_eq!(state.annotations().len(), 3);
+
+        assert!(state.execute("status")?.message.contains("annotations: 3"));
         Ok(())
     }
 

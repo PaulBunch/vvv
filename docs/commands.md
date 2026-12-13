@@ -241,7 +241,15 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 
 `histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md)).
 
-**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume. On such a dataset `chart` presentation settings, value-axis `range`/`zoom` (`axis=left|right`), `pan` with `dy` or `axis=`, `view axis=left|right`, and `vline`/`hline`/`zone` are rejected with a descriptive error; X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working. Closing this Chart/Plot gap is tracked as 2.7.1, a 0.1.0 release gate.
+**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
+
+- `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay on the main pane; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection.
+- `chart` accepts the chart-level `axis`/`grid` keys and the series-level `color`/`visible` keys, scoped by `axes=`/`series=`. `color` sets the up-candle color (down candles keep the theme's down color); empty `color=` returns to the theme. `visible=false` hides the candles and their volume without dropping the data.
+- `axis-line`, `mark`, `line-width`, `line-style`, `fill-alpha`, `base`, `step`, `y-axis`, `log`, `stack` and `band` return `not applicable to OHLC datasets`; the command is rejected before any state changes.
+- The market chart has only the right value axis. `range`, `zoom`, `pan` and `view` work on `axis=x` and `axis=right`; `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`/`axes=y` by fitting the right axis, while an explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis.
+- Cursor/crosshair modes are the separate pre-release task; the snapping crosshair is not part of this parity slice.
+
+X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working. A deferred Chart capability is an explicit limitation here, never a silent no-op.
 
 ```text
 chart grid=false axis-line=false

@@ -592,6 +592,8 @@ impl VvvApp {
                     self.renderer.prepare_chart(
                         data,
                         self.core.data_generation(),
+                        self.core.presentation_revision(),
+                        self.core.chart_style(),
                         width,
                         height,
                         ctx.pixels_per_point(),
@@ -1552,7 +1554,15 @@ mod tests {
     fn render_core(core: &CoreState, renderer: &mut ChartRenderer) -> Result<Vec<u8>, String> {
         let data = core.data().ok_or("no dataset")?;
         let prepared = if data.has_bars() {
-            renderer.prepare_chart(data, core.data_generation(), 320, 200, 1.0)
+            renderer.prepare_chart(
+                data,
+                core.data_generation(),
+                core.presentation_revision(),
+                core.chart_style(),
+                320,
+                200,
+                1.0,
+            )
         } else {
             renderer.prepare_plot(
                 data,

@@ -3,17 +3,24 @@
 
 //! First-party `Chart` view: OHLC candles and volume over the shared dataset.
 //!
-//! [`ChartView::set_data`] converts the core columns only on a new dataset
-//! revision; navigation moves the engine's time scale.
+//! [`ChartView::set_data_styled`] converts the core columns only on a new
+//! dataset revision and applies presentation on its own revision, so a
+//! presentation-only change never rebuilds the OHLC columns. Annotations are a
+//! first-party [`LayerPlugin`] drawn in logical coordinates, so pan, zoom and
+//! prepends need no layer rebuild.
 
+use ferrochart_core::appearance::{Appearance, GridLines};
 use ferrochart_core::chart::{ChartDataView, ChartOptions, SeriesData};
-use ferrochart_core::data::SeriesId;
-use ferrochart_core::frame::{Frame, Invalidation};
-use ferrochart_core::geom::SizeCss;
+use ferrochart_core::data::{LayerPluginId, SeriesId};
+use ferrochart_core::drawing::{FrameBuilder, Label};
+use ferrochart_core::frame::{Frame, Invalidation, LineDash, StrokeStyle, TextAlign};
+use ferrochart_core::geom::{Css, PointPx, RectPx, Rgba, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
+use ferrochart_core::plugin::{LayerCtx, LayerPlugin, LayerPosition};
+use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
-use vvv_core::{AxisView, Dataset, ViewMode, ViewState};
+use vvv_core::{Anchor, Annotation, AxisView, ChartStyle, Dataset, ViewMode, ViewState};
 
 /// A `Chart` reused across frames with the OHLC columns installed once.
 pub struct ChartView {
@@ -21,10 +28,16 @@ pub struct ChartView {
     candle: SeriesId,
     volume: SeriesId,
     data_revision: Option<u64>,
-    /// Core viewport revision already applied to the time scale.
+    /// Core presentation revision already applied to series and appearance.
+    presentation_revision: Option<u64>,
+    /// Core viewport revision already applied to the scales.
     applied_revision: Option<u64>,
-    /// Core X range (Unix seconds) matching the last applied or read-back view.
-    synced_x: Option<(f64, f64)>,
+    /// Core view matching the last applied or read-back live view.
+    synced_view: Option<ViewState>,
+    /// The annotation overlay, rebuilt only on a new revision pair.
+    annotations_layer: Option<LayerPluginId>,
+    /// `(annotations revision, data revision)` of the installed layer.
+    annotations_revision: Option<(u64, u64)>,
 }
 
 impl ChartView {
@@ -45,8 +58,11 @@ impl ChartView {
             candle,
             volume,
             data_revision: None,
+            presentation_revision: None,
             applied_revision: None,
-            synced_x: None,
+            synced_view: None,
+            annotations_layer: None,
+            annotations_revision: None,
         })
     }
 
@@ -56,35 +72,101 @@ impl ChartView {
         self.volume
     }
 
-    /// Installs the first OHLC series; `false` when the revision is unchanged.
+    /// Installs the first OHLC series; `false` when only the view is unchanged.
+    ///
+    /// Thin wrapper over [`set_data_styled`](Self::set_data_styled) for callers
+    /// without presentation state: it uses presentation revision `0` and the
+    /// default [`ChartStyle`].
     ///
     /// # Errors
     ///
     /// A [`ferrochart_core::Error`] if the chart rejects the data.
     pub fn set_data(&mut self, dataset: &Dataset, revision: u64) -> Result<bool, Error> {
-        if self.data_revision == Some(revision) {
+        self.set_data_styled(dataset, revision, 0, ChartStyle::default())
+    }
+
+    /// Installs the OHLC columns and presentation when either revision changes.
+    ///
+    /// A new `data_revision` replaces the columns; a presentation-only change
+    /// updates series options and chart appearance without touching the data.
+    /// Returns whether anything was applied.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the chart rejects the data or the
+    /// options.
+    pub fn set_data_styled(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
+    ) -> Result<bool, Error> {
+        let data_changed = self.data_revision != Some(data_revision);
+        let presentation_changed = self.presentation_revision != Some(presentation_revision);
+        if !data_changed && !presentation_changed {
             return Ok(false);
         }
-        let Some(bars) = dataset.series.iter().find_map(|named| named.series.bars()) else {
-            return Ok(false);
-        };
-        let columns = ferrochart_core::data::OhlcColumns {
-            time: bars
-                .time
+
+        if data_changed {
+            let Some(bars) = dataset.series.iter().find_map(|named| named.series.bars()) else {
+                return Ok(false);
+            };
+            let columns = ferrochart_core::data::OhlcColumns {
+                time: bars
+                    .time
+                    .iter()
+                    .map(|s| (s * 1000.0).round() as i64)
+                    .collect(),
+                open: bars.open.clone(),
+                high: bars.high.clone(),
+                low: bars.low.clone(),
+                close: bars.close.clone(),
+                volume: bars.volume.clone(),
+            };
+            self.chart
+                .set_data(self.candle, SeriesData::Ohlc(columns))?;
+            self.data_revision = Some(data_revision);
+            self.applied_revision = None;
+            self.synced_view = None;
+        }
+
+        if presentation_changed {
+            if let Some(named) = dataset
+                .series
                 .iter()
-                .map(|s| (s * 1000.0).round() as i64)
-                .collect(),
-            open: bars.open.clone(),
-            high: bars.high.clone(),
-            low: bars.low.clone(),
-            close: bars.close.clone(),
-            volume: bars.volume.clone(),
-        };
-        self.chart
-            .set_data(self.candle, SeriesData::Ohlc(columns))?;
-        self.data_revision = Some(revision);
-        self.applied_revision = None;
-        self.synced_x = None;
+                .find(|named| named.series.bars().is_some())
+            {
+                let presentation = &named.presentation;
+                let mut candle = *self
+                    .chart
+                    .series_options(self.candle)
+                    .ok_or(Error::UnknownId)?;
+                candle.color = presentation.color.map(|c| Rgba::hex(c.to_rgb24()));
+                candle.visible = presentation.visible;
+                self.chart.set_series_options(self.candle, candle)?;
+
+                let mut volume = *self
+                    .chart
+                    .series_options(self.volume)
+                    .ok_or(Error::UnknownId)?;
+                volume.visible = presentation.visible;
+                self.chart.set_series_options(self.volume, volume)?;
+            }
+
+            let padding = self.chart.appearance().padding;
+            self.chart.set_appearance(Appearance {
+                price_axis: style.right.visible.unwrap_or(true),
+                time_axis: style.x.visible.unwrap_or(true),
+                grid: GridLines {
+                    horizontal: style.right.grid.unwrap_or(true),
+                    vertical: style.x.grid.unwrap_or(true),
+                },
+                padding,
+            });
+            self.presentation_revision = Some(presentation_revision);
+        }
+
         Ok(true)
     }
 
@@ -117,7 +199,11 @@ impl ChartView {
         self.chart.data_view()
     }
 
-    /// Applies the core X view once per `revision`; Y always follows the data.
+    /// Applies the core per-axis view once per `revision`.
+    ///
+    /// X follows the desired mode; the right price scale is made automatic or
+    /// pinned to the requested range. The left axis is ignored: the `Chart`
+    /// only has a right price scale (a documented limitation).
     ///
     /// # Errors
     ///
@@ -126,7 +212,8 @@ impl ChartView {
         if self.applied_revision == Some(revision) {
             return Ok(false);
         }
-        if view.x.mode == ViewMode::Auto {
+        let x_mode = view.x.mode;
+        if x_mode == ViewMode::Auto {
             self.chart.fit_content();
         } else {
             let from_ms = (view.x.min * 1000.0).round() as i64;
@@ -150,26 +237,106 @@ impl ChartView {
                     .set_visible_range(from as f64, to as f64)?;
             }
         }
+
+        let pane = self.chart.main_pane();
+        if let Some(scale) = self.chart.price_scale(pane, ScaleSide::Right) {
+            match view.right.mode {
+                ViewMode::Auto => scale.set_auto_scale(true),
+                ViewMode::Manual => scale.set_range(view.right.min, view.right.max)?,
+            }
+        }
+
         self.applied_revision = Some(revision);
-        self.synced_x = self.visible_seconds();
+        self.synced_view = Some(self.snapshot_view(x_mode));
         Ok(true)
     }
 
-    /// The live X range when interaction moved it since the last sync.
+    /// The live per-axis view when it moved since the last sync.
     pub fn take_engine_view_state(&mut self) -> Option<ViewState> {
         let (min, max) = self.visible_seconds()?;
-        if self.synced_x == Some((min, max)) {
+        let pane = self.chart.main_pane();
+        let (right_mode, right_range) = match self.chart.price_scale(pane, ScaleSide::Right) {
+            Some(scale) => (
+                if scale.auto_scale() {
+                    ViewMode::Auto
+                } else {
+                    ViewMode::Manual
+                },
+                scale.range(),
+            ),
+            None => (ViewMode::Auto, (0.0, 1.0)),
+        };
+        // A moved X range is interactive pan/zoom; the stored mode only holds
+        // while the range is the one that was applied.
+        let x_mode = match &self.synced_view {
+            Some(synced) if (synced.x.min, synced.x.max) == (min, max) => synced.x.mode,
+            _ => ViewMode::Manual,
+        };
+        let live = ViewState {
+            x: AxisView {
+                mode: x_mode,
+                min,
+                max,
+            },
+            left: AxisView::auto(),
+            right: AxisView {
+                mode: right_mode,
+                min: right_range.0,
+                max: right_range.1,
+            },
+        };
+        if self.synced_view == Some(live) {
             return None;
         }
-        self.synced_x = Some((min, max));
-        Some(ViewState {
-            x: AxisView::manual(min, max),
-            left: AxisView::auto(),
-            right: AxisView::auto(),
-        })
+        self.synced_view = Some(live);
+        Some(live)
     }
 
-    /// Forwards a host event to the chart.
+    /// Installs the core annotations as a logical-coordinate overlay.
+    ///
+    /// Rebuilds the layer when the annotation or data revision changes; the
+    /// plugin recomputes its coordinates every frame, so pan, zoom and
+    /// prepends need no new layer. Returns whether the layer was rebuilt.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the chart rejects the layer change.
+    pub fn apply_annotations(
+        &mut self,
+        annotations: &[Annotation],
+        revision: u64,
+        data_revision: u64,
+    ) -> Result<bool, Error> {
+        if self.annotations_revision == Some((revision, data_revision)) {
+            return Ok(false);
+        }
+        if let Some(id) = self.annotations_layer.take() {
+            self.chart.remove_layer(id)?;
+        }
+        if !annotations.is_empty() {
+            let pane = self.chart.main_pane();
+            let id = self.chart.add_layer(
+                Some(pane),
+                Box::new(AnnotationOverlay {
+                    items: annotations.to_vec(),
+                }),
+            )?;
+            self.annotations_layer = Some(id);
+        }
+        self.annotations_revision = Some((revision, data_revision));
+        Ok(true)
+    }
+
+    /// Whether the right price scale follows its automatic range.
+    #[must_use]
+    pub fn right_axis_auto(&mut self) -> bool {
+        let pane = self.chart.main_pane();
+        self.chart
+            .price_scale(pane, ScaleSide::Right)
+            .is_none_or(|scale| scale.auto_scale())
+    }
+
+    /// Forward a host event to the chart.
     pub fn handle_input(&mut self, event: InputEvent) -> InputResult {
         self.chart.handle_input(event)
     }
@@ -178,6 +345,36 @@ impl ChartView {
     #[must_use]
     pub fn needs_redraw(&self) -> bool {
         self.chart.needs_redraw() != Invalidation::None
+    }
+
+    /// The live core view, captured after applying a desired one.
+    fn snapshot_view(&mut self, x_mode: ViewMode) -> ViewState {
+        let x = match self.visible_seconds() {
+            Some((min, max)) => AxisView {
+                mode: x_mode,
+                min,
+                max,
+            },
+            None => AxisView::auto(),
+        };
+        let pane = self.chart.main_pane();
+        let right = match self.chart.price_scale(pane, ScaleSide::Right) {
+            Some(scale) => AxisView {
+                mode: if scale.auto_scale() {
+                    ViewMode::Auto
+                } else {
+                    ViewMode::Manual
+                },
+                min: scale.range().0,
+                max: scale.range().1,
+            },
+            None => AxisView::auto(),
+        };
+        ViewState {
+            x,
+            left: AxisView::auto(),
+            right,
+        }
     }
 
     /// Visible range in Unix seconds, clamped to the bar extent.
@@ -198,13 +395,192 @@ impl ChartView {
     }
 }
 
+/// Overlay drawing the core annotations in logical coordinates.
+struct AnnotationOverlay {
+    items: Vec<Annotation>,
+}
+
+impl LayerPlugin for AnnotationOverlay {
+    fn position(&self) -> LayerPosition {
+        LayerPosition::AboveSeries
+    }
+
+    fn build(&self, ctx: &LayerCtx<'_>, out: &mut FrameBuilder<'_>) {
+        let Some(coords) = ctx.coords() else {
+            return;
+        };
+        let plot = coords.plot();
+        let font = ctx.font(Css(12.0));
+        let pad = ctx.px(Css(2.0)).0;
+        let stroke = StrokeStyle {
+            width: ctx.px(Css(1.0)),
+            color: crate::theme::GRUVBOX_DARK.annotation,
+            dash: LineDash::Solid,
+        };
+        let label_color = crate::theme::GRUVBOX_DARK.canvas;
+
+        for item in &self.items {
+            match item {
+                Annotation::VerticalLine { x, label } => {
+                    let Some(xp) = anchor_ms(x).and_then(|ms| coords.x_of(ms)) else {
+                        continue;
+                    };
+                    if xp < plot.x || xp > plot.right() {
+                        continue;
+                    }
+                    out.line(
+                        PointPx { x: xp, y: plot.y },
+                        PointPx {
+                            x: xp,
+                            y: plot.bottom(),
+                        },
+                        stroke,
+                    );
+                    if let Some(label) = label {
+                        let h = ctx.line_height(font);
+                        let w = ctx.text_width(label, font) + 2.0 * pad;
+                        let cx = inside_x(plot, w * 0.5, xp);
+                        let cy = inside_y(plot, h * 0.5, plot.bottom() - h * 0.5 - pad);
+                        out.rect(
+                            RectPx {
+                                x: cx - w * 0.5,
+                                y: cy - h * 0.5,
+                                w,
+                                h,
+                            },
+                            stroke.color,
+                        );
+                        out.text(
+                            PointPx { x: cx, y: cy },
+                            label,
+                            Label {
+                                font,
+                                color: label_color,
+                                align: TextAlign::Center,
+                                bg: None,
+                            },
+                        );
+                    }
+                }
+                Annotation::HorizontalLine { y, label, .. } => {
+                    let Some(yp) = coords.y_of(*y) else {
+                        continue;
+                    };
+                    if yp < plot.y || yp > plot.bottom() {
+                        continue;
+                    }
+                    out.line(
+                        PointPx { x: plot.x, y: yp },
+                        PointPx {
+                            x: plot.right(),
+                            y: yp,
+                        },
+                        stroke,
+                    );
+                    if let Some(label) = label {
+                        let h = ctx.line_height(font);
+                        let w = ctx.text_width(label, font) + 2.0 * pad;
+                        let cy = inside_y(plot, h * 0.5, yp);
+                        let x_right = plot.right() - pad;
+                        let plate_x = (x_right - w).max(plot.x + pad);
+                        out.rect(
+                            RectPx {
+                                x: plate_x,
+                                y: cy - h * 0.5,
+                                w,
+                                h,
+                            },
+                            stroke.color,
+                        );
+                        out.text(
+                            PointPx {
+                                x: plate_x + w - pad,
+                                y: cy,
+                            },
+                            label,
+                            Label {
+                                font,
+                                color: label_color,
+                                align: TextAlign::Right,
+                                bg: None,
+                            },
+                        );
+                    }
+                }
+                Annotation::Zone { x1, x2, label } => {
+                    let (Some(a), Some(b)) = (
+                        anchor_ms(x1).and_then(|ms| coords.x_of(ms)),
+                        anchor_ms(x2).and_then(|ms| coords.x_of(ms)),
+                    ) else {
+                        continue;
+                    };
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    if hi < plot.x || lo > plot.right() {
+                        continue;
+                    }
+                    let left = lo.max(plot.x);
+                    let right = hi.min(plot.right());
+                    out.rect(
+                        RectPx {
+                            x: left,
+                            y: plot.y,
+                            w: (right - left).max(0.0),
+                            h: plot.h,
+                        },
+                        stroke.color.with_alpha(0x1F),
+                    );
+                    if let Some(label) = label {
+                        let h = ctx.line_height(font);
+                        let x = left + pad;
+                        let y = inside_y(plot, h * 0.5, plot.y + h * 0.5 + pad);
+                        out.text(
+                            PointPx { x, y },
+                            label,
+                            Label {
+                                font,
+                                color: stroke.color,
+                                align: TextAlign::Left,
+                                bg: None,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Milliseconds for a logical X anchor; `None` for categories (the chart has
+/// no category slots).
+fn anchor_ms(anchor: &Anchor) -> Option<i64> {
+    match anchor {
+        Anchor::Timestamp(seconds) => Some(*seconds * 1000),
+        Anchor::Continuous(x) => Some((*x * 1000.0).round() as i64),
+        Anchor::Category(_) => None,
+    }
+}
+
+/// Keeps a centred label inside `plot`.
+fn inside_x(plot: RectPx, half_w: f32, x: f32) -> f32 {
+    let min = plot.x + half_w;
+    let max = (plot.right() - half_w).max(min);
+    x.clamp(min, max)
+}
+
+/// Keeps a centred label inside `plot`.
+fn inside_y(plot: RectPx, half_h: f32, y: f32) -> f32 {
+    let min = plot.y + half_h;
+    let max = (plot.bottom() - half_h).max(min);
+    y.clamp(min, max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ferrochart_core::frame::{DrawCmd, SeriesKind};
     use ferrochart_core::interaction::{Key, Modifiers};
     use ferrochart_core::testing::MonoMeasurer;
-    use vvv_core::{NamedSeries, OhlcBars, Series};
+    use vvv_core::{Color, NamedSeries, OhlcBars, Series, YAxis};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -233,6 +609,36 @@ mod tests {
         Ok(view)
     }
 
+    fn has_candle(view: &ChartView) -> bool {
+        view.frame().layers[1]
+            .cmds
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Series(draw) if draw.kind == SeriesKind::Candlestick))
+    }
+
+    /// Data generation of the candle draw: it changes only when the OHLC
+    /// columns are replaced.
+    fn candle_generation(view: &ChartView) -> Option<u64> {
+        view.frame().layers[1]
+            .cmds
+            .iter()
+            .find_map(|cmd| match cmd {
+                DrawCmd::Series(draw) if draw.kind == SeriesKind::Candlestick => {
+                    Some(draw.generation)
+                }
+                _ => None,
+            })
+    }
+
+    fn annotation_lines(view: &ChartView) -> usize {
+        view.frame()
+            .pools
+            .lines
+            .iter()
+            .filter(|line| line.stroke.color == crate::theme::GRUVBOX_DARK.annotation)
+            .count()
+    }
+
     #[test]
     fn renders_candles_and_volume() -> TestResult {
         let mut view = view()?;
@@ -258,6 +664,201 @@ mod tests {
         assert!(view.set_data(&data, 1)?);
         assert!(!view.set_data(&data, 1)?);
         assert!(view.set_data(&data, 2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_color_and_visibility_apply_without_reloading() -> TestResult {
+        let mut view = ChartView::new()?;
+        view.resize(320, 200, 1.0);
+        let mut data = dataset();
+        assert!(view.set_data_styled(&data, 1, 1, ChartStyle::default())?);
+        assert!(has_candle_after(&mut view));
+        let generation = candle_generation(&view);
+
+        // A presentation-only change recolors the candles without reloading
+        // the OHLC columns (their data generation stays the same).
+        data.series[0].presentation.color = Some(Color::hex(0x00FF66));
+        assert!(view.set_data_styled(&data, 1, 2, ChartStyle::default())?);
+        assert_eq!(
+            view.chart
+                .series_options(view.candle)
+                .and_then(|opts| opts.color),
+            Some(Rgba::hex(0x00FF66))
+        );
+        assert!(has_candle_after(&mut view));
+        assert_eq!(
+            candle_generation(&view),
+            generation,
+            "a presentation change reloaded the OHLC columns"
+        );
+
+        // Hiding removes the draws but not the data; showing restores them.
+        data.series[0].presentation.visible = false;
+        assert!(view.set_data_styled(&data, 1, 3, ChartStyle::default())?);
+        view.build_frame(0.0, &MonoMeasurer);
+        assert!(!has_candle(&view), "a hidden series is drawn");
+        assert!(
+            view.chart
+                .series_options(view.volume)
+                .is_some_and(|opts| !opts.visible)
+        );
+
+        data.series[0].presentation.visible = true;
+        assert!(view.set_data_styled(&data, 1, 4, ChartStyle::default())?);
+        assert!(has_candle_after(&mut view));
+        Ok(())
+    }
+
+    fn has_candle_after(view: &mut ChartView) -> bool {
+        view.build_frame(0.0, &MonoMeasurer);
+        has_candle(view)
+    }
+
+    #[test]
+    fn right_axis_manual_view_is_read_back_once() -> TestResult {
+        let mut view = view()?;
+        let state = ViewState {
+            x: AxisView::auto(),
+            left: AxisView::auto(),
+            right: AxisView::manual(90.0, 130.0),
+        };
+        assert!(view.apply_view(state, 10)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        let live = view.take_engine_view_state().ok_or("no read-back")?;
+        assert_eq!(live.right.mode, ViewMode::Manual);
+        assert!((live.right.min - 90.0).abs() < 1e-6);
+        assert!((live.right.max - 130.0).abs() < 1e-6);
+        assert_eq!(view.take_engine_view_state(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn right_axis_auto_mode_is_read_back() -> TestResult {
+        let mut view = view()?;
+        let state = ViewState {
+            x: AxisView::auto(),
+            left: AxisView::auto(),
+            right: AxisView::auto(),
+        };
+        assert!(view.apply_view(state, 10)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        let live = view.take_engine_view_state().ok_or("no read-back")?;
+        assert_eq!(live.right.mode, ViewMode::Auto);
+        assert_eq!(view.take_engine_view_state(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn annotations_draw_lines_rects_and_labels() -> TestResult {
+        let mut view = view()?;
+        view.build_frame(0.0, &MonoMeasurer);
+        let before = (
+            view.frame().pools.lines.len(),
+            view.frame().pools.rects.len(),
+            view.frame().pools.text.len(),
+        );
+
+        let annotations = vec![
+            Annotation::VerticalLine {
+                x: Anchor::Continuous(120.0),
+                label: Some("v".to_string()),
+            },
+            Annotation::HorizontalLine {
+                y: 110.0,
+                axis: YAxis::Right,
+                label: Some("h".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(60.0),
+                x2: Anchor::Continuous(240.0),
+                label: Some("z".to_string()),
+            },
+        ];
+        assert!(view.apply_annotations(&annotations, 1, 1)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        let after = (
+            view.frame().pools.lines.len(),
+            view.frame().pools.rects.len(),
+            view.frame().pools.text.len(),
+        );
+        assert!(after.0 > before.0, "no annotation lines");
+        assert!(after.1 > before.1, "no zone or label plates");
+        assert!(after.2 > before.2, "no annotation labels");
+        Ok(())
+    }
+
+    #[test]
+    fn annotations_follow_pan_and_zoom() -> TestResult {
+        let mut view = view()?;
+        let annotations = vec![Annotation::VerticalLine {
+            x: Anchor::Continuous(120.0),
+            label: None,
+        }];
+        assert!(view.apply_annotations(&annotations, 1, 1)?);
+
+        let window = |min: f64, max: f64| ViewState {
+            x: AxisView::manual(min, max),
+            left: AxisView::auto(),
+            right: AxisView::auto(),
+        };
+
+        assert!(view.apply_view(window(60.0, 240.0), 2)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        assert!(annotation_lines(&view) > 0, "inside annotation missing");
+
+        // Far left: index 2 is past the right edge, so the line is clipped.
+        assert!(view.apply_view(window(0.0, 60.0), 3)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(annotation_lines(&view), 0, "outside annotation drawn");
+        Ok(())
+    }
+
+    #[test]
+    fn annotations_survive_a_prepend() -> TestResult {
+        let mut view = view()?;
+        let annotations = vec![Annotation::VerticalLine {
+            x: Anchor::Timestamp(0),
+            label: None,
+        }];
+        assert!(view.apply_annotations(&annotations, 1, 1)?);
+
+        let older = OhlcBars {
+            time: (-5..=5).map(|i| f64::from(i) * 60.0).collect(),
+            open: vec![100.0; 11],
+            high: vec![105.0; 11],
+            low: vec![95.0; 11],
+            close: vec![101.0; 11],
+            volume: None,
+        };
+        let prepended = Dataset::new(
+            "older",
+            vec![NamedSeries::new("ohlc", Series::with_ohlc(older))],
+        );
+        assert!(view.set_data_styled(&prepended, 2, 1, ChartStyle::default())?);
+        assert!(view.apply_annotations(&annotations, 1, 2)?);
+
+        let state = ViewState {
+            x: AxisView::manual(-200.0, 200.0),
+            left: AxisView::auto(),
+            right: AxisView::auto(),
+        };
+        assert!(view.apply_view(state, 4)?);
+        view.build_frame(0.0, &MonoMeasurer);
+        assert!(annotation_lines(&view) > 0, "annotation lost after prepend");
+        Ok(())
+    }
+
+    #[test]
+    fn apply_annotations_is_idempotent_per_revision_pair() -> TestResult {
+        let mut view = view()?;
+        let annotations = vec![Annotation::VerticalLine {
+            x: Anchor::Continuous(120.0),
+            label: None,
+        }];
+        assert!(view.apply_annotations(&annotations, 1, 1)?);
+        assert!(!view.apply_annotations(&annotations, 1, 1)?);
+        assert!(view.apply_annotations(&annotations, 1, 2)?);
         Ok(())
     }
 

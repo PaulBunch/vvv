@@ -248,6 +248,8 @@ Goal: every interaction and command that works for a line view has an explicit, 
 - Tests: the annotation overlay draws and survives pan/zoom/prepend; command parity; presentation changes repaint without reloading data; Y read-back; no command is accepted but ignored.
 - Acceptance: on OHLC, the same annotation, presentation, cursor and value-axis controls work as on Plot, or the limitation is explicit in `docs/commands.md` and the release notes.
 
+Check (2026-12-13): core `Annotation`s render on the OHLC main pane through a first-party `LayerPlugin` overlay in logical coordinates; `vline`/`hline`/`zone` are accepted and survive pan/zoom/prepend. `ChartView` applies `Presentation` (`color`, `visible`) and `ChartStyle` (`price_axis`, `time_axis`, `grid`) on a separate presentation revision without rebuilding the OHLC columns. `chart` supports `axis`/`grid`/`color`/`visible`; `mark`, `line-style`, `log`, `axis-line` and the other inapplicable keys return a specific `not applicable to OHLC` error. The right price scale is applied and read back, so `range`/`zoom`/`pan`/`view` and `save`/`status` stay consistent; the left axis, `fit axes=left` and an independent `axis-line` are documented 0.1.0 limitations. Cursor modes remain the separate pre-release crosshair task. New core/chart/render tests; the UI passes `presentation_revision` and `ChartStyle` to the OHLC view. `check`, `test`, `clippy` and `fmt` green.
+
 ### 2.7.2 Multiple series, panes, axes and synchronized views
 
 Goal: more than one series/panel/view, with the two kinds of "panels" kept distinct.

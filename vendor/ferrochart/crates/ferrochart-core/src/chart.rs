@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `SeriesOptions::visible`; hidden series keep data and skip drawing, scaling and hit-testing.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
 //!
 //! Scope so far: any number of panes holding series of the built-in
@@ -165,6 +173,10 @@ pub struct SeriesOptions {
     /// Color of bars flagged [`BarFlags::FILLED`] (r22), drawn
     /// hollow; `None` (the default) is the main color at 40% opacity.
     pub filled_bar_color: Option<Rgba>,
+    /// Whether the series is drawn. A hidden series keeps its data and is
+    /// skipped by drawing, autoscaling, hit-testing, the last-value label and
+    /// the crosshair.
+    pub visible: bool,
 }
 
 impl Default for SeriesOptions {
@@ -186,6 +198,7 @@ impl Default for SeriesOptions {
             marker_stack_limit: None,
             marker_cluster: None,
             filled_bar_color: None,
+            visible: true,
         }
     }
 }
@@ -1554,6 +1567,27 @@ impl Chart {
             .iter()
             .position(|e| e.id == id)
             .ok_or(Error::UnknownId)
+    }
+
+    /// Whether series `k` is drawn: it is visible and, for a volume series,
+    /// so is its source. A hidden series keeps its data but is skipped by
+    /// drawing, autoscaling, hit-testing, the last-value label and the
+    /// crosshair.
+    fn series_shown(&self, k: usize) -> bool {
+        let Some(e) = self.series.get(k) else {
+            return false;
+        };
+        if !e.opts.visible {
+            return false;
+        }
+        if e.kind == SeriesKind::Volume {
+            return e
+                .opts
+                .source
+                .and_then(|s| self.series.iter().find(|x| x.id == s))
+                .is_some_and(|src| src.opts.visible);
+        }
+        true
     }
 
     /// Adds a candlestick series on the main pane with the default options:
@@ -3453,7 +3487,7 @@ impl Chart {
             let mut any_price = false;
             let mut max_volume: Option<f64> = None;
             for k in 0..self.series.len() {
-                if self.series[k].pane != id {
+                if self.series[k].pane != id || !self.series_shown(k) {
                     continue;
                 }
                 if self.series[k].kind == SeriesKind::Volume {
@@ -3911,7 +3945,11 @@ impl Chart {
         let half_bar = (m.body * 0.5).max(tol * 0.5);
         let center = self.time_scale.x_to_index(Px(p.x - plot.x)).round() as i64;
         let within = |a: f32, b: f32| p.y >= a.min(b) - 1.0 && p.y <= a.max(b) + 1.0;
-        for e in self.series.iter().rev().filter(|e| e.pane == pane) {
+        for k in (0..self.series.len()).rev() {
+            if self.series[k].pane != pane || !self.series_shown(k) {
+                continue;
+            }
+            let e = &self.series[k];
             let (store, shift) = if e.kind == SeriesKind::Volume {
                 let src = e
                     .opts
@@ -4355,11 +4393,18 @@ impl Chart {
             let bar = self.bar_at(idx);
             let (top, height) = (f64::from(plot.y), f64::from(plot.h));
             let mut y = p.y;
-            let magnet = self
-                .series
-                .iter()
-                .find(|e| e.pane == pane.id && !volume_like(e) && !e.store.is_empty())
-                .and_then(|e| Some((e.store.bar_at(idx - i64::from(e.opts.shift))?, e.norm?)));
+            let magnet = (0..self.series.len())
+                .find(|&k| {
+                    let e = &self.series[k];
+                    e.pane == pane.id
+                        && !volume_like(e)
+                        && !e.store.is_empty()
+                        && self.series_shown(k)
+                })
+                .and_then(|k| {
+                    let e = &self.series[k];
+                    Some((e.store.bar_at(idx - i64::from(e.opts.shift))?, e.norm?))
+                });
             if self.input.crosshair == CrosshairMode::Magnet
                 && let Some((b, norm)) = magnet
             {
@@ -4517,11 +4562,15 @@ impl Chart {
         let Some(pane) = self.panes.get(i) else {
             return;
         };
-        let Some((e, bar, norm)) = self
-            .series
-            .iter()
-            .filter(|e| e.pane == pane.id && !volume_like(e))
-            .find_map(|e| Some((e, e.store.bar_at(idx - i64::from(e.opts.shift))?, e.norm?)))
+        let Some((e, bar, norm)) = (0..self.series.len())
+            .filter(|&k| {
+                let e = &self.series[k];
+                e.pane == pane.id && !volume_like(e) && self.series_shown(k)
+            })
+            .find_map(|k| {
+                let e = &self.series[k];
+                Some((e, e.store.bar_at(idx - i64::from(e.opts.shift))?, e.norm?))
+            })
         else {
             return;
         };
@@ -4712,7 +4761,8 @@ impl Chart {
             }
             for k in 0..self.series.len() {
                 let e = &self.series[k];
-                if e.pane == id && (e.kind == SeriesKind::Volume) == volumes {
+                if e.pane == id && (e.kind == SeriesKind::Volume) == volumes && self.series_shown(k)
+                {
                     match e.kind {
                         SeriesKind::Custom => self.emit_custom(i, k, text),
                         SeriesKind::Kagi | SeriesKind::PointFigure => self.emit_figure(i, k),
@@ -4729,6 +4779,9 @@ impl Chart {
         let (Some(pane), Some(e)) = (self.panes.get(i), self.series.get(k)) else {
             return;
         };
+        if !self.series_shown(k) {
+            return;
+        }
         let plot = pane.plot;
         let (top, height) = (f64::from(plot.y), f64::from(plot.h));
         let (data_id, store) = if e.kind == SeriesKind::Volume {
@@ -5471,12 +5524,11 @@ impl Chart {
         };
         let (id, plot) = (pane.id, pane.plot);
         let (top, height) = (f64::from(plot.y), f64::from(plot.h));
-        if self.time_index.is_empty()
-            || !self
-                .series
-                .iter()
-                .any(|e| e.pane == id && !e.markers.is_empty())
-        {
+        let any_shown = (0..self.series.len()).any(|k| {
+            let e = &self.series[k];
+            e.pane == id && !e.markers.is_empty() && self.series_shown(k)
+        });
+        if self.time_index.is_empty() || !any_shown {
             return;
         }
         let (first, end) = (self.time_index.first_index(), self.time_index.end_index());
@@ -5490,7 +5542,10 @@ impl Chart {
         self.frame.push_cmd(LayerId::Main, DrawCmd::PushClip(clip));
         for k in 0..self.series.len() {
             let e = &self.series[k];
-            let Some(norm) = e.norm.filter(|_| e.pane == id && !e.markers.is_empty()) else {
+            let Some(norm) = e
+                .norm
+                .filter(|_| e.pane == id && !e.markers.is_empty() && self.series_shown(k))
+            else {
                 continue;
             };
             let (series, main, limit, shift) = (
@@ -5755,7 +5810,7 @@ impl Chart {
         };
         for k in 0..self.series.len() {
             let e = &self.series[k];
-            if e.pane != id || volume_like(e) {
+            if e.pane != id || volume_like(e) || !self.series_shown(k) {
                 continue;
             }
             let (Some(norm), Some((value, color))) = (e.norm, self.last_value(k)) else {
@@ -5798,6 +5853,9 @@ impl Chart {
             let Some(k) = self.series.iter().position(|e| e.id == line.series) else {
                 continue;
             };
+            if !self.series_shown(k) {
+                continue;
+            }
             let e = &self.series[k];
             let Some(norm) = e.norm.filter(|_| e.pane == id) else {
                 continue;
@@ -8281,5 +8339,41 @@ mod tests {
             );
         }
         assert_eq!(chart.series.len(), 1, "nothing was added");
+    }
+
+    /// A hidden series keeps its data but is not drawn, scaled, hit-tested or
+    /// mirrored in the last-value label; showing it again restores all of them.
+    #[test]
+    fn hidden_series_keep_data_but_are_not_drawn_or_scaled() {
+        use crate::testing::MonoMeasurer;
+
+        let (mut chart, id) = loaded(200, ChartOptions::default());
+        let mut opts = *chart.series_options(id).unwrap();
+        opts.visible = false;
+        chart.set_series_options(id, opts).unwrap();
+        chart.build_frame(0.0, &MonoMeasurer);
+
+        let draws = |chart: &Chart| -> usize {
+            chart.frame().layers[LayerId::Main as usize]
+                .cmds
+                .iter()
+                .filter(|c| {
+                    matches!(c, DrawCmd::Series(s) if s.series == id || s.kind == SeriesKind::Volume)
+                })
+                .count()
+        };
+        assert_eq!(draws(&chart), 0, "a hidden series is drawn");
+        // Not scaled: the untouched default range is kept.
+        assert_eq!(chart.panes[0].price_scale.range(), (0.0, 1.0));
+        // The data are still there.
+        let t = *chart.time_index.times().first().unwrap();
+        assert!(at(&chart, id, t).is_some());
+
+        let mut opts = *chart.series_options(id).unwrap();
+        opts.visible = true;
+        chart.set_series_options(id, opts).unwrap();
+        chart.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(draws(&chart), 2, "candles and volume return");
+        assert_ne!(chart.panes[0].price_scale.range(), (0.0, 1.0));
     }
 }

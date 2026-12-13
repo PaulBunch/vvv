@@ -31,7 +31,7 @@ use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
 use ferrochart_text::TextEngine;
-use vvv_core::{Annotation, ChartStyle, Dataset, ViewState, Viewport};
+use vvv_core::{Annotation, ChartStyle, Dataset, ViewState};
 
 use crate::{ChartView, PlotView};
 
@@ -240,16 +240,20 @@ impl ChartRenderer {
         Ok(())
     }
 
-    /// Installs OHLC candles and volume. The market chart is created once and
-    /// reused; only a new dataset revision replaces its columns.
+    /// Installs OHLC candles and volume and applies presentation. The market
+    /// chart is created once and reused; only a new dataset revision replaces
+    /// its columns, while a presentation revision only updates its options.
     ///
     /// # Errors
     ///
     /// A [`RenderError`] if the chart cannot be created or rejects the data.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_chart(
         &mut self,
         dataset: &Dataset,
         data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
         width: u32,
         height: u32,
         dpr: f32,
@@ -266,54 +270,20 @@ impl ChartRenderer {
             .ok_or(RenderError::Backend("chart could not be created"))?;
         chart.resize(width, height, dpr);
         chart
-            .set_data(dataset, data_revision)
+            .set_data_styled(dataset, data_revision, presentation_revision, style)
             .map_err(|_| RenderError::Backend("chart rejected the data"))?;
         self.set_active(ActiveView::Chart);
         Ok(())
     }
 
-    /// Applies the core desired viewport once per `revision`.
-    ///
-    /// Interactive pan/zoom changes only the plot's live view; the UI reads it
-    /// back with [`take_engine_view`](Self::take_engine_view).
-    ///
-    /// # Errors
-    ///
-    /// A [`RenderError`] if the plot rejects the viewport.
-    pub fn apply_core_view(
-        &mut self,
-        viewport: Viewport,
-        revision: u64,
-    ) -> Result<(), RenderError> {
-        self.plot
-            .apply_core_view(viewport, revision)
-            .map(|_| ())
-            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
-    }
-
-    /// Applies the core viewport, letting both value axes follow the data when
-    /// `y_auto` is set.
-    ///
-    /// # Errors
-    ///
-    /// A [`RenderError`] if the plot rejects the viewport.
-    pub fn apply_core_view_auto_y(
-        &mut self,
-        viewport: Viewport,
-        revision: u64,
-        y_auto: bool,
-    ) -> Result<(), RenderError> {
-        self.plot
-            .apply_core_view_auto_y(viewport, revision, y_auto)
-            .map(|_| ())
-            .map_err(|_| RenderError::Backend("plot rejected the viewport"))
-    }
-
     /// Applies per-axis modes and ranges once per `revision`.
     ///
+    /// The chart ignores the left value axis: it only has a right price scale
+    /// (a documented limitation).
+    ///
     /// # Errors
     ///
-    /// A [`RenderError`] if the plot rejects a manual range.
+    /// A [`RenderError`] if the engine rejects a manual range.
     pub fn apply_core_view_state(
         &mut self,
         view: ViewState,
@@ -335,27 +305,32 @@ impl ChartRenderer {
         }
     }
 
-    /// Maps the core annotations to plot rules when the annotation or data
-    /// revision changes.
+    /// Installs the core annotations: plot rules for an X–Y dataset, a
+    /// logical-coordinate overlay on the market chart.
     ///
     /// # Errors
     ///
-    /// A [`RenderError`] if the plot rejects an annotation.
+    /// A [`RenderError`] if the active engine rejects an annotation.
     pub fn apply_annotations(
         &mut self,
         annotations: &[Annotation],
         revision: u64,
         data_revision: u64,
     ) -> Result<(), RenderError> {
-        if self.active == ActiveView::Chart {
-            // Candle-view annotations are not drawn yet; the commands already
-            // reject them for OHLC datasets.
-            return Ok(());
+        match self.active {
+            ActiveView::Plot => self
+                .plot
+                .apply_annotations(annotations, revision, data_revision)
+                .map(|_| ())
+                .map_err(|_| RenderError::Backend("plot rejected an annotation")),
+            ActiveView::Chart => match self.chart.as_mut() {
+                Some(chart) => chart
+                    .apply_annotations(annotations, revision, data_revision)
+                    .map(|_| ())
+                    .map_err(|_| RenderError::Backend("chart rejected an annotation")),
+                None => Ok(()),
+            },
         }
-        self.plot
-            .apply_annotations(annotations, revision, data_revision)
-            .map(|_| ())
-            .map_err(|_| RenderError::Backend("plot rejected an annotation"))
     }
 
     /// Forwards a host input event to the active engine.
@@ -369,11 +344,6 @@ impl ChartRenderer {
         }
     }
 
-    /// The live viewport when interaction changed it since the last sync.
-    pub fn take_engine_view(&mut self) -> Option<Viewport> {
-        self.plot.take_engine_view()
-    }
-
     /// The live per-axis modes and ranges when they changed since the last sync.
     pub fn take_engine_view_state(&mut self) -> Option<ViewState> {
         match self.active {
@@ -385,10 +355,17 @@ impl ChartRenderer {
         }
     }
 
-    /// Whether the right value axis follows its automatic range.
+    /// Whether the active engine's right value axis follows its automatic
+    /// range.
     #[must_use]
-    pub fn y_auto(&self) -> bool {
-        self.plot.y_auto()
+    pub fn y_auto(&mut self) -> bool {
+        match self.active {
+            ActiveView::Plot => self.plot.y_auto(),
+            ActiveView::Chart => self
+                .chart
+                .as_mut()
+                .is_none_or(|chart| chart.right_axis_auto()),
+        }
     }
 
     /// Whether the active engine has pending redraw work.
@@ -541,7 +518,10 @@ mod tests {
     use ferrochart_core::geom::PointCss;
     use ferrochart_core::interaction::{Modifiers, WheelDelta};
     use ferrochart_plot::AxisId;
-    use vvv_core::{Anchor, Annotation, AxisKind, KeyKind, NamedSeries, OhlcBars, Point, Series};
+    use vvv_core::{
+        Anchor, Annotation, AxisKind, AxisView, KeyKind, NamedSeries, OhlcBars, Point, Series,
+        Viewport, YAxis,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -604,6 +584,16 @@ mod tests {
         y_max: 1.1,
     };
 
+    /// The per-axis view a full viewport maps to: X and the right axis are
+    /// manual, the left axis is automatic (the chart ignores it).
+    fn view_state(v: Viewport) -> ViewState {
+        ViewState {
+            x: AxisView::manual(v.x_min, v.x_max),
+            left: AxisView::auto(),
+            right: AxisView::manual(v.y_min, v.y_max),
+        }
+    }
+
     fn assert_frame(renderer: &ChartRenderer) -> TestResult {
         let (w, h) = renderer.dimensions().ok_or("no render target")?;
         assert_eq!((w, h), (320, 200));
@@ -642,7 +632,7 @@ mod tests {
         let mut renderer = ChartRenderer::cpu();
         assert_eq!(renderer.backend(), Backend::Cpu);
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
@@ -668,7 +658,7 @@ mod tests {
         );
         let mut renderer = ChartRenderer::cpu();
         renderer.prepare_plot(&data, 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
@@ -678,7 +668,7 @@ mod tests {
         let mut renderer = ChartRenderer::cpu();
         let line = dataset(&sample_series());
         renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
 
@@ -694,13 +684,13 @@ mod tests {
             "ohlc",
             vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
         );
-        renderer.prepare_chart(&ohlc, 2, 320, 200, 1.0)?;
+        renderer.prepare_chart(&ohlc, 2, 0, ChartStyle::default(), 320, 200, 1.0)?;
         renderer.apply_core_view_state(ViewState::default(), 2)?;
         renderer.render_frame(0.0)?;
         assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
 
         renderer.prepare_plot(&line, 3, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 3)?;
+        renderer.apply_core_view_state(view_state(FULL), 3)?;
         renderer.render_frame(0.0)?;
         assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
         Ok(())
@@ -722,7 +712,7 @@ mod tests {
         let series = sample_series();
         let mut renderer = ChartRenderer::new();
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         eprintln!("automatic renderer backend: {:?}", renderer.backend());
         assert_frame(&renderer)
@@ -737,7 +727,7 @@ mod tests {
             return Ok(());
         }
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
@@ -751,7 +741,7 @@ mod tests {
         let empty = renderer.rgba()?;
 
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
         let full = renderer.rgba()?;
         assert_ne!(empty, full, "series replayed the cached empty frame");
@@ -762,7 +752,7 @@ mod tests {
             ..FULL
         };
         // Same data revision: only the view moves.
-        renderer.apply_core_view(zoomed, 2)?;
+        renderer.apply_core_view_state(view_state(zoomed), 2)?;
         renderer.render_frame(16.0)?;
         assert_ne!(full, renderer.rgba()?, "viewport replayed the cached frame");
         Ok(())
@@ -773,7 +763,7 @@ mod tests {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.apply_annotations(&[], 0, 1)?;
         renderer.render_frame(0.0)?;
         let plain = renderer.rgba()?;
@@ -800,7 +790,7 @@ mod tests {
             LARGE_WIDTH,
             LARGE_HEIGHT,
         )?;
-        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.apply_core_view_state(view_state(large_view(LARGE_COUNT)), 1)?;
         renderer.render_frame(0.0)?;
 
         let plot = renderer.plot.plot();
@@ -858,7 +848,7 @@ mod tests {
             LARGE_WIDTH,
             LARGE_HEIGHT,
         )?;
-        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.apply_core_view_state(view_state(large_view(LARGE_COUNT)), 1)?;
         renderer.render_frame(0.0)?;
 
         let full = large_view(LARGE_COUNT);
@@ -868,12 +858,12 @@ mod tests {
         for revision in 2..=frames {
             let factor = 1.0 - (revision - 1) as f64 * 0.03;
             let half = (full.x_max - full.x_min) * factor * 0.5;
-            renderer.apply_core_view(
-                Viewport {
+            renderer.apply_core_view_state(
+                view_state(Viewport {
                     x_min: center - half,
                     x_max: center + half,
                     ..full
-                },
+                }),
                 revision,
             )?;
             // Data were installed once; this must not rebuild MarkData.
@@ -911,7 +901,7 @@ mod tests {
             LARGE_WIDTH,
             LARGE_HEIGHT,
         )?;
-        renderer.apply_core_view(large_view(LARGE_COUNT), 1)?;
+        renderer.apply_core_view_state(view_state(large_view(LARGE_COUNT)), 1)?;
         renderer.render_frame(0.0)?;
         assert!(renderer.dimensions().is_some());
         Ok(())
@@ -935,7 +925,7 @@ mod tests {
         };
         let mut renderer = ChartRenderer::cpu();
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(viewport, 1)?;
+        renderer.apply_core_view_state(view_state(viewport), 1)?;
         renderer.render_frame(0.0)?;
         assert_frame(&renderer)
     }
@@ -945,7 +935,7 @@ mod tests {
         let series = sample_series();
         let mut renderer = ChartRenderer::cpu();
         renderer.prepare_plot(&dataset(&series), 1, 0, ChartStyle::default(), 320, 200)?;
-        renderer.apply_core_view(FULL, 1)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
         renderer.render_frame(0.0)?;
 
         let result = renderer.handle_input(InputEvent::Wheel {
@@ -956,8 +946,54 @@ mod tests {
         assert!(result.consumed);
 
         renderer.render_frame(16.0)?;
-        let live = renderer.take_engine_view().ok_or("view did not change")?;
-        assert!(live.x_max - live.x_min < FULL.x_max - FULL.x_min);
+        let live = renderer
+            .take_engine_view_state()
+            .ok_or("view did not change")?;
+        assert!(live.x.max - live.x.min < FULL.x_max - FULL.x_min);
         Ok(())
+    }
+
+    #[test]
+    fn chart_annotations_render() -> TestResult {
+        let bars = OhlcBars {
+            time: vec![0.0, 60.0, 120.0, 180.0, 240.0, 300.0],
+            open: vec![100.0, 105.0, 108.0, 110.0, 115.0, 112.0],
+            high: vec![110.0, 112.0, 115.0, 118.0, 120.0, 116.0],
+            low: vec![95.0, 100.0, 104.0, 108.0, 110.0, 105.0],
+            close: vec![105.0, 108.0, 110.0, 115.0, 112.0, 107.0],
+            volume: Some(vec![1000.0, 1200.0, 900.0, 1500.0, 1100.0, 800.0]),
+        };
+        let ohlc = Dataset::new(
+            "ohlc",
+            vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
+        );
+        let mut renderer = ChartRenderer::cpu();
+        renderer.prepare_chart(&ohlc, 1, 0, ChartStyle::default(), 320, 200, 1.0)?;
+        let view = Viewport {
+            x_min: 0.0,
+            x_max: 300.0,
+            y_min: 90.0,
+            y_max: 130.0,
+        };
+        renderer.apply_core_view_state(view_state(view), 1)?;
+        let annotations = [
+            Annotation::VerticalLine {
+                x: Anchor::Timestamp(60),
+                label: Some("v".to_string()),
+            },
+            Annotation::HorizontalLine {
+                y: 110.0,
+                axis: YAxis::Right,
+                label: Some("h".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Timestamp(0),
+                x2: Anchor::Timestamp(120),
+                label: Some("z".to_string()),
+            },
+        ];
+        renderer.apply_annotations(&annotations, 1, 1)?;
+        renderer.render_frame(0.0)?;
+        assert_frame(&renderer)
     }
 }
