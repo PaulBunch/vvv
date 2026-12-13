@@ -142,11 +142,22 @@ Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_C
 
 `fit` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, and stacked `bars`/`area` use the running sums. Every selected axis returns to its automatic range, so each value axis fits the series assigned to it. `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X. `view` switches one axis between `auto` and `manual` without moving its current visible range. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins a value axis until a `fit` that includes it.
 
+On a timestamp X axis, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`); quote a value that contains a space. `pan` on X also accepts a duration made of `s`, `m`, `h`, `d` or `w` segments (`30m`, `1d5h32m`, `-2h30m`); a bare number stays Unix seconds. Y values are always plain numbers; a duration token on a numeric X axis is rejected with `expected a number`.
+
+Mouse parity: double-clicking the plot fits the view, double-clicking an axis fits that axis; the fit uses the same auto-range air as `fit` (3% horizontal, 10% vertical). `Shift`+wheel or `Shift`+drag over a value axis pans that axis (left/right on a `Plot`, the right price axis on OHLC), and `Shift`+drag over the X axis pans the time axis.
+
+Auto ranges leave 10% vertical and 3% horizontal air on both engines. An explicit `range`, `zoom` or `pan` pins the axis and shows exactly the requested bounds; the Chart restores its margins only when the axis returns to `auto`. If the whole OHLC span cannot fit at the minimum candle width, the 3% inset may be clamped on one side.
+
 ```text
 range 1700000000 1710000000
+range 2024-01-02 2024-01-03
+range 2024-01-02T00:00:00 2024-01-03T00:00:00
 range 0 10 axis=left
 zoom 2 axis=left
 pan 5 -3
+pan 1d
+pan 1d5h32m
+pan -2h30m
 pan 2 axis=left
 fit
 fit axes=left,right
@@ -170,14 +181,16 @@ view axis=x mode=auto
 | `label` | text; quote it when it has spaces                   | none         | Annotation caption shown with the marker. |
 | `axis`  | `x` for `vline`/`zone`; `left`, `right` for `hline` | `x`, `right` | Axis the annotation is anchored to.       |
 
-`vline` and `zone` mark the horizontal axis, so `axis=x` is their only accepted value. `hline` defaults to the right value axis and rejects `axis=x`.
+`vline` and `zone` mark the horizontal axis, so `axis=x` is their only accepted value. `hline` defaults to the right value axis and rejects `axis=x`. On a timestamp X axis, `vline` and `zone` accept ISO-8601 datetimes in the same forms as `range`.
 
 ```text
 vline 42 label=Breakout
 vline 42 axis=x
+vline 2024-01-02T09:30:00 label=Open
 hline 3 axis=left
 hline 1.25 label=Resistance axis=right
 zone 100 200 label="Entry zone"
+zone 2024-01-02 2024-01-03 label="Day one"
 ```
 
 ### Chart & Series
@@ -191,7 +204,7 @@ zone 100 200 label="Entry zone"
 `chart` takes no positional arguments: every presentation setting is `key=value`. The keys have two scopes:
 
 - **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome, scoped by the `axes=` selector;
-- **series-level** (`mark`, `color`, `line-width`, `line-style`, `y-axis`, `log`, `stack`, `visible`, `band`) change how one loaded series is drawn.
+- **series-level** (`mark`, `color`, `line-width`, `line-style`, `marker-size`, `fill-alpha`, `base`, `step`, `y-axis`, `log`, `stack`, `visible`, `band`) change how one loaded series is drawn.
 
 Series-level keys target one loaded series. `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded; series-level keys require an opened dataset. Chart- and series-level keys may be combined in one command when `series=` is present and at least one series-level key is given. All values are validated before any state changes.
 
@@ -202,9 +215,10 @@ Chart-level options:
 | `axes`      | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`   | Axis selector for the chart-level keys that follow.    |
 | `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`)          | `auto`  | Ticks and labels on the selected axes.                 |
 | `axis-line` | same                                                   | `auto`  | Axis line only, independent of ticks, labels and grid. |
+| `volume`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)                 | `true`  | OHLC only: draw the volume bars.                       |
 | `grid`      | same                                                   | `auto`  | Grid lines on the selected axes.                       |
 
-`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-2.md](tasks/stage-2.md) §2.15). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
+`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `volume=` is OK only for an OHLC dataset and cannot be combined with `axes=` alone. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-2.md](tasks/stage-2.md) §2.15). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
 
 `auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on the selected axes, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels.
 
@@ -217,11 +231,12 @@ Series-level options:
 | Option       | Values                                 | Default     | Meaning                                                            |
 | :----------- | :------------------------------------- | :---------- | :----------------------------------------------------------------- |
 | `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                |
-| `mark`       | `line`, `area`, `scatter`, `bars`      | `line`      | Mark kind; `area` fills down to 0, `bars` stand on the base.       |
-| `color`      | `#rrggbb`; empty clears                | palette     | Explicit series color; empty returns to the positional palette.    |
-| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width of lines and area edges; ignored by `bars`/`scatter`. |
+| `mark`       | `line`, `area`, `scatter`, `bars`, `candles`, `ohlc-bars` | `line` (X–Y), `candles` (OHLC) | Mark kind; `candles`/`ohlc-bars` are OHLC-only. |
+| `color`      | `#rrggbb` or `#up,#down`; `color=` clears both | palette | Explicit series color(s); an empty side keeps its current color. |
+| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width of lines/area edges; ignored by `bars`/`scatter`.     |
+| `marker-size` | finite number `> 0`                   | vendor      | Scatter dot diameter; `scatter` only.                              |
 | `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.         |
-| `fill-alpha` | finite number in `0.0..=1.0`           | `0.30` area, `1.0` others | Opacity of fills: `area`, `bars`, `scatter`; ignored by `line`. |
+| `fill-alpha` | finite number in `0.0..=1.0`           | `0.25` area, `1.0` others | Opacity of fills: `area`, `bars`, `scatter`; ignored by `line`. |
 | `base`       | finite number                          | `0`         | Base line `area`/`bars` grow from; ignored when stacked and by `line`/`scatter`. |
 | `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Draw `line`/`area` edges as steps instead of straight segments.    |
 | `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                         |
@@ -230,6 +245,26 @@ Series-level options:
 | `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                   |
 | `band`       | finite number `0 < band <= 1`          | vendor      | Bar slot fraction; unset keeps the vendor gap.                     |
 
+**Key support by mark.** `XY` = generic `Plot`; `OHLC` = market chart; `XY+OHLC` = both; `—` = not applicable/rejected; `XY*` = accepted on Plot but stored without a visual effect.
+
+| Option        | scatter    | line       | area       | bars       | candles    | ohlc-bars  |
+| :------------ | :--------- | :--------- | :--------- | :--------- | :--------- | :--------- |
+| `color`       | XY+OHLC    | XY+OHLC    | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
+| `line-width`  | —          | XY+OHLC    | XY+OHLC    | —          | —          | —          |
+| `marker-size` | XY+OHLC    | —          | —          | —          | —          | —          |
+| `line-style`  | XY*        | XY+OHLC    | XY+OHLC    | XY*        | —          | —          |
+| `fill-alpha`  | XY+OHLC    | XY*        | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
+| `base`        | XY*        | XY*        | XY+OHLC    | XY+OHLC    | —          | —          |
+| `step`        | XY*        | XY+OHLC    | XY+OHLC    | XY*        | —          | —          |
+| `y-axis`      | XY         | XY         | XY         | XY         | —          | —          |
+| `log`         | XY+OHLC    | XY+OHLC    | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
+| `stack`       | XY*        | XY*        | XY         | XY         | —          | —          |
+| `band`        | XY*        | XY*        | XY*        | XY         | —          | —          |
+| `visible`     | XY+OHLC    | XY+OHLC    | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
+| `volume`      | OHLC       | OHLC       | OHLC       | OHLC       | OHLC       | OHLC       |
+
+`XY*` is stored but has no visual effect for that mark (for example, `stack` on a line); on OHLC the same key is rejected by mark instead. `volume` is chart-level and independent of `mark` (it applies only to OHLC datasets, which are the only ones with volume).
+
 `series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
 `stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
@@ -237,15 +272,19 @@ Series-level options:
 A stack always grows from `0`: `base` is ignored for stacked series (and the status message flags it when `base` or `stack` is set). A series belongs to at most one stack group at a time (setting a new name replaces the old). Stack floors follow the dataset series order, not the order in `series=`; user-defined draw and stack ordering is part of the Stage 3 layer-ordering task (see [../ROADMAP.md](../ROADMAP.md)).
 
 
-`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`). `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.30` (mirroring binjr), while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
+`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`); the fill is the up color above the base and the down color below it. `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.25`, while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
+
+`chart color=` sets the up color; the optional second value after a comma sets the down color (`color=#26a269,#c01c28`). An empty side keeps the current color (`color=#up` changes only up; `color=,#down` changes only down); only a fully empty `color=` clears both. On OHLC candles the two colors are the up/down candle colors and the volume bars follow the same hues at the theme's translucent volume alpha; on a line/area mark the up color is the line and a down color applies to an area fill below the base. `fill-alpha` sets the candle body/wick opacity, and the close-projection `area`/`bars`/`scatter` fills (it is ignored by `line`, as on Plot); `base` sets the close `area`/`bars` baseline and is ignored by `line`/`scatter`/candles.
+
+`chart mark=candles` is the OHLC default; `mark=ohlc-bars` draws classic OHLC bars from the same data; `mark=line`, `area`, `scatter` and `bars` draw the close projection instead (with native line/area/histogram/points rendering). The volume series stays visible across mark switches. `candles`/`ohlc-bars` are rejected on X–Y datasets.
 
 `histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md)).
 
 **OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
 
 - `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay on the main pane; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection.
-- `chart` accepts the chart-level `axis`/`grid` keys and the series-level `color`/`visible` keys, scoped by `axes=`/`series=`. `color` sets the up-candle color (down candles keep the theme's down color); empty `color=` returns to the theme. `visible=false` hides the candles and their volume without dropping the data.
-- `axis-line`, `mark`, `line-width`, `line-style`, `fill-alpha`, `base`, `step`, `y-axis`, `log`, `stack` and `band` return `not applicable to OHLC datasets`; the command is rejected before any state changes.
+- `chart` accepts the chart-level `axis`/`axis-line`/`grid`/`volume` keys and the series-level `mark`/`color`/`fill-alpha`/`base`/`visible` keys, scoped by `axes=`/`series=`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `base` applies to close `area`/`bars`; `visible=false` hides the drawn mark without dropping the data. Volume stays drawn across mark switches; `volume=false` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
+- `line-width`, `line-style`, `step`, `y-axis`, `log`, `stack` and `band` are not supported on OHLC datasets and return `not applicable to OHLC datasets`; the command is rejected before any state changes.
 - The market chart has only the right value axis. `range`, `zoom`, `pan` and `view` work on `axis=x` and `axis=right`; `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`/`axes=y` by fitting the right axis, while an explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis.
 - Cursor/crosshair modes are the separate pre-release task; the snapping crosshair is not part of this parity slice.
 
@@ -267,6 +306,13 @@ chart series=1,2 mark=bars visible=false
 chart series=2 y-axis=left log=true
 chart series=1,2 mark=bars stack=total
 chart series=close mark=bars band=0.6
+chart series=close color=#26a269,#c01c28
+chart series=close color=,#c01c28
+chart series=close fill-alpha=0.4
+chart series=close mark=candles
+chart series=close mark=ohlc-bars
+chart volume=false
+chart axes=x axis-line=true
 chart series=volume visible=false
 chart series=close color=
 ```
@@ -301,7 +347,7 @@ The hidden-column set and the search string are core state, so the panel, the CL
 
 ### Output Conventions
 
-`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds the option summary, aliases, and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
+`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. On a timestamp X axis the X bounds are printed as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers. An OHLC dataset reports `axis: continuous-datetime`, the time-indexed market axis model, and its `view` line marks the unavailable left axis as `left n/a on OHLC`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds the option summary, aliases, and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
 
 ## 4. Terminal CLI (`vvv-app`) Contract
 

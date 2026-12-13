@@ -248,7 +248,11 @@ Goal: every interaction and command that works for a line view has an explicit, 
 - Tests: the annotation overlay draws and survives pan/zoom/prepend; command parity; presentation changes repaint without reloading data; Y read-back; no command is accepted but ignored.
 - Acceptance: on OHLC, the same annotation, presentation, cursor and value-axis controls work as on Plot, or the limitation is explicit in `docs/commands.md` and the release notes.
 
-Check (2026-12-13): core `Annotation`s render on the OHLC main pane through a first-party `LayerPlugin` overlay in logical coordinates; `vline`/`hline`/`zone` are accepted and survive pan/zoom/prepend. `ChartView` applies `Presentation` (`color`, `visible`) and `ChartStyle` (`price_axis`, `time_axis`, `grid`) on a separate presentation revision without rebuilding the OHLC columns. `chart` supports `axis`/`grid`/`color`/`visible`; `mark`, `line-style`, `log`, `axis-line` and the other inapplicable keys return a specific `not applicable to OHLC` error. The right price scale is applied and read back, so `range`/`zoom`/`pan`/`view` and `save`/`status` stay consistent; the left axis, `fit axes=left` and an independent `axis-line` are documented 0.1.0 limitations. Cursor modes remain the separate pre-release crosshair task. New core/chart/render tests; the UI passes `presentation_revision` and `ChartStyle` to the OHLC view. `check`, `test`, `clippy` and `fmt` green.
+Check (2026-12-13): core `Annotation`s render on the OHLC main pane through a first-party `LayerPlugin` overlay in logical coordinates; `vline`/`hline`/`zone` are accepted and survive pan/zoom/prepend. `ChartView` applies `Presentation` (`color`, `visible`) and `ChartStyle` (`price_axis`, `time_axis`, `grid`) on a separate presentation revision without rebuilding the OHLC columns. `chart` supports `axis`/`axis-line`/`grid`/`mark`/`color`/`fill-alpha`/`base`/`visible`; `line-width`, `line-style`, `step`, `log`, `stack`, `band` and the other inapplicable keys return a specific `not applicable to OHLC` error. The right price scale is applied and read back, so `range`/`zoom`/`pan`/`view` and `save`/`status` stay consistent; the left axis and `fit axes=left` are documented 0.1.0 limitations. Cursor modes remain the separate pre-release crosshair task. New core/chart/render tests; the UI passes `presentation_revision` and `ChartStyle` to the OHLC view. `check`, `test`, `clippy` and `fmt` green.
+
+Follow-up refinements (2026-12-13): `chart color=` takes an optional down color (`#up,#down`); volume bars follow the candle up/down hues at the theme's translucent volume alpha. `chart mark=` covers `candles` (the OHLC default) and the close-projection `line`/`area`/`scatter`/`bars`. Timestamp X commands (`range`, `vline`, `zone`, and `pan` durations) accept ISO-8601 and `status` prints X as UTC ISO-8601. `axis-line` is controllable on the Chart through `Appearance::price_axis_line`/`time_axis_line`. Annotation label plates now use the Plot's `axis_padding/2` geometry and touch the plot edge; a narrow zone centres its label. Plot takes the Chart's outer margins (no top/left gutter when the axes are hidden) and a double-click on a Plot axis fits only that axis.
+
+Latest pass (2026-12-13): `color=#up` and `color=,#down` change only the named side, while only a fully empty `color=` resets both; `pan` accepts composite durations (`1d5h32m`) and a duration on a numeric axis reports `expected a number`. OHLC gains `fill-alpha` (candle body/wick and close fills), `base` (area/histogram baseline), `mark=ohlc-bars`, and native `Baseline`/`Histogram`/`Points`/`Line` close rendering; area fills to `base` instead of the pane bottom, the default area opacity is `0.25` with the up color above the base and the down color below it, and volume stays visible across mark switches (with `chart volume=false` to hide it). Chart and Plot both hide axis lines under `auto` and share the air policy: auto ranges leave 10% vertical and 3% horizontal room, while an explicit `range`/`pan`/`zoom` shows exactly the requested bounds. Scatter size is its own `marker-size` key (`line-width` no longer sizes dots). Chart double-click now fits the plot, the time axis or the price axis as appropriate and uses the same 3% horizontal air as `fit`; `Shift`+wheel / `Shift`+drag pans a value axis on both engines, while `Shift`+drag on the X axis pans time.
 
 ### 2.7.2 Multiple series, panes, axes and synchronized views
 
@@ -438,6 +442,17 @@ Depends on: 2.7 (multi-series) and 2.5.4 (command surface); benefits from 2.14 (
 - Tests: the legend lists visible series with resolved colors; toggling visibility updates the chart and is reproducible through the command; hidden series disappear from both legend and plot.
 
 Acceptance: series can be identified and toggled from the chart, and every legend/visibility action has a command equivalent.
+
+## 2.21 FerroChart core/plot convergence study
+
+Depends on: 0.1.0.
+
+- Compare the then-current upstream `ferrochart-core` and `ferrochart-plot` with our snapshot (`0.6.0`, commit in `VENDOR.md`) **before** our patches: how far upstream has moved, which of our patches still apply, and which are now upstream.
+- Inventory duplicated concepts (axes/scales, input/gestures, rules/labels, theme/frame, hit-testing, layout/padding, annotation rendering) and OHLC-unique concepts (time-indexed X, panes, candles/volume, drawings/indicators).
+- Estimate (a) a unified fork with shared primitives and thin `Plot`/`Chart` frontends, (b) keeping the split slice plus the `vvv-chart` adapter, (c) the upstream contribution path. Record the migration/port effort for our patch set.
+- Output: an English decision note under `docs/`, with `VENDOR.md` and the ROADMAP updated. No code changes until the decision is accepted.
+
+Acceptance: the document compares the raw upstream `core`/`plot` with our pre-patch slice, quantifies duplication and patch-port cost, and recommends one path with a rationale.
 
 ## Derived counts and distribution view (post-0.1.0)
 
