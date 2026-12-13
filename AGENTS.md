@@ -60,10 +60,10 @@ Hard rules (traps) — prefer these over reinventing layer boundaries. The full 
 
 - Prefer extending an existing file when the change belongs to the same responsibility; avoid creating many small files.
 - Avoid both extremes: no piles of tiny 20-line crumbs, and no file with more than ~800 lines of production code without a clear split into focused modules.
-- Soft targets: ~400–800 lines of production code per file; up to ~1000–1200 total including tests is fine. When tests dominate the file, move them to a sibling `tests.rs` (`#[cfg(test)] mod tests;`).
-- Split by responsibility, not by an arbitrary line count. A slightly larger focused file is better than several vague 80-line modules.
-- Prefer `src/foo.rs` over `src/foo/mod.rs`; do not add new `mod.rs` files.
-- After non-trivial edits, run `scripts/check-file-sizes.sh`. It is a soft report, not a commit gate: `ERROR` is a split candidate, `WARN` a signal to review, `SMALL` a tiny-file prompt.
+- Soft targets: ~400–800 lines of production code per file; up to ~1000–1200 total including tests is fine. When tests dominate the file, move them to a sibling `tests.rs` (`#[cfg(test)] mod tests;`); if that is still over the `WARN` threshold, split it into `foo/tests/<topic>.rs` under the same `tests.rs` root.
+- Split by responsibility, not by an arbitrary line count. A slightly larger focused file is better than several vague 80-line modules. A split widens internal visibility: keep helpers private, use `pub(super)` only for a real sibling caller and `pub(crate)` sparingly, and let the facade re-export the public API; when several siblings need one helper, move it to a shared module instead of widening it repeatedly.
+- Prefer `src/foo.rs` over `src/foo/mod.rs`; do not add new `mod.rs` files. A split `foo.rs` is a facade: public items plus `mod`/`pub use`. Its `SMALL` line is expected and is not a reason to merge files back.
+- After non-trivial edits, run `scripts/check-file-sizes.sh`. It is a soft report, not a commit gate: `ERROR` is a split candidate, `WARN` a signal to review, `SMALL` a tiny-file prompt (facades and existing single-purpose files excepted).
 
 ## SPDX headers
 
