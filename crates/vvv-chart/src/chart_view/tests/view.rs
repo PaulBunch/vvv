@@ -1,0 +1,162 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Viewport application and live view read-back tests.
+
+use ferrochart_core::interaction::{InputEvent, Key, Modifiers};
+use ferrochart_core::price_scale::ScaleSide;
+use ferrochart_core::testing::MonoMeasurer;
+use vvv_core::{AxisView, Dataset, NamedSeries, OhlcBars, Series, ViewMode, ViewState};
+
+use super::support::{TestResult, view};
+use crate::chart_view::ChartView;
+
+#[test]
+fn right_axis_manual_view_is_read_back_once() -> TestResult {
+    let mut view = view()?;
+    let state = ViewState {
+        x: AxisView::auto(),
+        left: AxisView::auto(),
+        right: AxisView::manual(90.0, 130.0),
+    };
+    assert!(view.apply_view(state, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    let live = view.take_engine_view_state().ok_or("no read-back")?;
+    assert_eq!(live.right.mode, ViewMode::Manual);
+    assert!((live.right.min - 90.0).abs() < 1e-6);
+    assert!((live.right.max - 130.0).abs() < 1e-6);
+    assert_eq!(view.take_engine_view_state(), None);
+    Ok(())
+}
+
+#[test]
+fn right_axis_auto_mode_is_read_back() -> TestResult {
+    let mut view = view()?;
+    let state = ViewState {
+        x: AxisView::auto(),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    let live = view.take_engine_view_state().ok_or("no read-back")?;
+    assert_eq!(live.right.mode, ViewMode::Auto);
+    assert_eq!(view.take_engine_view_state(), None);
+    Ok(())
+}
+
+#[test]
+fn manual_ranges_are_exact_without_extra_air() -> TestResult {
+    let n = 60;
+    let long = OhlcBars {
+        time: (0..n).map(|i| i as f64 * 60.0).collect(),
+        open: vec![100.0; n],
+        high: vec![105.0; n],
+        low: vec![95.0; n],
+        close: vec![101.0; n],
+        volume: None,
+    };
+    let mut named = NamedSeries::new("ohlc", Series::with_ohlc(long));
+    named.presentation.mark = vvv_core::MarkKind::Candles;
+    let data = Dataset::new("test", vec![named]);
+
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    view.set_data(&data, 1)?;
+    let state = ViewState {
+        x: AxisView::manual(600.0, 1200.0),
+        left: AxisView::auto(),
+        right: AxisView::manual(90.0, 130.0),
+    };
+    assert!(view.apply_view(state, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+
+    // X: the requested index span, no padding.
+    let (from, to) = view.chart.time_scale().visible_range();
+    assert!((from - 10.0).abs() < 1e-6, "x from {from}");
+    assert!((to - 20.0).abs() < 1e-6, "x to {to}");
+
+    // Right price: the exact range, zero margins.
+    let pane = view.chart.main_pane();
+    let (lo, hi) = view
+        .chart
+        .visible_price_range(pane)
+        .ok_or("no price range")?;
+    assert!((lo - 90.0).abs() < 1e-6, "price low {lo}");
+    assert!((hi - 130.0).abs() < 1e-6, "price high {hi}");
+    let scale = view
+        .chart
+        .price_scale(pane, ScaleSide::Right)
+        .ok_or("no right scale")?;
+    assert_eq!(scale.margins(), (0.0, 0.0));
+    Ok(())
+}
+
+#[test]
+fn auto_right_range_restores_air_margins() -> TestResult {
+    let mut view = view()?;
+    let state = ViewState {
+        x: AxisView::auto(),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    let pane = view.chart.main_pane();
+    let scale = view
+        .chart
+        .price_scale(pane, ScaleSide::Right)
+        .ok_or("no right scale")?;
+    assert_eq!(scale.margins(), (0.1, 0.1));
+    assert!(scale.auto_scale());
+    Ok(())
+}
+
+#[test]
+fn auto_x_leaves_air_around_the_bars() -> TestResult {
+    let mut view = view()?;
+    let state = ViewState {
+        x: AxisView::auto(),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+
+    // Six bars occupy indices 0..=5; auto should pad half a slot plus 3%
+    // on each side, so the first and last bar are not flush with the edge.
+    let ts = view.chart.time_scale();
+    let (from, to) = ts.visible_range();
+    let spacing = ts.bar_spacing();
+    assert!(from < -0.5, "first bar flush at {from}");
+    assert!(to > 5.5, "last bar flush at {to}");
+    assert!(to - from > 6.0, "no x air: span {}", to - from);
+    assert!(
+        spacing >= ts.effective_min_spacing(),
+        "spacing {spacing} below min {}",
+        ts.effective_min_spacing()
+    );
+    Ok(())
+}
+
+#[test]
+fn view_is_read_back_once() -> TestResult {
+    let mut view = view()?;
+    let state = ViewState {
+        x: AxisView::manual(60.0, 240.0),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 1)?);
+    assert_eq!(view.take_engine_view_state(), None);
+
+    view.build_frame(0.0, &MonoMeasurer);
+    view.handle_input(InputEvent::Key {
+        key: Key::ArrowLeft,
+        pressed: true,
+        mods: Modifiers::default(),
+    });
+    let live = view.take_engine_view_state().ok_or("no read-back")?;
+    assert_eq!(live.x.mode, ViewMode::Manual);
+    Ok(())
+}

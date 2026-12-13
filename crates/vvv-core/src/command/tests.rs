@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Command-surface tests, split by topic.
+
+mod annotations;
+mod chart;
+mod data;
+mod ohlc;
+mod parse;
+mod query;
+mod support;
+mod viewport;

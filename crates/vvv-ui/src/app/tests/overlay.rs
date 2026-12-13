@@ -1,0 +1,260 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Command-bar overlay tests: Level-1 window arithmetic and the Level-2 card.
+
+use eframe::egui;
+
+use vvv_core::command::CommandSpec;
+
+use crate::app::overlay::{
+    arguments_text, candidate_columns, candidate_rows, first_candidate_column, level2_area_id,
+};
+use crate::theme;
+
+use super::support::test_app;
+
+#[test]
+fn candidate_columns_fill_the_window_without_a_partial_column() {
+    assert_eq!(candidate_columns(959.0), 3);
+    assert_eq!(candidate_columns(1568.0), 5);
+    assert_eq!(candidate_columns(1920.0), 6);
+    assert_eq!(candidate_columns(2560.0), 8);
+    assert_eq!(candidate_columns(320.0), 1);
+}
+
+#[test]
+fn candidate_rows_balance_then_cap_at_ten() {
+    assert_eq!(candidate_rows(3, 3), 1);
+    assert_eq!(candidate_rows(14, 3), 5);
+    assert_eq!(candidate_rows(30, 3), 10);
+    assert_eq!(candidate_rows(31, 3), 10);
+    assert_eq!(candidate_rows(100, 6), 10);
+}
+
+#[test]
+fn candidate_window_scrolls_one_column_at_the_edge() {
+    // Three visible columns of ten rows over a hundred candidates.
+    assert_eq!(first_candidate_column(None, 10, 3, 100), 0);
+    assert_eq!(first_candidate_column(Some(0), 10, 3, 100), 0);
+    assert_eq!(first_candidate_column(Some(29), 10, 3, 100), 0);
+    // Leaving the last visible column scrolls exactly one column right.
+    assert_eq!(first_candidate_column(Some(30), 10, 3, 100), 1);
+    assert_eq!(first_candidate_column(Some(49), 10, 3, 100), 2);
+    // `Shift+Tab` mirrors the same window arithmetic.
+    assert_eq!(first_candidate_column(Some(9), 10, 3, 100), 0);
+    assert_eq!(first_candidate_column(Some(99), 10, 3, 100), 7);
+    // Catalogs that fit in the first screen never scroll.
+    assert_eq!(first_candidate_column(Some(13), 5, 3, 14), 0);
+}
+
+#[test]
+fn level_2_area_id_changes_with_content_inputs() {
+    let status = vvv_core::command::find("status").expect("status");
+    let save = vvv_core::command::find("save").expect("save");
+    let reason = Some("No dataset loaded");
+
+    assert_ne!(
+        level2_area_id(status, 400.0, None),
+        level2_area_id(save, 400.0, None)
+    );
+    assert_ne!(
+        level2_area_id(save, 400.0, None),
+        level2_area_id(save, 400.0, reason)
+    );
+    assert_ne!(
+        level2_area_id(save, 400.0, reason),
+        level2_area_id(save, 500.0, reason)
+    );
+    assert_eq!(
+        level2_area_id(save, 400.0, reason),
+        level2_area_id(save, 400.0, reason)
+    );
+}
+
+#[test]
+fn level_2_card_grows_after_a_shorter_card() {
+    let mut app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    app.prompt.activate();
+
+    let raw = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(420.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut render = |input: &str| {
+        app.prompt.set_input(input);
+        let mut rect = None;
+        // The first frame is `Area`'s sizing pass; read the visible one.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(raw(), |ui| {
+                let ctx = ui.ctx().clone();
+                rect = app.command_overlay(&ctx).1;
+            });
+            output.textures_delta.clear();
+        }
+        rect.expect("level 2 card")
+    };
+
+    let open = render("open");
+    let save = render("save");
+    assert!(
+        save.height() > open.height(),
+        "open: {}, save: {}",
+        open.height(),
+        save.height()
+    );
+    let expected = 5.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
+    assert!(
+        (save.height() - expected).abs() < 0.5,
+        "save height: {}",
+        save.height()
+    );
+}
+
+#[test]
+fn level_2_arguments_strip_the_command_name() {
+    let vline = vvv_core::command::find("vline").expect("vline");
+    assert_eq!(arguments_text(vline), Some("<x> [label=<text>] [axis=x]"));
+
+    let fit = vvv_core::command::find("fit").expect("fit");
+    assert_eq!(arguments_text(fit), Some("[axes=<id>[,<id>...]]"));
+}
+
+#[test]
+fn normal_level_2_cards_stay_under_the_scroll_cap() {
+    let app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let raw = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(320.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+
+    let mut tallest: f32 = 0.0;
+    for spec in vvv_core::command::catalog() {
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(raw(), |ui| {
+            ui.set_width(320.0);
+            rect = app.level2_card(ui, spec, 320.0);
+        });
+        output.textures_delta.clear();
+        tallest = tallest.max(rect.height());
+    }
+
+    assert!(tallest > 0.0);
+    assert!(
+        tallest < theme::LEVEL2_MAX_HEIGHT,
+        "tallest card: {tallest}"
+    );
+}
+
+#[test]
+fn save_card_uses_the_shared_line_height() {
+    let app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let save = vvv_core::command::find("save").expect("save");
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut rect = egui::Rect::NOTHING;
+    let mut output = ctx.run_ui(raw, |ui| {
+        ui.set_width(1000.0);
+        rect = app.level2_card(ui, save, 1000.0);
+    });
+    output.textures_delta.clear();
+
+    let expected = 4.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
+    assert!(
+        (rect.height() - expected).abs() < 0.5,
+        "height {} expected {expected}",
+        rect.height()
+    );
+}
+
+#[test]
+fn level_2_wraps_and_caps_a_long_summary() {
+    let app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+
+    let summary: &'static str = Box::leak("word ".repeat(200).into_boxed_str());
+    let spec = CommandSpec {
+        name: "save",
+        aliases: &[],
+        syntax: "save [path]",
+        summary,
+        category: vvv_core::command::Category::DataSession,
+    };
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut rect = egui::Rect::NOTHING;
+    let mut output = ctx.run_ui(raw, |ui| {
+        ui.set_width(1000.0);
+        rect = app.level2_card(ui, &spec, 1000.0);
+    });
+    output.textures_delta.clear();
+
+    assert!((rect.width() - theme::LEVEL2_MAX_WIDTH).abs() < 0.5);
+    assert!(
+        (rect.height() - theme::LEVEL2_MAX_HEIGHT).abs() < 0.5,
+        "card height: {}",
+        rect.height()
+    );
+    assert!(
+        rect.height() > 3.0 * theme::LINE_UI,
+        "long summary did not wrap"
+    );
+}
+
+#[test]
+fn command_bar_renders_level_1_and_level_2() {
+    let mut app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    app.prompt.activate();
+    let raw = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+
+    let mut level_1_height = 0.0;
+    let mut level_1 = ctx.run_ui(raw(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.bottom_panel(ui, &ctx);
+        level_1_height = app.command_overlay(&ctx).0.height();
+    });
+    level_1.textures_delta.clear();
+    assert!(app.prompt.highlighted().is_none());
+
+    app.prompt.cycle_next();
+    assert!(app.prompt.highlighted().is_some());
+    let mut level_2_height = 0.0;
+    let mut level_2 = ctx.run_ui(raw(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.bottom_panel(ui, &ctx);
+        level_2_height = app.command_overlay(&ctx).0.height();
+    });
+    level_2.textures_delta.clear();
+    assert_eq!(level_1_height, level_2_height);
+}

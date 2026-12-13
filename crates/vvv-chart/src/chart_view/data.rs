@@ -1,0 +1,280 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Dataset installation: core OHLC columns and presentation revisions.
+
+use ferrochart_core::Error;
+use ferrochart_core::appearance::{Appearance, GridLines};
+use ferrochart_core::chart::{SeriesData, SeriesOptions};
+use ferrochart_core::data::ValueColumns;
+use ferrochart_core::frame::SeriesKind;
+use ferrochart_core::geom::{Css, Rgba};
+use ferrochart_core::price_scale::{PriceScaleMode, ScaleSide};
+use vvv_core::{ChartStyle, Dataset, MarkKind};
+
+use super::ChartView;
+use super::annotations::line_dash;
+
+impl ChartView {
+    /// Installs the first OHLC series; `false` when only the view is unchanged.
+    ///
+    /// Thin wrapper over [`set_data_styled`](Self::set_data_styled) for callers
+    /// without presentation state: it uses presentation revision `0` and the
+    /// default [`ChartStyle`].
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the chart rejects the data.
+    pub fn set_data(&mut self, dataset: &Dataset, revision: u64) -> Result<bool, Error> {
+        self.set_data_styled(dataset, revision, 0, ChartStyle::default())
+    }
+
+    /// Installs the OHLC columns and presentation when either revision changes.
+    ///
+    /// A new `data_revision` replaces the columns; a presentation-only change
+    /// updates series options and chart appearance without touching the data.
+    /// Returns whether anything was applied.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the chart rejects the data or the
+    /// options.
+    pub fn set_data_styled(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
+    ) -> Result<bool, Error> {
+        let data_changed = self.data_revision != Some(data_revision);
+        let presentation_changed = self.presentation_revision != Some(presentation_revision);
+        if !data_changed && !presentation_changed {
+            return Ok(false);
+        }
+
+        if data_changed {
+            let Some(bars) = dataset.series.iter().find_map(|named| named.series.bars()) else {
+                return Ok(false);
+            };
+            let time: Vec<i64> = bars
+                .time
+                .iter()
+                .map(|s| (s * 1000.0).round() as i64)
+                .collect();
+            let columns = ferrochart_core::data::OhlcColumns {
+                time: time.clone(),
+                open: bars.open.clone(),
+                high: bars.high.clone(),
+                low: bars.low.clone(),
+                close: bars.close.clone(),
+                volume: bars.volume.clone(),
+            };
+            self.chart
+                .set_data(self.candle, SeriesData::Ohlc(columns.clone()))?;
+            self.ohlc_columns = Some(columns.clone());
+            if let Some(id) = self.ohlc_bar_series {
+                self.chart.set_data(id, SeriesData::Ohlc(columns))?;
+            }
+            // The same points feed the close-projection series of the other
+            // marks; it is installed once and only refilled on a data change.
+            let close = ValueColumns {
+                time,
+                value: bars.close.clone(),
+                color: None,
+            };
+            self.close_columns = Some(close.clone());
+            if let Some((_, id)) = self.close_series {
+                self.chart.set_data(id, SeriesData::Value(close))?;
+            }
+            self.data_revision = Some(data_revision);
+            self.applied_revision = None;
+            self.synced_view = None;
+        }
+
+        if presentation_changed {
+            let theme = *self.chart.theme();
+            if let Some(presentation) = dataset
+                .series
+                .iter()
+                .find(|named| named.series.bars().is_some())
+                .map(|named| &named.presentation)
+            {
+                let candles = presentation.mark == MarkKind::Candles;
+                // `fill-alpha` fades the candle bodies and wicks; volume keeps
+                // its theme alpha. Without an explicit color the theme color
+                // is faded too, so `fill-alpha` works on the default look.
+                let fill_alpha = presentation.fill_alpha.unwrap_or(1.0);
+                let alpha_byte = (fill_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let tinted = |color: Option<vvv_core::Color>, fallback: Rgba| {
+                    color.map_or_else(
+                        || (fill_alpha < 1.0).then(|| fallback.with_alpha(alpha_byte)),
+                        |c| Some(Rgba::hex(c.to_rgb24()).with_alpha(alpha_byte)),
+                    )
+                };
+                let color = presentation.color.map(|c| Rgba::hex(c.to_rgb24()));
+                let down_color = presentation.down_color.map(|c| Rgba::hex(c.to_rgb24()));
+
+                let mut candle = *self
+                    .chart
+                    .series_options(self.candle)
+                    .ok_or(Error::UnknownId)?;
+                candle.color = tinted(presentation.color, theme.up);
+                candle.down_color = tinted(presentation.down_color, theme.down);
+                candle.visible = presentation.visible && candles;
+                self.chart.set_series_options(self.candle, candle)?;
+
+                // The volume follows the candle colors but stays translucent,
+                // as the theme's own volume colors do. It follows the series
+                // visibility and the chart-level volume switch, not the mark,
+                // so it stays under a close projection or OHLC-bars mark.
+                let translucent = |c: vvv_core::Color| Rgba::hex(c.to_rgb24()).with_alpha(110);
+                let mut volume = *self
+                    .chart
+                    .series_options(self.volume)
+                    .ok_or(Error::UnknownId)?;
+                volume.color = presentation.color.map(translucent);
+                volume.down_color = presentation.down_color.map(translucent);
+                volume.visible = presentation.visible && style.volume;
+                self.chart.set_series_options(self.volume, volume)?;
+
+                // `mark=ohlc-bars` uses its own native `OhlcBar` series,
+                // created lazily and dropped when another mark takes over.
+                if presentation.mark == MarkKind::OhlcBars {
+                    let options = SeriesOptions {
+                        color: tinted(presentation.color, theme.up),
+                        down_color: tinted(presentation.down_color, theme.down),
+                        line_width: Css(presentation.line_width),
+                        visible: presentation.visible,
+                        ..SeriesOptions::default()
+                    };
+                    if let Some(id) = self.ohlc_bar_series {
+                        let mut current = *self.chart.series_options(id).ok_or(Error::UnknownId)?;
+                        current.color = options.color;
+                        current.down_color = options.down_color;
+                        current.line_width = options.line_width;
+                        current.visible = options.visible;
+                        self.chart.set_series_options(id, current)?;
+                    } else {
+                        let id = self.chart.add_series(
+                            self.chart.main_pane(),
+                            SeriesKind::OhlcBar,
+                            options,
+                        )?;
+                        if let Some(columns) = &self.ohlc_columns {
+                            self.chart.set_data(id, SeriesData::Ohlc(columns.clone()))?;
+                        }
+                        self.ohlc_bar_series = Some(id);
+                    }
+                } else if let Some(id) = self.ohlc_bar_series.take() {
+                    self.chart.remove_series(id)?;
+                }
+
+                // Native close-projection types: a `Baseline` fills to the
+                // base instead of a gradient to the pane edge, `Histogram`
+                // bars grow from the base, and `Points` draws the close dots.
+                let desired = match presentation.mark {
+                    MarkKind::Candles | MarkKind::OhlcBars => None,
+                    MarkKind::Line => Some(SeriesKind::Line),
+                    MarkKind::Area => Some(SeriesKind::Baseline),
+                    MarkKind::Scatter => Some(SeriesKind::Points),
+                    MarkKind::Bars => Some(SeriesKind::Histogram),
+                };
+                let close_alpha = presentation.fill_alpha.unwrap_or(match presentation.mark {
+                    // Match the plot's 0.25 area fill instead of the old 0.30.
+                    MarkKind::Area => 0.25,
+                    _ => 1.0,
+                });
+                let close_alpha = (close_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let close_options = |kind: SeriesKind| -> SeriesOptions {
+                    let mut options = SeriesOptions {
+                        color,
+                        down_color,
+                        // A `Points` series draws dots whose diameter is its
+                        // `line_width`; scatter sizing comes from `marker-size`.
+                        line_width: Css(if kind == SeriesKind::Points {
+                            presentation.marker_size.unwrap_or(3.0)
+                        } else {
+                            presentation.line_width
+                        }),
+                        line_style: line_dash(presentation.line_style),
+                        base_value: presentation.base,
+                        step: presentation.step,
+                        visible: presentation.visible,
+                        ..SeriesOptions::default()
+                    };
+                    match kind {
+                        SeriesKind::Baseline => {
+                            // Split the fill at the base: the line above the
+                            // base uses the up color, below it the down color,
+                            // so the two sides read as up/down like candles.
+                            let up = color.unwrap_or(theme.up);
+                            let down = down_color.unwrap_or(theme.down);
+                            options.down_color = Some(down);
+                            options.top_fill = Some(up.with_alpha(close_alpha));
+                            options.bottom_fill = Some(down.with_alpha(close_alpha));
+                        }
+                        SeriesKind::Histogram | SeriesKind::Points => {
+                            let fallback = if kind == SeriesKind::Histogram {
+                                theme.up
+                            } else {
+                                theme.line
+                            };
+                            options.color = Some(color.unwrap_or(fallback).with_alpha(close_alpha));
+                        }
+                        _ => {}
+                    }
+                    options
+                };
+
+                let current = self.close_series.map(|(kind, _)| kind);
+                if desired != current {
+                    if let Some((_, id)) = self.close_series.take() {
+                        self.chart.remove_series(id)?;
+                    }
+                    if let Some(kind) = desired {
+                        let options = close_options(kind);
+                        let id = self
+                            .chart
+                            .add_series(self.chart.main_pane(), kind, options)?;
+                        if let Some(close) = &self.close_columns {
+                            self.chart.set_data(id, SeriesData::Value(close.clone()))?;
+                        }
+                        self.close_series = Some((kind, id));
+                    }
+                } else if let Some((kind, id)) = self.close_series {
+                    self.chart.set_series_options(id, close_options(kind))?;
+                }
+
+                // A log presentation switches the right price scale for the
+                // whole pane; the mode is refreshed on every revision so a
+                // change back to linear also takes effect.
+                let mode = if presentation.log {
+                    PriceScaleMode::Logarithmic
+                } else {
+                    PriceScaleMode::Normal
+                };
+                let pane = self.chart.main_pane();
+                if let Some(scale) = self.chart.price_scale(pane, ScaleSide::Right) {
+                    scale.set_mode(mode)?;
+                }
+            }
+
+            let padding = self.chart.appearance().padding;
+            self.chart.set_appearance(Appearance {
+                price_axis: style.right.visible.unwrap_or(true),
+                // Axis lines match the plot: hidden unless explicitly enabled.
+                price_axis_line: style.right.line_visible.unwrap_or(false),
+                time_axis: style.x.visible.unwrap_or(true),
+                time_axis_line: style.x.line_visible.unwrap_or(false),
+                grid: GridLines {
+                    horizontal: style.right.grid.unwrap_or(true),
+                    vertical: style.x.grid.unwrap_or(true),
+                },
+                padding,
+            });
+            self.presentation_revision = Some(presentation_revision);
+        }
+
+        Ok(true)
+    }
+}

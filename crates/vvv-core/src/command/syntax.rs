@@ -1,0 +1,261 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Command AST, parser, lexical rules, and structured command outcomes.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::{AxisKind, Viewport};
+
+use super::catalog::CommandSpec;
+
+/// Error from parsing or executing a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// Lexical or grammar error.
+    Parse(String),
+    /// Unknown command or invalid argument for a known command.
+    Execution(String),
+}
+
+impl CommandError {
+    fn parse(message: impl Into<String>) -> Self {
+        Self::Parse(message.into())
+    }
+
+    pub(super) fn execution(message: impl Into<String>) -> Self {
+        Self::Execution(message.into())
+    }
+
+    pub(super) fn with_line(self, line: usize) -> Self {
+        match self {
+            Self::Parse(message) => Self::Parse(format!("line {line}: {message}")),
+            Self::Execution(message) => Self::Execution(format!("line {line}: {message}")),
+        }
+    }
+
+    /// Whether this error was caused by an unknown command name.
+    #[must_use]
+    pub fn is_unknown_command(&self) -> bool {
+        matches!(self, Self::Execution(message) if message.contains("unknown command: "))
+    }
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parse(message) | Self::Execution(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// Parsed command AST.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// Lowercase command name (canonical or alias).
+    pub name: String,
+    /// Positional arguments in order.
+    pub positional: Vec<String>,
+    /// `key=value` options with lowercase keys.
+    pub options: BTreeMap<String, String>,
+}
+
+/// Parses one command line into an AST.
+///
+/// # Errors
+///
+/// [`CommandError::Parse`] for an empty line, an unterminated quote, or an
+/// empty option name.
+pub fn parse(line: &str) -> Result<Command, CommandError> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return Err(CommandError::parse("empty command"));
+    }
+
+    let tokens = tokenize(trimmed)?;
+    let Some((verb, rest)) = tokens.split_first() else {
+        return Err(CommandError::parse("empty command"));
+    };
+
+    let mut positional = Vec::new();
+    let mut options = BTreeMap::new();
+    for token in rest {
+        if let Some((key, value)) = token.split_once('=') {
+            if key.is_empty() {
+                return Err(CommandError::parse("empty option name"));
+            }
+            options.insert(key.to_ascii_lowercase(), value.to_string());
+        } else {
+            positional.push(token.clone());
+        }
+    }
+
+    Ok(Command {
+        name: verb.to_ascii_lowercase(),
+        positional,
+        options,
+    })
+}
+
+/// Splits one interactive line into `;`-separated commands.
+///
+/// Semicolons inside double quotes are literal, matching [`parse`] quoting.
+/// Blank segments are dropped.
+#[must_use]
+pub fn split_sequence(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+
+    for (index, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                let part = line[start..index].trim();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn tokenize(line: &str) -> Result<Vec<String>, CommandError> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut chars = line.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(escaped) => current.push(escaped),
+                            None => {
+                                return Err(CommandError::parse("unterminated escape in quote"));
+                            }
+                        },
+                        Some(quoted) => current.push(quoted),
+                        None => return Err(CommandError::parse("unterminated quote")),
+                    }
+                }
+            }
+            ch if ch.is_whitespace() => {
+                if started {
+                    tokens.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            ch => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+
+    if started {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
+/// State-change hints returned by an executed command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Effects {
+    /// The viewport changed.
+    pub viewport_dirty: bool,
+    /// Annotations changed.
+    pub annotations_dirty: bool,
+    /// The caller should exit (or stop script execution).
+    pub quit: bool,
+}
+
+/// Structured status report for the `status` command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusReport {
+    /// Active dataset path.
+    pub dataset: Option<PathBuf>,
+    /// Number of points loaded.
+    pub points: usize,
+    /// Loaded series names in mapping order.
+    pub series: Vec<String>,
+    /// Axis kind of the loaded dataset, if any.
+    pub axis: Option<AxisKind>,
+    /// Current logical viewport.
+    pub viewport: Viewport,
+    /// Per-axis modes and ranges for X, left and right.
+    pub view: crate::ViewState,
+    /// Exact domain bounds of the loaded series, if any.
+    pub data_range: Option<Viewport>,
+    /// Number of user annotations.
+    pub annotations: usize,
+}
+
+/// Structured help payload for the `help` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpReport {
+    /// Requested command name or alias, if any.
+    pub query: Option<String>,
+    /// Matching catalog entries (the whole catalog without a query).
+    pub commands: Vec<&'static CommandSpec>,
+}
+
+/// Optional structured payload accompanying a command message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Payload {
+    /// Result of `status`.
+    Status(StatusReport),
+    /// Result of `help`.
+    Help(HelpReport),
+}
+
+/// Result of one executed command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandOutput {
+    /// Human-readable status line.
+    pub message: String,
+    /// Optional structured data for UI and CLI consumers.
+    pub payload: Option<Payload>,
+    /// State-change hints.
+    pub effects: Effects,
+}
+
+impl CommandOutput {
+    pub(super) fn new(message: String) -> Self {
+        Self {
+            message,
+            payload: None,
+            effects: Effects::default(),
+        }
+    }
+
+    pub(super) fn with_effects(message: String, effects: Effects) -> Self {
+        Self {
+            message,
+            payload: None,
+            effects,
+        }
+    }
+}

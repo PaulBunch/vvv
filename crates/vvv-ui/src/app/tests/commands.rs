@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Command-line execution tests: outcomes, errors and `;` sequences.
+
+use vvv_core::CoreState;
+
+use crate::app::input::apply_line;
+
+use super::support::quote;
+
+#[test]
+fn apply_line_reports_success_and_quit() {
+    let mut core = CoreState::new();
+    let mut status = String::new();
+    let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+
+    assert!(!apply_line(
+        &mut core,
+        &mut status,
+        &format!("open {}", quote(&path))
+    ));
+    assert_eq!(status, format!("opened {path}"));
+    assert_eq!(core.point_count(), 3);
+
+    assert!(apply_line(&mut core, &mut status, "quit"));
+    assert_eq!(status, "quit");
+}
+
+#[test]
+fn apply_line_reports_errors() {
+    let mut core = CoreState::new();
+    let mut status = String::new();
+
+    assert!(!apply_line(&mut core, &mut status, "bogus"));
+    assert!(status.starts_with("error:"));
+}
+
+#[test]
+fn apply_line_runs_semicolon_sequences_and_stops_at_quit() {
+    let mut core = CoreState::new();
+    let mut status = String::new();
+
+    assert!(!apply_line(
+        &mut core,
+        &mut status,
+        "vline 1; bogus; vline 2"
+    ));
+    assert_eq!(core.annotations().len(), 2);
+    assert!(status.contains("vertical line at 1"));
+    assert!(status.contains("error:"));
+    assert!(status.contains("vertical line at 2"));
+
+    assert!(apply_line(&mut core, &mut status, "vline 3; quit; vline 4"));
+    assert_eq!(core.annotations().len(), 3);
+    assert_eq!(status, "vertical line at 3; quit");
+}
