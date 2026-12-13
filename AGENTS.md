@@ -16,6 +16,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 - `crates/vvv-app` — binary entry point: CLI command surface, headless execution, GUI launcher (same operations for CLI, GUI, and future MCP).
 - `vendor/ferrochart/` — isolated upstream slice: `ferrochart-core`, `-text`, `-render-cpu`, `-render-wgpu`, `-plot`. Keep `VENDOR.md` current; new domain-agnostic features and high-level chart logic go to `vvv-chart`.
 - `docs/` — `spec.md`, `architecture.md`, `commands.md`, `command-bar-ui.md`, `tasks/` (atomic checklists; `ROADMAP.md` is the status source), plus RU research notes (`*.ru.md`).
+- `scripts/` — developer helpers (`gui-sway-screenshot.sh`, `check-file-sizes.sh`); first-party shell.
 - Root: `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX rules), `clippy.toml`.
 
 ## Commands
@@ -26,11 +27,14 @@ The workspace may live on NTFS/FAT/exFAT, where Cargo's incremental cache is unr
 - Test: `CARGO_INCREMENTAL=0 cargo test --workspace`
 - Clippy: `CARGO_INCREMENTAL=0 cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
+- File-size report (soft): `scripts/check-file-sizes.sh` — `SMALL` <40, `WARN` >=800, `ERROR` >=1500 total lines (tests included); medium files stay silent; exit code is always 0.
 - Release build: `cargo build --release -p vvv-app`
 
 If Cargo/rustc reports corrupted build metadata (`stream did not contain valid UTF-8`) or an ICE decoding the dependency graph, ask the user to run `cargo clean`; do not switch to a temporary target directory.
 
 ## Architecture Constraints
+
+Hard rules (traps) — prefer these over reinventing layer boundaries. The full architecture map and rationale live in [docs/architecture.md](docs/architecture.md); do not restate architecture here.
 
 - **`Plot` for generic axes, `Chart` for the market axis.** Use `ferrochart-plot` for continuous numeric/date X, X–Y, logarithmic and categorical charts; use `ferrochart-core::Chart` for time-indexed OHLC/volume, financial panes and drawing tools. Never emulate numeric X with `0..N-1`. Panes inside one `Chart` share its time scale; `SyncGroup` is only for syncing separate views.
 - **One engine instance per renderer.** `ChartRenderer` holds one `PlotView` and one `ChartView`, creates each once, and switches on `Dataset::has_bars`; never recreate an engine per frame. The GPU backend caches layers by frame revisions, so invalidate that cache when the active engine changes. The same reuse rule applies to `Plot` LOD/hit-test state.
@@ -51,6 +55,15 @@ If Cargo/rustc reports corrupted build metadata (`stream did not contain valid U
 - No `unsafe` unless explicitly requested.
 - Prefer a small binary and modest resource use (target weak machines); keep the render/update path allocation-light.
 - Comment only non-obvious intent, constraints or tradeoffs.
+
+## Code organization
+
+- Prefer extending an existing file when the change belongs to the same responsibility; avoid creating many small files.
+- Avoid both extremes: no piles of tiny 20-line crumbs, and no file with more than ~800 lines of production code without a clear split into focused modules.
+- Soft targets: ~400–800 lines of production code per file; up to ~1000–1200 total including tests is fine. When tests dominate the file, move them to a sibling `tests.rs` (`#[cfg(test)] mod tests;`).
+- Split by responsibility, not by an arbitrary line count. A slightly larger focused file is better than several vague 80-line modules.
+- Prefer `src/foo.rs` over `src/foo/mod.rs`; do not add new `mod.rs` files.
+- After non-trivial edits, run `scripts/check-file-sizes.sh`. It is a soft report, not a commit gate: `ERROR` is a split candidate, `WARN` a signal to review, `SMALL` a tiny-file prompt.
 
 ## SPDX headers
 
@@ -109,6 +122,14 @@ If Cargo/rustc reports corrupted build metadata (`stream did not contain valid U
 2. Make minimal, targeted changes aligned with the current stage; keep the workspace compiling.
 3. Run `check`, `test`, and `clippy` for non-trivial edits; fix errors and warnings.
 4. Leave the tree in a state the user can review; commit only when asked.
+
+The file-size report is optional after non-trivial edits; `ERROR` is a split candidate, `WARN` a soft signal. Do not block a commit on it.
+
+## Rules hygiene
+
+- Keep this file high-signal: rules are traps to avoid, not an architecture map; details belong in `docs/`.
+- Add a new rule only if it is non-obvious, has come up repeatedly, and is specific enough to act on.
+- Prefer clarifying or merging an existing rule over appending a new one.
 
 ## Language
 
