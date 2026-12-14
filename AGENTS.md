@@ -134,8 +134,8 @@ The file-size report is optional after non-trivial edits; `ERROR` is a split can
 
 ## Language
 
-- Code, comments, CLI messages and user-visible strings are English.
-- Commit messages follow Conventional Commits (`<type>(<scope>): <summary>`), with short lowercase scopes (`core`, `chart`, `ui`, `app`, `csv`, `command`, `scripts`, `vendor`, `docs`, `license`, `workspace`). For non-trivial commits, add a blank line and concise `- ...` body bullets. Start each bullet with a capital letter and omit trailing periods (e.g., `- Add headless screenshot helper script`).
-- Every commit must leave the workspace compiling and the application runnable; verify with `cargo check --workspace` before committing.
-- Core docs (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`, `docs/commands.md`) are English; secondary/research `docs/*.ru.md` may stay Russian with clear `(RU)` links.
+- Code, comments, CLI messages, user-visible strings, and commit messages are in English.
+- Commit messages follow Conventional Commits (`<type>(<scope>): <summary>`) with short lowercase scopes (e.g., `core`, `chart`, `ui`, `app`, `csv`, `command`, `scripts`, `vendor`, `docs`, `license`, `workspace`), or no scope for cross-cutting changes. For non-trivial commits, add one blank line followed by consecutive `- ...` bullets with no blank lines between them; capitalize each bullet and omit trailing periods (e.g., `- Add headless screenshot helper script`).
+- Every commit must leave the workspace compiling and runnable (never split a change into non-compiling commits); verify with `cargo check --workspace` before committing.
+- Core docs (`README.md`, `ROADMAP.md`, `AGENTS.md`, `docs/spec.md`, `docs/architecture.md`, `docs/commands.md`, etc.) are in English; `docs/*.ru.md` may remain in Russian with `(RU)` links.
 - Reply in the same language as the user's prompt.
