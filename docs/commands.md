@@ -14,7 +14,7 @@ All user and programmatic operations go through a single command engine in `vvv-
 ```text
 Terminal CLI (args / stdin, headless) ──┐
 In-GUI Prompt (`:`) ────────────────────┼──→ vvv_core::command::parse & execute ──→ CommandOutcome
-MCP Adapter (Stage 4) ──────────────────┘
+MCP Adapter (Stage 5) ──────────────────┘
 ```
 
 - **Single source of truth:** `vvv-core` owns the command AST, parser, metadata registry (names, aliases, signatures, descriptions), and execution against `CoreState`. Neither `vvv-app` nor `vvv-ui` implements separate business logic.
@@ -43,7 +43,7 @@ MCP Adapter (Stage 4) ──────────────────┘
 
 - Named options are only `key=value`: no `-o`, no `--option`, no space-separated `key value`.
 - The terminal CLI, in-GUI prompt (`:`), scripts, session files and MCP share this one grammar; there is no surface-specific syntax.
-- Faster input comes from completion and option hints ([ROADMAP](../ROADMAP.md), Stage 2, task 2.13), never from alternative grammar.
+- Faster input comes from completion and option hints ([ROADMAP](../ROADMAP.md), Stage 3, task 3.3), never from alternative grammar.
 
 **Positionals are a deliberate exception** for:
 
@@ -57,7 +57,7 @@ MCP Adapter (Stage 4) ──────────────────┘
 
 **Anti-patterns.** `-l`/`--label`/positional labels for annotations; mixing flag and `key=value` styles in one command; different grammar for GUI and headless.
 
-**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 2, task 2.13), not by alternative grammar.
+**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 3, task 3.3), not by alternative grammar.
 
 ### Column references
 
@@ -218,7 +218,7 @@ Chart-level options:
 | `volume`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)                 | `true`  | OHLC only: draw the volume bars.                       |
 | `grid`      | same                                                   | `auto`  | Grid lines on the selected axes.                       |
 
-`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `volume=` is OK only for an OHLC dataset and cannot be combined with `axes=` alone. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-2.md](tasks/stage-2.md) §2.15). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
+`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `volume=` is OK only for an OHLC dataset and cannot be combined with `axes=` alone. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-3.md](tasks/stage-3.md) §3.7). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
 
 `auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on the selected axes, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels.
 
@@ -269,16 +269,16 @@ Series-level options:
 
 `stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
 
-A stack always grows from `0`: `base` is ignored for stacked series (and the status message flags it when `base` or `stack` is set). A series belongs to at most one stack group at a time (setting a new name replaces the old). Stack floors follow the dataset series order, not the order in `series=`; user-defined draw and stack ordering is part of the Stage 3 layer-ordering task (see [../ROADMAP.md](../ROADMAP.md)).
+A stack always grows from `0`: `base` is ignored for stacked series (and the status message flags it when `base` or `stack` is set). A series belongs to at most one stack group at a time (setting a new name replaces the old). Stack floors follow the dataset series order, not the order in `series=`; user-defined draw and stack ordering is part of the Stage 4 layer-ordering task (see [../ROADMAP.md](../ROADMAP.md)).
 
 
-`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`); the fill is the up color above the base and the down color below it. `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.25`, while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 2.19.
+`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`); the fill is the up color above the base and the down color below it. `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.25`, while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 3.20.
 
 `chart color=` sets the up color; the optional second value after a comma sets the down color (`color=#26a269,#c01c28`). An empty side keeps the current color (`color=#up` changes only up; `color=,#down` changes only down); only a fully empty `color=` clears both. On OHLC candles the two colors are the up/down candle colors and the volume bars follow the same hues at the theme's translucent volume alpha; on a line/area mark the up color is the line and a down color applies to an area fill below the base. `fill-alpha` sets the candle body/wick opacity, and the close-projection `area`/`bars`/`scatter` fills (it is ignored by `line`, as on Plot); `base` sets the close `area`/`bars` baseline and is ignored by `line`/`scatter`/candles.
 
 `chart mark=candles` is the OHLC default; `mark=ohlc-bars` draws classic OHLC bars from the same data; `mark=line`, `area`, `scatter` and `bars` draw the close projection instead (with native line/area/histogram/points rendering). The volume series stays visible across mark switches. `candles`/`ohlc-bars` are rejected on X–Y datasets.
 
-`histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md)).
+`histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md) Stage 3 and [tasks/stage-3.md](tasks/stage-3.md) tasks 3.13–3.15).
 
 **OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
 
@@ -442,7 +442,7 @@ vline 42 axis=x
 
 ### 7.3 Destructive commands and `reset`
 
-- `reset` is reserved for a hard settings reset and is **not** an alias of `fit`. It is a separate future task, not part of Stage 2.
+- `reset` is reserved for a hard settings reset and is **not** an alias of `fit`. It is a separate future task, not part of Stage 2 (tracked in [ROADMAP.md](../ROADMAP.md) Stage 4, task 4.14).
 - The hard reset keeps the dataset and parsing profile, resets presentation, chart style, viewport and table UI to the profile/defaults, and clears annotations only with explicit opt-in.
 - Destructive commands use a shared `confirm=true` policy:
   - interactive GUI: show a confirmation dialog when the key is omitted;

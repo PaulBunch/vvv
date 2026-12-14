@@ -14,7 +14,7 @@ High-level layer separation. Concrete details (types, file formats, APIs) are re
 
 ```text
 ┌───────────────────────┐   ┌───────────────────┐   ┌─────────────────┐
-│  UI shell (`vvv-ui`)  │   │  CLI (`vvv-app`)  │   │  MCP (Stage 4)  │
+│  UI shell (`vvv-ui`)  │   │  CLI (`vvv-app`)  │   │  MCP (Stage 5)  │
 │  (`egui` / `eframe`)  │   │  (args / stdin)   │   │  (agent tools)  │
 └──┬────────────────┬───┘   └──────────┬────────┘   └────────┬────────┘
    │↑               │                  │                     │
@@ -26,7 +26,7 @@ High-level layer separation. Concrete details (types, file formats, APIs) are re
    ││   │  • Unified command parser/dispatcher                        │
    ││   │  • Input parsing (CSV → Parquet/cache)                      │
    ││   │  • Axis & series model, logical annotations & sessions      │
-   ││   │  • Analysis & math (Stage 2/3: stats, similarity, rules)    │
+   ││   │  • Analysis & math (Stage 3/4: stats, similarity, rules)    │
    ││   └───────────┬──────────────────┬──────────────────────────────┘
    ││               │                  │
    ││          local files             │ borrowed slices /
@@ -62,7 +62,7 @@ Single source of truth for data, state, and domain logic.
 - Annotations (lines, zones, markers) in logical coordinates, separate from numerical series
 - Research sessions and working cache (later)
 
-**Analysis & Math (Stage 2/3):**
+**Analysis & Math (Stage 3/4):**
 
 - Summary statistics, automatic similarity search, and rule execution
 
@@ -104,9 +104,9 @@ From the first prototype, all operations are driven by a unified text command gr
 
 - **Terminal CLI (`vvv-app`):** standard CLI arguments and stdin/pipe mode for scripting and reproducible headless execution; bare `vvv` is the only GUI entry point and every other invocation is headless.
 - **In-GUI Command Line (`vvv-ui`):** modal command bar inside the chart window (triggered by `:` as in Helix or direct typing as in SolidCraft and OpenCADStudio) that dispatches into the exact same core command parser.
-- **MCP (Stage 4):** thin wrapper over the same operations.
+- **MCP (Stage 5):** thin wrapper over the same operations.
 
-### 5. MCP (Stage 4)
+### 5. MCP (Stage 5)
 
 A thin wrapper over the same set of core/CLI operations, not separate business logic.
 

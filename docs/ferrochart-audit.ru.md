@@ -9,14 +9,14 @@
 Апстрим — workspace из 12 библиотечных крейтов и трёх примеров. Границы крейтов:
 
 | Крейт                    | Назначение                                                                     | Ключевой публичный API                                          |   Завендорен    |
-| :----------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ | :-------------: |
-| `ferrochart-core`        | Платформенно-независимое ядро финансового графика: данные, шкалы, раскладка, ввод, LOD, `Frame`                                  | `Chart`, `ChartOptions`, `SeriesKind`, `TimeScale`, `PriceScale`, `InputEvent`, `Frame`, `Renderer`, `DrawingManager`, `plugin` |       да        |
-| `ferrochart-plot`        | Нефинансовые графики: числовая, логарифмическая, категориальная и датовая оси; линии, области, scatter, бары, waterfall, heatmap | `Plot`, `PlotOptions`, `AxisOptions`, `MarkData`, `MarkKind`, `RuleOptions`, `LabelOptions`, `PlotEvent`, `compute`             |       да        |
+| :----------------------- | :----------------------------------------------------------------------------- | :-------------------------------------------------------------- | :-------------: |
+| `ferrochart-core`        | Платформенно-независимое ядро финансового графика: данные, шкалы, раскладка, ввод, LOD, `Frame`                                  | `Chart`, `ChartOptions`, `SeriesKind`, `TimeScale`, `PriceScale`, `InputEvent`, `Frame`, `Renderer`, `DrawingManager`, `plugin` | да |
+| `ferrochart-plot`        | Нефинансовые графики: числовая, логарифмическая, категориальная и датовая оси; линии, области, scatter, бары, waterfall, heatmap | `Plot`, `PlotOptions`, `AxisOptions`, `MarkData`, `MarkKind`, `RuleOptions`, `LabelOptions`, `PlotEvent`, `compute`             | да |
 | `ferrochart-text`        | Загрузка шрифтов, измерение текста, глифовый атлас                             | `TextEngine`, `TextMeasurer`, `BUNDLED_FONT`                    |       да        |
 | `ferrochart-render-cpu`  | CPU-рендерер `Frame` через `tiny-skia`                                         | `CpuRenderer`                                                   |       да        |
 | `ferrochart-render-wgpu` | GPU-рендерер `Frame` через `wgpu` (surface и offscreen)                        | `GpuContext`, `WgpuRenderer`, `SharedResources`, `GpuSeries`    |       да        |
 | `ferrochart-winit`       | Desktop-хост: окно, event loop, преобразование winit-событий, цикл перерисовки | `show`, `run`, `ChartApp`, `InputConverter`, `WindowOptions`    |       нет       |
-| `ferrochart-indicators`  | Инкрементальные технические индикаторы для `Chart`                             | `sma`, `ema`, `boll`, `rsi`, `macd`, `atr`, `adx` и др.         |  нет (Stage 3)  |
+| `ferrochart-indicators`  | Инкрементальные технические индикаторы для `Chart`                             | `sma`, `ema`, `boll`, `rsi`, `macd`, `atr`, `adx` и др.         |  нет (Stage 4)  |
 | `ferrochart-orderflow`   | Footprint, heatmap и TPO по сделкам/стакану, GPU-шейдеры                       | `append_trades`, `append_depth`, `append_bars`, типы order-flow | нет (вне scope) |
 | `ferrochart-wasm`        | WASM/JS-биндинги (`@ferrochart/core`)                                          | JS API                                                          |       нет       |
 | `ferrochart-py`          | Python-биндинги (PyPI)                                                         | Python API                                                      |       нет       |
@@ -26,7 +26,7 @@
 Решение по составу:
 
 - **Завендорен только `ferrochart-plot`** — прямой зависимости нужен лишь `ferrochart-core`, который уже был в `vendor/ferrochart`.
-- `ferrochart-winit`, `-indicators`, `-orderflow`, `-wasm`, `-py`, `-ffi`, `-bench` не вендорятся: хост остаётся `egui` (см. §5), индикаторы и order-flow не нужны до Stage 3 и вообще не входят в требования, биндинги не нужны single-binary приложению.
+- `ferrochart-winit`, `-indicators`, `-orderflow`, `-wasm`, `-py`, `-ffi`, `-bench` не вендорятся: хост остаётся `egui` (см. §5), индикаторы и order-flow не нужны до Stage 4 и вообще не входят в требования, биндинги не нужны single-binary приложению.
 - Примеры, бенчмарки, тесты, золотые изображения и proptest-регрессии удалены из добавленного крейта; `dev-dependencies`, нужные только для удалённых тестов/бенчей, убраны. `proptest` и `ferrochart-core` с feature `testing` сохранены, потому что их используют unit-тесты и doctest'ы внутри `src/`.
 
 ## 2. Что умеет каждый крейт
@@ -82,7 +82,7 @@
 
 ### 2.5 Остальные крейты
 
-- `ferrochart-indicators`: 30+ инкрементальных индикаторов, завязаны на `Chart` и `OhlcColumns`; полезны на Stage 3 (правила/статистика), но не нужны Stage 1–2.
+- `ferrochart-indicators`: 30+ инкрементальных индикаторов, завязаны на `Chart` и `OhlcColumns`; полезны на Stage 4 (правила/статистика), но не нужны Stage 1–2.
 - `ferrochart-orderflow`: footprint/heatmap/TPO, GPU compute shader; предметно вне текущего scope.
 - `ferrochart-wasm` / `-py` / `-ffi`: биндинги; `wasm` и `py` тянут `testing`-feature ядра ради демо-данных. Не нужны single-binary приложению.
 - `ferrochart-bench`: criterion-стенд; не библиотека.
@@ -167,7 +167,7 @@
 - **Явная модель оси в `vvv-core`**: сейчас `Series` — просто `Vec<Point>`, тип оси нигде не хранится. Нужен `AxisKind` + колоночное хранение + типизированные якоря аннотаций.
 - **Аннотации на дискретной рыночной оси**: `Plot`-правила принимают `f64` в единицах оси; при prepend категорий числовой индекс сдвигается. Для рыночного дискретного X надёжнее `Chart` drawings с якорем `(time, price)`; для непрерывного X/даты `Plot`-правила уже безопасны, если в них лежит сам `x`/timestamp. Для категорий нужно хранить имя категории и пересчитывать индекс при отрисовке.
 - **Панели для `Plot`**: у `Plot` нет панелей; несколько серий — это несколько marks с левой/правой осью. Несколько панелей — либо `Chart` (финансовый сценарий), либо несколько `Plot` + синхронизация видимого диапазона на уровне `vvv-chart`.
-- **Индикаторы и правила Stage 3**: `ferrochart-indicators` можно вендорить позже, когда появится задача правил/статистики; сейчас не нужен.
+- **Индикаторы и правила Stage 4**: `ferrochart-indicators` можно вендорить позже, когда появится задача правил/статистики; сейчас не нужен.
 
 ## 5. `egui` (`eframe`) против нативного `winit`
 
@@ -179,7 +179,7 @@
 | Системные курсоры                                 | `InputResult.cursor` -> `egui::CursorIcon` -> `ctx.set_cursor_icon`; полный набор в egui                                                | `InputResult.cursor` -> `winit::window::CursorIcon`; уже реализовано внутри `run`, но недоступно для произвольного UI |
 | Командная строка `:` (Helix-style)                | готовый `TextEdit`: фокус, выделение, clipboard, IME, история; в `vvv-ui` уже реализованы кандидаты и detail-card                       | нет текстового редактора; нужен свой ввод, IME, clipboard, обработка модификаторов и фокуса                           |
 | Кастомные оверлеи/аннотации                       | `egui::Area`/`Painter`/текстуры/картинки, z-order, hit-testing виджетов; удобно для tooltip, легенд, screenshot-подложки                | только `Frame` движка; любые UI-оверлеи — вручную поверх wgpu-surface                                                 |
-| Панели Stage 2–4 (таблицы, настройки, инспекторы) | `SidePanel`, `TopBottomPanel`, `ScrollArea`, `Grid`, `TableBuilder` (egui_extras), диалоги, вкладки, accessibility                      | всё с нуля; фактически потребуется встроить egui/iced, после чего `ferrochart-winit` становится лишним                |
+| Панели Stage 2–5 (таблицы, настройки, инспекторы) | `SidePanel`, `TopBottomPanel`, `ScrollArea`, `Grid`, `TableBuilder` (egui_extras), диалоги, вкладки, accessibility                      | всё с нуля; фактически потребуется встроить egui/iced, после чего `ferrochart-winit` становится лишним                |
 | Screenshot-оверлей и скриншоты                    | композиция изображения и текстуры чарта в `egui`; `ViewportCommand::Screenshot`; просто                                                 | нужен собственный compositor/readback и UI для выбора/масштабирования                                                 |
 | Интеграция с `wgpu`                               | `eframe` уже владеет device; upstream-пример делит его с `WgpuRenderer` и рисует через `egui_wgpu::CallbackTrait`                       | собственный surface и device; с egui не делится                                                                       |
 | Стоимость поддержки                               | один UI-стек на всё приложение                                                                                                          | второй UI-стек или отказ от панелей/таблиц/текстового ввода                                                           |
@@ -282,9 +282,9 @@ vvv-core
 | Mechanical UI and Cyrillic annotation text      | `(выполнено)` — Stage 1, task 1.8; токены, метки аннотаций внутри plot, Lilex 2.630 с кириллицей |
 | Command-bar UX: Shift+Tab, Helix column order, ghost text, `;` sequences | `(выполнено)` — Stage 1, task 1.9; Shift+Tab, column scroll, ghost/Right, caret-at-end, `;`, Level-2 contract |
 | CLI semantics clarity: bare `vvv` GUI, all commands headless             | `(выполнено)` — Stage 1, task 1.10; правило в `--help`, README, `commands.md`, `--stdin` как скрипт команд, подсказки для пути и неизвестной команды (`vvv --help`, затем `vvv help`) |
-| Command grammar usability (annotation options)  | `(выполнено)` — Stage 1, task 1.11; `label=` остаётся единственной формой (без позиционного label, `label text` и `-l`), сахар не добавлялся, ускорение ввода — подсказки опций в Stage 2 (task 2.13), решение в `commands.md` |
+| Command grammar usability (annotation options)  | `(выполнено)` — Stage 1, task 1.11; `label=` остаётся единственной формой (без позиционного label, `label text` и `-l`), сахар не добавлялся, ускорение ввода — подсказки опций в Stage 3 (task 3.3), решение в `commands.md` |
 | Keyboard navigation в vendored `Plot`           | `(выполнено)` — Stage 1, task 1.12; `interact.rs` обрабатывает стрелки/Home/End с семантикой `Chart` |
-| Screenshot-overlay                              | `(открыто)` — Stage 2, task 2.10   |
+| Screenshot-overlay                              | `(открыто)` — Stage 3, task 3.18   |
 
 После выполнения задачи статус в этой таблице и маркеры в §6.1 обновляются вместе с кодом. Это предотвращает чтение аудита как описания текущих багов.
 
@@ -298,17 +298,17 @@ vvv-core
 - **Аннотации**: `Plot` `RuleOptions`/`LabelOptions` для линий/зон/подписей в координатах оси; `Chart` drawings для `(time, price)`; `vvv-core` хранит типизированные якоря.
 - **Несколько серий**: несколько `MarkId` на одном `Plot`; левая/правая оси; панели — `Chart` или несколько `Plot` с синхронизацией.
 
-Задачи Stage 2, которые стоит уточнить:
+Задачи Stage 2–3, которые стоит уточнить:
 
 - **Свечи**: использовать `Chart` + `SeriesKind::Candlestick`/`Volume`, а не писать свою геометрию; ось — дискретная по времени.
 - **Screenshot-overlay**: в движке нет изображения-подложки; нужен слой `vvv-chart` или композиция `egui`; якоря через `Plot::value_to_px`/`px_to_value`.
 - **Multi-panel / X-sync**: `Plot` не имеет панелей; для финансового сценария — `Chart` panes + `SyncGroup`, для универсального — несколько `Plot` с синхронизацией `ViewChanged` на уровне `vvv-chart`.
 - **Кэш**: без изменений; `Plot` принимает уже подготовленные колонки.
 
-Влияние на Stage 3–4:
+Влияние на Stage 4–5:
 
-- **Stage 3**: `ferrochart-indicators` можно вендорить при появлении правил с техническими индикаторами; `ferrochart_plot::compute` даёт гистограммы, KDE и квантили; `Chart` drawings — готовые инструменты разметки для рыночной оси; `ChartState` (feature `serde`) — кандидат на сохранение состояния графика.
-- **Stage 4**: MCP должен быть тонкой обёрткой над `vvv_core::command` (тот же каталог, парсер и структурированные `Payload`), без отдельной бизнес-логики.
+- **Stage 4**: `ferrochart-indicators` можно вендорить при появлении правил с техническими индикаторами; `ferrochart_plot::compute` даёт гистограммы, KDE и квантили; `Chart` drawings — готовые инструменты разметки для рыночной оси; `ChartState` (feature `serde`) — кандидат на сохранение состояния графика.
+- **Stage 5**: MCP должен быть тонкой обёрткой над `vvv_core::command` (тот же каталог, парсер и структурированные `Payload`), без отдельной бизнес-логики.
 
 ## 8. Связанные документы
 

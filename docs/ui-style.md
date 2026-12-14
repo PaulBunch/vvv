@@ -197,7 +197,7 @@ Detailed states and visibility rules: [command-bar-ui.md](command-bar-ui.md).
 - Placement is part of the chart frame: the vendored `ferrochart-plot` adds `RuleLabelPlace` and sets it to `Inside` through `RuleOptions::label_place`, so labels participate in frames, screenshots and exports. An `egui` overlay is rejected: it would duplicate text layout and bypass exports. Inside labels reserve no axis gutter and no longer hide tick labels.
 - A zone label sits inside the zone at the top-left, text only; a band too narrow to hold it centres the label over the band at the same top row. It disappears once the band leaves the view.
 - A text annotation keeps the anchor and offsets the label by `(6, 0)`; flip at the plot edges.
-- Overlapping labels are **not resolved in Stage 1**; adaptive stacking (especially along X) is a Stage 3 task recorded in [ROADMAP.md](../ROADMAP.md).
+- Overlapping labels are **not resolved in Stage 1**; adaptive stacking (especially along X) is a Stage 4 task recorded in [ROADMAP.md](../ROADMAP.md).
 
 ### Series palette
 
@@ -236,4 +236,4 @@ Manual annotations have no tag (absence means human). DSL- and agent-created ann
 - Status content: basename + short outcome + `N pts`/`N ann`; the fuller path/ranges stay in the clipboard until live use shows a missing readout.
 - Zone label: top-left-inside is confirmed for Stage 1.
 - Chart breathing room: `3%` per side is confirmed; tune later if it reads wrong on dense data.
-- Light theme: deferred to Stage 2 (theme system); not part of the Stage 1 visual pass.
+- Light theme: deferred to Stage 3 (theme system); not part of the Stage 1 visual pass.

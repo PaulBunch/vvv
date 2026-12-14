@@ -2,7 +2,7 @@
 
 Canonical vocabulary for code, docs, commands, issues and agent sessions. If an older note disagrees with this file, this file wins; update it when the model changes.
 
-Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.md](commands.md) · [terminology.ru.md](terminology.ru.md) (RU quick reference, non-normative) · [session-model.ru.md](session-model.ru.md) (RU, Stage 3 draft) · [tasks/stage-2.md](tasks/stage-2.md) §2.21–2.23.
+Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.md](commands.md) · [terminology.ru.md](terminology.ru.md) (RU quick reference, non-normative) · [session-model.ru.md](session-model.ru.md) (RU, Stage 4 draft) · [tasks/stage-3.md](tasks/stage-3.md) §3.6, §3.8–3.9.
 
 ## 1. Core nouns
 
@@ -26,16 +26,16 @@ Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.m
 | **Plot engine**            | The generic engine for continuous, date, numeric and categorical axes, X–Y marks and left/right value axes. | `ferrochart_plot::Plot`           | The market chart engine.                |
 | **Chart view**             | The first-party OHLC view wrapping one Chart engine. Product wording: **market view** or **OHLC view**.     | `vvv_chart::ChartView`            | A generic view or a pane.               |
 | **Plot view**              | The first-party generic view wrapping one Plot engine. Product wording: **generic view** or **XY view**.    | `vvv_chart::PlotView`             | A chart view or a pane.                 |
-| **View**                   | One rendered visualization surface inside a tab: an OHLC view, a generic view, or a table view. Chart views wrap one engine instance with their own rectangle and viewport state. | `ChartView` or `PlotView`; table views are Stage 3 drafts | A chart pane, a tab, a UI panel. |
-| **Dataset table view**     | A table view showing dataset rows. It is not synchronized with a chart.                                     | Stage 3 draft                     | A chart view or a UI panel.             |
-| **Chart series table view**| A table view showing the series of a chart. It may synchronize with that chart.                             | Stage 3 draft                     | A chart view or a UI panel.             |
+| **View**                   | One rendered visualization surface inside a tab: an OHLC view, a generic view, or a table view. Chart views wrap one engine instance with their own rectangle and viewport state. | `ChartView` or `PlotView`; table views are Stage 4 drafts | A chart pane, a tab, a UI panel. |
+| **Dataset table view**     | A table view showing dataset rows. It is not synchronized with a chart.                                     | Stage 4 draft                     | A chart view or a UI panel.             |
+| **Chart series table view**| A table view showing the series of a chart. It may synchronize with that chart.                             | Stage 4 draft                     | A chart view or a UI panel.             |
 | **Pane**                   | A horizontal strip inside one OHLC view (one Chart engine). Panes share the chart's time scale; each has its own right price scale. Generic and table views have no panes. | Vendor `PaneId` | A view, a tab, a UI panel. |
 | **UI panel**               | Any docked `egui` panel or window chrome: data table, settings, command/status bar.                         | `vvv-ui` panels                   | A chart pane or a session panel.        |
-| **Session panel**          | Stage 3 **UI panel** and primary visualization container; hosts one or more tab groups; one by default. A specialization of UI panel, not a separate kind of object. | Draft in [session-model.ru.md](session-model.ru.md) | A chart pane or a UI panel in general. |
-| **Tab group**              | A strip of tabs plus one active tab inside a session panel. Groups are arranged horizontally or vertically as a split layout; one group by default. | Stage 3 layout | A chart pane or a standalone object. |
+| **Session panel**          | Stage 4 **UI panel** and primary visualization container; hosts one or more tab groups; one by default. A specialization of UI panel, not a separate kind of object. | Draft in [session-model.ru.md](session-model.ru.md) | A chart pane or a UI panel in general. |
+| **Tab group**              | A strip of tabs plus one active tab inside a session panel. Groups are arranged horizontally or vertically as a split layout; one group by default. | Stage 4 layout | A chart pane or a standalone object. |
 | **Tab**                    | Selectable tab inside one tab group; shows exactly one View. A future multi-view tab (view layout inside a tab) is reserved, not in the current model. | Draft in [session-model.ru.md](session-model.ru.md) | A view or a chart pane. |
 | **Session**                | Saved application state: theme, settings, layout, datasets, views, annotations.                             | `vvv_core::session` (early form)  | A dataset or a view.                    |
-| **Renderer**               | The unit that owns a backend and its engine views. Currently one per window; 2.7.2 moves to one per view.   | `vvv_chart::ChartRenderer`        | A view or an engine.                    |
+| **Renderer**               | The unit that owns a backend and its engine views. Currently one per window; 2.11 moves to one per view.    | `vvv_chart::ChartRenderer`        | A view or an engine.                    |
 | **Backend**                | The drawing backend: `wgpu` or the `tiny-skia` CPU fallback.                                                | `Backend`                         | An engine.                              |
 
 ## 2. Engine and view names
@@ -58,12 +58,12 @@ Table views do not wrap an engine; they are first-party `egui` surfaces inside a
 
 | Term              | Scope                            | Contains                               | Axes                         | Own viewport          | Different dataset   | Status                   |
 | :---------------- | :------------------------------- | :------------------------------------- | :--------------------------- | :-------------------- | :------------------ | :----------------------- |
-| **Chart pane** | Inside one OHLC view | Series and derived layers of that same chart | Shares the chart's time scale; own right price scale; no left axis | No independent viewport; time panning is shared, each pane's price scale is independent | No | Volume pane in 2.7.2; indicators later |
-| **View**          | Inside one tab                   | One visualization surface: OHLC chart, generic chart, dataset table, or chart series table | Own full axes for chart views; none for table views | Yes for chart views, synchronized with peers | Future; 0.1.0 views share one dataset | Split + sync in 2.7.2; view types in Stage 3 |
-| **Tab**           | Inside one tab group (Stage 3)   | Exactly one view                       | Delegated to the view        | Delegated to the view | Via its view        | Stage 3                  |
-| **Tab group**     | Inside a session panel (Stage 3) | A strip of tabs and one active tab     | None                         | None                  | Via its tabs' views | Stage 3                  |
-| **UI panel**      | Window edge                      | Table, settings, command/status chrome | None                         | None                  | No                  | Table now; settings 2.19 |
-| **Session panel** | Inside a session (Stage 3)       | One or more tab groups in a split layout; one group by default | None | None                  | Via its tabs' views | Stage 3                  |
+| **Chart pane** | Inside one OHLC view | Series and derived layers of that same chart | Shares the chart's time scale; own right price scale; no left axis | No independent viewport; time panning is shared, each pane's price scale is independent | No | Volume pane in 2.11; indicators later |
+| **View**          | Inside one tab                   | One visualization surface: OHLC chart, generic chart, dataset table, or chart series table | Own full axes for chart views; none for table views | Yes for chart views, synchronized with peers | Future; 0.1.0 views share one dataset | Split + sync in 2.11; view types in Stage 4 |
+| **Tab**           | Inside one tab group (Stage 4)   | Exactly one view                       | Delegated to the view        | Delegated to the view | Via its view        | Stage 4                  |
+| **Tab group**     | Inside a session panel (Stage 4) | A strip of tabs and one active tab     | None                         | None                  | Via its tabs' views | Stage 4                  |
+| **UI panel**      | Window edge                      | Table, settings, command/status chrome | None                         | None                  | No                  | Table now; settings 3.20 |
+| **Session panel** | Inside a session (Stage 4)       | One or more tab groups in a split layout; one group by default | None | None                  | Via its tabs' views | Stage 4                  |
 
 **Main pane** is the first (top) pane of an OHLC view; **secondary pane** is any pane below it. Price series live in the main pane; volume and future indicator panes are secondary.
 
@@ -85,7 +85,7 @@ A pane and a view are different because they belong to different levels of the m
 - **Drawing and undo.** Chart panes participate in the chart's drawing and undo context. Core annotations are a first-party overlay; they do not turn a pane into a view.
 - **UI level vs engine level.** UI panels, session panels and tab groups arrange window chrome; a split layout arranges tab groups. Chart panes arrange one engine's internal plot area. They look similar on screen but belong to different layers.
 
-**Synchronization note (2.7.2 design).** Separate views synchronize through the core `ViewState` (time and value axes). Vendor `SyncGroup` is time/crosshair-only and is not used for pane-internal alignment or value-axis parity.
+**Synchronization note (2.11 design).** Separate views synchronize through the core `ViewState` (time and value axes). Vendor `SyncGroup` is time/crosshair-only and is not used for pane-internal alignment or value-axis parity.
 
 Calling a view a "panel" or a tab a "view" hides all of this and invites wrong assumptions about independent data, axes and synchronization.
 
@@ -106,7 +106,7 @@ Window
     └── ...
 ```
 
-Stage 3 hierarchy:
+Stage 4 hierarchy:
 
 ```text
 Session
@@ -122,13 +122,13 @@ Session
 | Container         | Where it sits           | Arrangement                                                                     | Shared                     | Independent             |
 | :---------------- | :---------------------- | :------------------------------------------------------------------------------ | :------------------------- | :---------------------- |
 | **Chart pane**    | Inside one OHLC view    | Stacked top to bottom, appended below; no horizontal panes, no reordering       | One time scale, interaction and drawing context | Right price scale, stretch factor (draggable separator) |
-| **View**          | Inside one tab (Stage 3); window content area in 0.1.0 | One view per tab; in 0.1.0 the window arranges views with `single`, `side`, `stack` | Core `ViewState` when synchronized | Rectangle, full axes and gutters, engine, future dataset |
-| **Tab**           | Tab group (Stage 3)     | Selectable tab; shows one view                                                  | Nothing at the chart level | The view it contains    |
-| **Tab group**     | Session panel (Stage 3) | Tab strip and one active tab; groups are arranged by the session panel's split layout | Session panel        | Its tabs and active tab |
+| **View**          | Inside one tab (Stage 4); window content area in 0.1.0 | One view per tab; in 0.1.0 the window arranges views with `single`, `side`, `stack` | Core `ViewState` when synchronized | Rectangle, full axes and gutters, engine, future dataset |
+| **Tab**           | Tab group (Stage 4)     | Selectable tab; shows one view                                                  | Nothing at the chart level | The view it contains    |
+| **Tab group**     | Session panel (Stage 4) | Tab strip and one active tab; groups are arranged by the session panel's split layout | Session panel        | Its tabs and active tab |
 | **UI panel**      | Window edge             | Docked left/right/top/bottom and resizable                                      | Window                     | Its own content         |
-| **Session panel** | Session (Stage 3)       | A UI panel that hosts one or more tab groups in a split layout (one by default) | Session                    | Its tab groups          |
+| **Session panel** | Session (Stage 4)       | A UI panel that hosts one or more tab groups in a split layout (one by default) | Session                    | Its tab groups          |
 
-Panes are **always stacked**. `side` and `stack` describe how **views** are arranged in 0.1.0; in Stage 3 horizontal or vertical arrangement belongs to **tab groups** (split layout). They are not pane properties. There is no left/right pane placement in the market chart.
+Panes are **always stacked**. `side` and `stack` describe how **views** are arranged in 0.1.0; in Stage 4 horizontal or vertical arrangement belongs to **tab groups** (split layout). They are not pane properties. There is no left/right pane placement in the market chart.
 
 An editor-style **split pane** is a tab-group split, not a chart pane. When discussing window layout, say **tab group** or **split layout**; never call it a chart pane.
 
@@ -136,12 +136,12 @@ An editor-style **split pane** is a tab-group split, not a chart pane. When disc
 
 | Content                                | OHLC main pane                        | OHLC secondary pane | Generic view              | Separate view           |
 | :------------------------------------- | :------------------------------------ | :------------------ | :------------------------ | :---------------------- |
-| Primary OHLC price series              | Yes; one now, several with 2.22       | No                  | Close projection only     | Yes, as an OHLC view    |
+| Primary OHLC price series              | Yes; one now, several with 3.8        | No                  | Close projection only     | Yes, as an OHLC view    |
 | Primary value series from the table    | No in 0.1.0                           | No                  | Yes                       | Yes, as a generic view  |
-| Volume                                 | Overlay or its own pane (2.7.2)       | Yes (2.7.2)         | Not applicable            | Not applicable          |
+| Volume                                 | Overlay or its own pane (2.11)        | Yes (2.11)          | Not applicable            | Not applicable          |
 | Close projection                       | Yes, as a line/area/scatter/bars mark | No                  | Yes, as a value series    | Yes                     |
 | Indicator derived from a source series | Later                                 | Later               | Not planned in 0.1.0      | —                       |
-| Counts / derived layers                | No                                    | No                  | Post-0.1.0 derived counts | Distribution view later |
+| Counts / derived layers                | No                                    | No                  | Post-0.1.0 derived counts (3.13–3.14) | Distribution view in Stage 3 (3.15) |
 | Independent dataset                    | No                                    | No                  | No                        | Yes, as a separate view (future; 0.1.0 views share one dataset) |
 
 Rules:
@@ -149,7 +149,7 @@ Rules:
 - A pane never hosts a different dataset. A different dataset needs a view.
 - Volume is linked to an OHLC source, not loaded as a standalone primary series.
 - Indicators and counts are derived content; they are not edited in the table.
-- 0.1.0 views share one dataset; per-view datasets belong to the Stage 3 session model.
+- 0.1.0 views share one dataset; per-view datasets belong to the Stage 4 session model.
 - A tab always shows one view; the view type decides whether it has chart panes and whether it can synchronize with a chart. Pane placement in this table applies only to OHLC views; generic and table views have no chart panes.
 - A **dataset table view** shows dataset rows and is not synchronized with chart viewports; a **chart series table view** shows a chart's series and may synchronize with it. This is a property of the view type, not of the tab.
 
@@ -161,38 +161,38 @@ Rules:
 | Left value axis            | Not available                                         | Not available                   | Yes              |
 | Right value axis           | Yes                                                   | Yes, its own scale              | Yes              |
 | Logarithmic value scale    | Right scale                                           | Its own right scale             | Per side         |
-| Percentage / indexed scale | 2.23 (vendor-native)                                  | Not applicable (volume)         | No               |
+| Percentage / indexed scale | 3.9 (vendor-native)                                   | Not applicable (volume)         | Planned 3.10     |
 | Manual X range             | Shared; panning any pane moves time                   | Shared                          | Per view/axis    |
 | Manual Y range             | Right scale                                           | Own right scale (command later) | Left/right       |
 | `fit`                      | X + right                                             | X + own right later             | Per axis         |
 | Core annotations           | `vline`/`zone` across panes; `hline` on the main pane | `vline`/`zone` only             | Rules and labels |
 
-The market chart has only a right price scale. Multiple price series (2.22) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
+The market chart has only a right price scale. Multiple price series (3.8) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
 
 ## 8. Capability matrix (current state)
 
-Status values: **now** = implemented today; **0.1.0** = planned for the release (2.7.2); **post** = planned after 0.1.0 (2.22/2.23); **later** = Stage 3 or later.
+Status values: **now** = implemented today; **0.1.0** = planned for the release (2.11); **post** = planned after 0.1.0 (Stage 3 tasks, e.g. 3.8–3.15); **later** = Stage 4 or later.
 
 | Capability                                   | OHLC view (Chart)                                | Generic view (Plot)              | Status / notes                   |
 | :------------------------------------------- | :----------------------------------------------- | :------------------------------- | :------------------------------- |
-| Primary data                                 | One OHLC price series                            | One or more value series         | OHLC multiple series: post 2.22  |
+| Primary data                                 | One OHLC price series                            | One or more value series         | OHLC multiple series: post 3.8   |
 | Mark kinds                                   | Candles, OHLC bars, close line/area/scatter/bars | Line, area, scatter, bars        | Both now                         |
 | Volume                                       | Overlay in the main pane                         | Not applicable                   | Separate volume pane: 0.1.0      |
 | Value axes                                   | Right only                                       | Left and right                   | OHLC left axis stays unavailable |
-| Multiple marks with independent Y            | No (one price series now)                        | Yes                              | OHLC multiple series: post 2.22  |
+| Multiple marks with independent Y            | No (one price series now)                        | Yes                              | OHLC multiple series: post 3.8   |
 | Chart panes                                  | None yet; volume pane in 0.1.0                   | No pane concept                  | Indicator panes later            |
 | Shared time across panes                     | Yes, structurally                                | Not applicable                   | No `SyncGroup` inside one Chart  |
 | Separate synchronized views                  | No split yet                                     | No split yet                     | 0.1.0: `single`/`side`/`stack`   |
 | View split layout (`side`/`stack`)           | No                                               | No                               | 0.1.0                            |
-| Series visibility                            | Command now; legend later (2.20)                 | Command now; legend later (2.20) |                                  |
+| Series visibility                            | Command now; legend later (3.12)                 | Command now; legend later (3.12) |                                  |
 | Annotations                                  | Core overlay; pane-spanning in 0.1.0             | Rules and labels                 |                                  |
 | Drawings and undo                            | Engine drawings (not core annotations)           | No drawings                      |                                  |
 | Crosshair modes                              | Engine has modes; product mode later             | Boolean now; modes later         | Pre-release crosshair task       |
-| Percentage/indexed price scale               | No                                               | No                               | Post 2.23, Chart only            |
+| Percentage/indexed price scale               | No                                               | No                               | Post 3.9 (Chart); Generic 3.10   |
 | Open a different dataset in the same surface | No                                               | No                               | Use a separate view; 0.1.0 views share one dataset |
-| Vendor patch for the 0.1.0 scope             | Not needed                                       | Not needed                       | 2.22/2.23 also expect no patch   |
+| Vendor patch for the 0.1.0 scope             | Not needed                                       | Not needed                       | 3.8/3.9 also expect no patch     |
 
-## 9. Why one feature can require two vendor changes (2.21)
+## 9. Why one feature can require two vendor changes (3.6)
 
 The vendored slice contains two engines that overlap conceptually but share no abstraction: axes and scales, input and gestures, layout and padding, hit-testing, theme and frame, rules and labels. A capability that lives **inside** an engine (input math, axis layout, scale modes, hit-testing) must be added to both engines if both need it. First-party code can only compose above the public API; it cannot make one engine's internal behavior apply to the other.
 
@@ -207,9 +207,9 @@ Examples in our slice:
 | Panes                    | Native                    | Not available                      |
 | Left value axis          | Not available             | Native                             |
 | Percentage/indexed scale | Native                    | Not available                      |
-| Bar/dot border fields    | Some candle options       | Needs a narrow patch (2.19)        |
+| Bar/dot border fields    | Some candle options       | Needs a narrow patch (3.20)        |
 
-This is why task **2.21** studies convergence. Until then:
+This is why task **3.6** studies convergence. Until then:
 
 - prefer first-party code when the engine API already exposes the capability;
 - when the capability is engine-level and both engines need it, budget two changes or write an explicit documented limitation;
@@ -225,7 +225,7 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 | `save`, `load-session`        | Save/restore the session                                | session                   | Not a dataset file.                              |
 | `range`, `zoom`, `pan`, `fit` | Axis ranges and fitting                                 | axis range, `ViewState`   | Apply to the target axis.                        |
 | `range-mode`                  | Per-axis automatic/manual range mode | axis range mode   | Renamed from `view` before 0.1.0 to free `views` and avoid the view entity. |
-| `views` (2.7.2)               | Window layout of views (`single`, `side`, `stack`)      | view                      | Not a chart pane.                                |
+| `views` (2.11)                | Window layout of views (`single`, `side`, `stack`)      | view                      | Not a chart pane.                                |
 | `chart`                       | Presentation of the active chart surface (both engines) | presentation, chart style | The lowercase command is not the `Chart` engine. |
 | `chart volume=pane`           | Volume placement inside an OHLC view                    | chart pane                | Not a view.                                      |
 | `table`                       | The data-table UI panel                                 | UI panel                  | Not a chart pane.                                |
@@ -238,8 +238,8 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 ## 11. Naming rules for docs, commits, issues and agents
 
 - Say **chart pane** (or **pane** only in context) for a horizontal strip inside one OHLC view; generic and table views have no panes.
-- Say **view** for one visualization surface inside a tab: **OHLC view**, **generic view**, **dataset table view** or **chart series table view**. Use **split view** or **side-by-side views** for 2.7.2.
-- Say **tab** for the Stage 3 selectable element inside one tab group; one tab shows exactly one view. Do not describe a multi-view tab as current behavior; it is a reserved future extension.
+- Say **view** for one visualization surface inside a tab: **OHLC view**, **generic view**, **dataset table view** or **chart series table view**. Use **split view** or **side-by-side views** for 2.11.
+- Say **tab** for the Stage 4 selectable element inside one tab group; one tab shows exactly one view. Do not describe a multi-view tab as current behavior; it is a reserved future extension.
 - Say **tab group** for a strip of tabs plus one active tab inside a session panel. A session panel hosts one or more tab groups; **split layout** is only how groups are arranged horizontally or vertically.
 - Say **UI panel** for any `egui` docked panel and **session panel** for the primary visualization UI panel that hosts tab groups. Never bare "panel".
 - Say **OHLC view** / **market view** and **generic view** / **XY view** when "chart" would be ambiguous.

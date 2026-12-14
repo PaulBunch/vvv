@@ -1,6 +1,6 @@
 # Stage 2 — atomic tasks
 
-Execution breakdown of Stage 2 in [ROADMAP.md](../../ROADMAP.md), including the 0.1.0 release gate after task 2.7. `ROADMAP.md` is the status source; this file is the working checklist.
+Execution breakdown of the pre-0.1.0 tasks in [ROADMAP.md](../../ROADMAP.md), up to task 2.12. The 0.1.0 release gate and checklist live in [milestone-0.1.0.md](milestone-0.1.0.md); post-0.1.0 tasks live in [stage-3.md](stage-3.md). `ROADMAP.md` is the status source; this file is the working checklist.
 
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task.
 
@@ -64,7 +64,7 @@ Goal: drive the profile from the `open` command and persist named profiles.
 
 - Extend `open`: `open <path> [delimiter=... header=... comment=... trim=... datetime-column=... datetime-format=... zone=... epoch=... x=... x-kind=... y=... exclude=... number-locale=... on-error=...]` → build an inline profile (keys match `docs/binjr-research.ru.md` §8); unknown option → error.
 - `open <path> profile=<name>` loads a named profile from the store.
-- Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file in a config directory resolved by a tiny hand-rolled helper (`$VVV_CONFIG_DIR` override, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv` on Unix, `%APPDATA%\vvv` on Windows; no `dirs` dependency); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand). Profiles are embedded in the session later (Stage 3) for reproducibility; the store is the reusable app-level registry.
+- Add a profile store (`crates/vvv-core/src/profile_store.rs`): JSON file in a config directory resolved by a tiny hand-rolled helper (`$VVV_CONFIG_DIR` override, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv` on Unix, `%APPDATA%\vvv` on Windows; no `dirs` dependency); commands `profile-save <name>`, `profile-list`, `profile-delete <name>` (or a single `profile` subcommand). Profiles are embedded in the session later (Stage 4) for reproducibility; the store is the reusable app-level registry.
 - Tests: inline options parse; save/load round-trip; `profile=<name>` reproduces identical series; missing profile / unknown option errors.
 
 Check (2026-12-07): `open` accepts the §8 `key=value` options and rejects unknown keys/values; `profile=<name>` loads from `profile_store` and cannot be mixed with inline options. New `profile_store` resolves `VVV_CONFIG_DIR` / `XDG_CONFIG_HOME` / `HOME` / `APPDATA` (no `dirs`) and offers `profile-save`/`profile-list`/`profile-delete`; `CoreState` keeps the active profile and an optional store path so tests never touch the real config. Inline profile, reopen-by-name, skipped-row summary and error paths covered; workspace tests and clippy green.
@@ -89,7 +89,7 @@ Check (2026-12-07): `vvv-core` now has `Dataset { name, series: Vec<NamedSeries>
 
 ### 2.3.2 Chart + UI: render multiple series
 
-Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.7).
+Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.11).
 
 - `vvv-chart`: change `PlotView::set_data` to accept the dataset and create one mark per series with one palette color per series (reuse `theme::GRUVBOX_DARK.series`); keep the single-mark path for one series.
 - `vvv-ui`: pass the dataset through unchanged; confirm `status` output is readable.
@@ -140,7 +140,7 @@ Acceptance (whole 2.4): a user can inspect and filter the parsed data without le
 
 Depends on: 2.3.
 
-Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, and 2.5.4 (command surface) depends on 2.5.1 and 2.5.2 (plus 2.5.3 for axis-line options). 2.5.5 (histogram mark) is superseded: the mark was removed, and derived counts/distribution are planned after 0.1.0 (see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100)). The chart settings GUI panel is not part of 0.1.0; it moves to 2.19 (after 0.1.0).
+Sessions run one-per-context-window by a small model, own a disjoint file set, and leave `CARGO_INCREMENTAL=0 cargo test --workspace` green. 2.5.1 (core presentation model) and 2.5.3 (vendored axis-line patch) are independent and can run in parallel; 2.5.2 depends on 2.5.1, and 2.5.4 (command surface) depends on 2.5.1 and 2.5.2 (plus 2.5.3 for axis-line options). 2.5.5 (histogram mark) is superseded: the mark was removed, and derived counts/distribution are planned after 0.1.0 (see [Derived counts and distribution view](stage-3.md#derived-counts-and-distribution-view)). The chart settings GUI panel is not part of 0.1.0; it moves to 3.20 (after 0.1.0).
 
 ### 2.5.1 Core: per-series presentation model
 
@@ -198,11 +198,11 @@ Concrete command names and keys may be chosen by the implementer **within** the 
 
 Acceptance (2.5.4): axis/grid/line visibility and per-series presentation can be changed via commands alone; state lives in core; no settings panel is required.
 
-Check (2026-12-11): `chart` (alias `c`) is in `CATALOG` and §3, with no positionals and separate chart/series scopes. `ChartStyle` and each series' `Presentation` live in `CoreState`/`NamedSeries`; `set_chart_style` and `set_series_presentation` bump `presentation_revision` (a successful `open` does too). The vendor patch makes `line_visible` independent of `visible`, so `axis=false` + `axis-line=true` draws a line without labels. `PlotView::set_data_styled` and `ChartRenderer::prepare_plot` compare `(data_revision, presentation_revision)`, re-applying axis and mark options once; a presentation-only change does not rebuild `MarkData`, and a mark-kind switch replaces the mark at the same index. `update_chart` passes both revisions and `ChartStyle`, so grid and mark commands repaint without reloading the dataset. The `SERIES_PALETTE[0]` color sentinel is gone (`None` means palette by index). Command tests cover tri-state keys, addressing, omitted `series=`, atomic validation, log conflicts, the alias and help; chart tests cover axis flags, auto grids, color fallback and revisioning; UI tests cover grid and mark repaints. `chart axes=<all|x|left|right|y>` scopes the chart-level keys per axis: `ChartStyle` now holds one `AxisStyle` per side (`x`, `left`, `right`), `axis`/`axis-line` target the selected axes while `grid` maps any Y selector to the shared horizontal grid, and `axes=` requires at least one chart-level key with `top`/`bottom` rejected until multi-X (§2.15). Comma-separated `axes=` and `series=` lists apply one key set to each listed target, rejecting unknown or empty items before mutation. Workspace tests, clippy and fmt green.
+Check (2026-12-11): `chart` (alias `c`) is in `CATALOG` and §3, with no positionals and separate chart/series scopes. `ChartStyle` and each series' `Presentation` live in `CoreState`/`NamedSeries`; `set_chart_style` and `set_series_presentation` bump `presentation_revision` (a successful `open` does too). The vendor patch makes `line_visible` independent of `visible`, so `axis=false` + `axis-line=true` draws a line without labels. `PlotView::set_data_styled` and `ChartRenderer::prepare_plot` compare `(data_revision, presentation_revision)`, re-applying axis and mark options once; a presentation-only change does not rebuild `MarkData`, and a mark-kind switch replaces the mark at the same index. `update_chart` passes both revisions and `ChartStyle`, so grid and mark commands repaint without reloading the dataset. The `SERIES_PALETTE[0]` color sentinel is gone (`None` means palette by index). Command tests cover tri-state keys, addressing, omitted `series=`, atomic validation, log conflicts, the alias and help; chart tests cover axis flags, auto grids, color fallback and revisioning; UI tests cover grid and mark repaints. `chart axes=<all|x|left|right|y>` scopes the chart-level keys per axis: `ChartStyle` now holds one `AxisStyle` per side (`x`, `left`, `right`), `axis`/`axis-line` target the selected axes while `grid` maps any Y selector to the shared horizontal grid, and `axes=` requires at least one chart-level key with `top`/`bottom` rejected until multi-X (see [stage-3.md](stage-3.md) §3.7). Comma-separated `axes=` and `series=` lists apply one key set to each listed target, rejecting unknown or empty items before mutation. Workspace tests, clippy and fmt green.
 
 ### 2.5.5 Histogram mark (superseded)
 
-**Superseded (2026-12-12):** the `histogram` mark was removed from the core, chart and command layers (including `Presentation.bins`, the `bins=` key and `vvv-chart::derived`). It is not part of 0.1.0. Derived counts and the distribution view are re-planned after 0.1.0 — see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100) and [ROADMAP.md](../../ROADMAP.md). The task text and checks below are kept as history only.
+**Superseded (2026-12-12):** the `histogram` mark was removed from the core, chart and command layers (including `Presentation.bins`, the `bins=` key and `vvv-chart::derived`). It is not part of 0.1.0. Derived counts and the distribution view are re-planned after 0.1.0 — see [Derived counts and distribution view](stage-3.md#derived-counts-and-distribution-view) (tasks 3.13–3.15) and [ROADMAP.md](../../ROADMAP.md). The task text and checks below are kept as history only.
 
 Goal: add `Histogram` as a derived mark built from a series via `ferrochart_plot::compute`.
 
@@ -227,24 +227,22 @@ Depends on: 2.2.
 - Reuse the same `vvv-core` dataset/session model as line charts; no separate candlestick dataset type in the UI.
 - Tests: OHLC validation (low/high bounds, ascending time), render frame non-empty, volume series attached to the candle series.
 
-Check (2026-12-12): `open ohlc=<four cols> volume=<col>` parses OHLCV into `OhlcBars`, validating low/high bounds and ascending time under `on-error` (`abort`/`ignore`), and saved profiles round-trip the OHLC mapping. `ChartView` draws candles and the attached volume through `ferrochart-core::Chart` (no first-party glyph) with one `Chart` per `ChartRenderer`, created once and updated only on a dataset change. `ChartRenderer` switches Plot/Chart on `Dataset::has_bars`; X navigation and read-back work, Y is auto, while `chart`, value-axis `range`/`zoom`/`pan`/`range-mode` and annotations are rejected with descriptive errors. A narrow vendor patch makes `WgpuRenderer::invalidate_cache` handle engine switches. New core/parser/commands/chart/UI/CLI tests; `check`, `test`, `clippy` and `fmt` green. The OHLC command guards are lifted by 2.7.1.
+Check (2026-12-12): `open ohlc=<four cols> volume=<col>` parses OHLCV into `OhlcBars`, validating low/high bounds and ascending time under `on-error` (`abort`/`ignore`), and saved profiles round-trip the OHLC mapping. `ChartView` draws candles and the attached volume through `ferrochart-core::Chart` (no first-party glyph) with one `Chart` per `ChartRenderer`, created once and updated only on a dataset change. `ChartRenderer` switches Plot/Chart on `Dataset::has_bars`; X navigation and read-back work, Y is auto, while `chart`, value-axis `range`/`zoom`/`pan`/`range-mode` and annotations are rejected with descriptive errors. A narrow vendor patch makes `WgpuRenderer::invalidate_cache` handle engine switches. New core/parser/commands/chart/UI/CLI tests; `check`, `test`, `clippy` and `fmt` green. The OHLC command guards are lifted by 2.7.
 
 Acceptance: a CSV with OHLC columns renders candles and volume without first-party glyph code.
 
-## 2.7 Chart/Plot parity, multiple series, panels and axes
+## 2.7 Chart/Plot parity on OHLC
 
 Depends on: 2.2, 2.3, 2.5, 2.6.
 
-The user should not be able to tell which engine draws the view. 2.7.1 closes the UX gap for OHLC; 2.7.2 covers multiple series, panes, axes and synchronized views. Both are part of 0.1.0. `Plot` already supports left/right value axes through `chart ... y-axis=`; a per-axis linear transform (`y-scale=k*y+b`) is a later follow-up, not part of 2.7.
-
-### 2.7.1 Chart/Plot parity on OHLC
+The user should not be able to tell which engine draws the view. This task closes the UX gap for OHLC; task 2.11 covers multiple series, panes, axes and synchronized views. Both are part of 0.1.0. `Plot` already supports left/right value axes through `chart ... y-axis=`; a per-axis linear transform (`y-scale=k*y+b`) is a later follow-up (Stage 4, task 4.10), not part of 2.7.
 
 Goal: every interaction and command that works for a line view has an explicit, equivalent behavior on the OHLC view, or a documented limitation; no accepted-but-ignored command.
 
 - Annotations: render the core `Annotation` model on the `Chart` with a first-party `LayerPlugin` overlay in logical coordinates, not vendor drawings. Keep `vline`/`hline`/`zone` + `label` visuals aligned with `Plot`; remove the OHLC guards in `command_vline`/`hline`/`zone` and the early return in `ChartRenderer::apply_annotations`. Core remains the single source of truth; the overlay does not participate in the engine's drawing undo/selection.
 - Presentation: apply `Presentation` to the Chart (`color`, `down_color`, `line_width`, `line_style`, where meaningful for candles) and `ChartStyle` to `Appearance` (`price_axis`, `time_axis`, `grid`). `chart` must no longer reject every key on OHLC. Decide the two vendor gaps explicitly: series `visible` (`SeriesOptions` has no field; remove/re-add or a narrow vendor field) and independent `axis-line` (Chart has no equivalent; narrow patch or a documented limitation).
 - Value axes: apply and read back the supported price scale through `Chart::price_scale`; `range`/`zoom`/`pan`/`range-mode` stop being rejected on the right axis. The vendor exposes only the right scale; a left value axis on OHLC is either vendor work or a documented 0.1.0 limitation.
-- Cursor: the pre-release crosshair task defines `off`/`follow`/`snap`; both engines must honor it (Chart has `CrosshairMode`, Plot needs the narrow patch).
+- Cursor: the pre-release crosshair task (2.12) defines `off`/`follow`/`snap`; both engines must honor it (Chart has `CrosshairMode`, Plot needs the narrow patch).
 - Tests: the annotation overlay draws and survives pan/zoom/prepend; command parity; presentation changes repaint without reloading data; Y read-back; no command is accepted but ignored.
 - Acceptance: on OHLC, the same annotation, presentation, cursor and value-axis controls work as on Plot, or the limitation is explicit in `docs/commands.md` and the release notes.
 
@@ -254,20 +252,75 @@ Follow-up refinements (2026-12-13): `chart color=` takes an optional down color 
 
 Latest pass (2026-12-13): `color=#up` and `color=,#down` change only the named side, while only a fully empty `color=` resets both; `pan` accepts composite durations (`1d5h32m`) and a duration on a numeric axis reports `expected a number`. OHLC gains `fill-alpha` (candle body/wick and close fills), `base` (area/histogram baseline), `mark=ohlc-bars`, and native `Baseline`/`Histogram`/`Points`/`Line` close rendering; area fills to `base` instead of the pane bottom, the default area opacity is `0.25` with the up color above the base and the down color below it, and volume stays visible across mark switches (with `chart volume=false` to hide it). Chart and Plot both hide axis lines under `auto` and share the air policy: auto ranges leave 10% vertical and 3% horizontal room, while an explicit `range`/`pan`/`zoom` shows exactly the requested bounds. Scatter size is its own `marker-size` key (`line-width` no longer sizes dots). Chart double-click now fits the plot, the time axis or the price axis as appropriate and uses the same 3% horizontal air as `fit`; `Shift`+wheel / `Shift`+drag pans a value axis on both engines, while `Shift`+drag on the X axis pans time.
 
-### 2.7.2 Multiple series, panes, axes and synchronized views
+## 2.8 Helix research: commands, buffers, windows and focus
+
+Goal: extract reusable command/buffer/window/focus design decisions from Helix before approving the terminology, command addressing model and multi-view interaction.
+
+Depends on: none (research task; it can run alongside the remaining pre-release work). No production code in this task.
+
+- Study the Helix repository (source and docs) for:
+  - commands, `:`-commands, command palette, aliases, arguments, option handling and completion;
+  - buffers, windows/splits (panes in Helix terms), and opening several views of the same buffer;
+  - focus, the "current buffer/view" notion, and how a command decides what it targets;
+  - pickers and selection of targets (names, numbers, buffers, files);
+  - what is convenient and what should deliberately not be copied.
+- Write a Russian report, for example `docs/helix-research.ru.md` (RU): findings, concrete examples from Helix, mapping onto our addressing/focus rules, and rejected ideas with reasons.
+- Compare with the current `vvv` command surface ([docs/commands.md](../commands.md)) and the draft session hierarchy ([docs/session-model.ru.md](../session-model.ru.md)); compare tab/panel models only where Helix has an equivalent, rather than looking for our exact `tab`/`pane` objects in Helix.
+- List conclusions and open questions; do not change code, tests, vendor files or existing behavioural decisions.
+
+Acceptance: the Russian report covers commands/`:`-commands/palette/aliases/arguments/completion, buffers, windows/splits, focus, pickers and multiple views of one buffer; it maps those patterns to our addressing rules and lists findings and open questions; no production code changed.
+
+## 2.9 Terminology and hierarchy approval
+
+Goal: after the Helix research, approve the canonical vocabulary and session/view hierarchy so later command and view work has one stable model.
+
+Depends on: 2.8.
+
+- Approve the hierarchy: `Session → Session panel → Tab group → Tab → View → Chart pane`; keep **tab group** and **split layout** terminology (no standalone "UI split" entity).
+- Confirm **one tab = one View**; if the target documents already require a different explicit model, record that decision instead of keeping both.
+- Confirm the **view type is independent of the dataset**: a generic/Plot view may open over an OHLC dataset (for example a price histogram or another derived representation), not only an OHLC view; an OHLC dataset does not force the `Chart` engine by itself.
+- Record the **view kinds** and their synchronization behavior: chart view (OHLC or generic), dataset table view (not synchronized with the chart viewport), series table view (can synchronize with the chart). State explicitly that binjr-style multi-view tabs are deferred or remain an open question.
+- Clarify the definition of a **series**: Y column, OHLC group, X–Y pair, derived series — state which entities exist and how they map to `Dataset`/`Series`/view content.
+
+- Update [docs/terminology.md](../terminology.md), [docs/terminology.ru.md](../terminology.ru.md) and [docs/session-model.ru.md](../session-model.ru.md); include an ASCII hierarchy diagram and a list of open questions.
+- No production code in this task; terminology documents only.
+
+Acceptance: the canonical and Russian terminology documents agree on the hierarchy, one-tab/one-view, view-type independence, view kinds and their synchronization behavior, and the series definition; the ASCII diagram and open questions are present; no code changed.
+
+## 2.10 Command model and addressing approval
+
+Goal: prepare and review a Russian draft of the command focus/addressing model before changing any command code.
+
+Depends on: 2.8, 2.9.
+
+- Prepare a Russian draft, for example `docs/commands-model.ru.md` (RU), covering:
+  - focus plus flat selectors: `view=`, `pane=`, `axis=`, `series=`, `dataset=`, and later `tab=`, `group=`, `panel=`;
+  - how `series=` is resolved when several datasets are loaded in one view: when `dataset=` is required, and how names/indices scope to a dataset;
+  - the rule separating global from targeted commands;
+  - the decision on `range`/`mode=`/`fit`, including the duplication of `mode=auto` and `fit`;
+  - the fate of the current command `range-mode`;
+  - the deliberate absence of path syntax in 0.1.0.
+- Compare the draft with the Helix report (2.8) and the approved hierarchy (2.9); record findings and open questions.
+- No production code changes until the model is approved.
+
+Acceptance: the Russian draft exists, covers focus/selectors/global-vs-targeted/dataset-scoped series resolution/range-mode/fit/path syntax, compares with Helix, and lists open questions; command code is unchanged.
+
+## 2.11 Multiple series, panes, axes and synchronized views
+
+Depends on: 2.2, 2.3, 2.5, 2.6, 2.7.
 
 Goal: more than one series/panel/view, with the two kinds of "panels" kept distinct.
 
-- Multiple marks on one `Plot` with independent left/right axes; per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 2.20).
+- Multiple marks on one `Plot` with independent left/right axes; per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 3.12).
 - Chart-internal panes (volume, indicators): `Chart::add_pane` + `add_series`; one shared time scale, no `SyncGroup` inside one `Chart`; pane heights and per-pane price scales.
 - Separate synchronized views: several `Plot` instances via `PlotEvent::ViewChanged`, or several `Chart` instances via `SyncGroup`. Define which axis drives the sync and what happens with different ranges; avoid feedback loops.
-- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up, not part of 2.7.
+- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up (Stage 4, task 4.10), not part of 2.11.
 - Tests: two synchronized views stay aligned after pan/zoom; independent Y scales; no feedback loop; the volume pane shares X but has its own price scale; multiple marks on one Plot.
-- Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100)).
+- Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](stage-3.md#derived-counts-and-distribution-view)).
 
-Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7.1 acceptance also applies.
+Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7 acceptance also applies.
 
-## Cursor/crosshair mode (pre-release)
+## 2.12 Cursor/crosshair mode (pre-release)
 
 - Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
 - Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
@@ -278,225 +331,6 @@ Acceptance: chart-internal panes share X without sync plumbing, and at least two
 
 Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
 
-## Milestone 0.1.0 — first public release
+## Milestone 0.1.0
 
-Cut the first public release after 2.7.1 and 2.7.2 (plus the crosshair mode), before the remaining Stage 2 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.7 and the crosshair mode.
-
-**In 0.1.0**
-
-- 2.1–2.7: binjr research decisions, reusable CSV parsing profiles, explicit X/Y series mapping, a read-only data table, chart types and presentation (configured via commands), candlesticks with volume, Chart/Plot parity for OHLC, and multiple series/panels/Y axes.
-- Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, and session save/restore.
-
-**Not in 0.1.0** (post-release): data composition (2.8), columnar cache (2.9), screenshot-overlay (2.10), image export (2.11), the Stage 2 test/documentation sweep (2.12), command-bar/status polish (2.13), the theme system (2.14), the chart settings GUI panel (2.19), the chart legend (2.20), and UI panels/tabs (Stage 3 session model).
-
-**Release checklist**
-
-- [ ] Scope: 2.1–2.7 acceptance criteria pass, including 2.7.1 parity and 2.7.2 series/panes/sync; no release-blocking bugs remain.
-- [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, annotate on both line and OHLC views, open multiple series/panes, then save and restore a session; repeat the supported paths through the headless CLI.
-- [ ] Version/tag: workspace version `0.1.0` (already set), `vvv --version` reports it, `Cargo.lock` is committed, and an annotated `v0.1.0` tag is created on `main`.
-- [ ] Release notes: user-facing summary, known limitations (including any deferred Chart capability such as a left value axis or independent `axis-line`) and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.
-- [ ] Docs: update `README.md`, `docs/spec.md`, `docs/architecture.md` and `docs/commands.md`; keep `ROADMAP.md` and this file in sync.
-- [ ] CI (currently absent): add a GitHub Actions workflow on Linux with `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and a release build; cache Cargo; keep GPU tests on the CPU fallback where no adapter is available.
-- [ ] Binary packaging: build `vvv-app`, attach archives (`.tar.gz` on Linux/macOS, `.zip` on Windows) with SHA-256 checksums to the GitHub Release.
-- [ ] Organization: create the `0.1.0` milestone and issue labels, decide the release owner, and release from `main`; a `CONTRIBUTING.md` and issue templates are optional for 0.1.0.
-
-**Open questions**
-
-- Target platform matrix: propose Linux x86_64 and Windows x86_64 as tier 1, macOS arm64/x86_64 as tier 2 or source-build only; decide before the first artifact build.
-- Code signing/notarization: Windows Authenticode and macOS notarization need accounts and cost; 0.1.0 can ship unsigned if that is acceptable.
-- Distribution: GitHub Releases only; crates.io publication stays deferred until the first-party crates have metadata and a stable API.
-- Release cadence and support: 0.x may change session/command formats; state the compatibility policy in the release notes.
-- MSRV: advertise Rust 1.95 or keep the current workspace requirement as build-from-source guidance.
-- CI depth: whether tag builds alone produce artifacts or every `main` push also runs the release profile.
-
-## 2.8 Data composition
-
-Depends on: 2.2, 2.3.
-
-- Concatenate series from several files (for example adjacent market-data days) with explicit source provenance and ordering.
-- Research note: binjr's closest analog is multi-file source binding (`TextFilesBinding`/`LogFilesBinding`, plus RRD/JRDS adapters reading directories) — not `ParsingFailureMode.CONCAT`, which is line-level log folding. Study that when scoping this task.
-- Keep the duplicate-X policy (keep first/last/reject) as a recorded follow-up decision; it must not block basic concatenation.
-- Keep the original files unchanged; the composed series is a view/session artifact.
-- Tests: adjacent files, unsorted input, missing rows; overlap handling can be a follow-up test once the duplicate policy is chosen.
-
-Acceptance: several files can be plotted as one logical series with a documented duplicate policy.
-
-## 2.9 Columnar working cache
-
-Depends on: 2.2.
-
-- Choose the format (Parquet, Arrow IPC, or a compact SoA) based on measured load/parse time and memory.
-- Cache parsed columns and metadata (axis kind, time range, row count); invalidate on source mtime/size change.
-- Read only needed columns where the format allows it; keep the initial implementation "series in RAM + LOD".
-- Tests: cache round trip, invalidation, corrupted cache fallback, parity with CSV parsing.
-
-Acceptance: reopening a large CSV uses the cache and produces the same series/axis metadata as a direct parse.
-
-## 2.10 Screenshot overlay
-
-Depends on: 2.3, 2.5.
-
-- Add an image underlay with calibration: place two reference points on the image and map them to two logical axis points; scale/rotate as needed (rotation optional if calibration is axis-aligned).
-- Anchor in logical coordinates; survive pan/zoom/resize. The engine has no image draw command, so implement the layer in `vvv-chart` or compose it in `egui`; use `Plot::value_to_px`/`px_to_value`.
-- Keep opacity and visibility controls; persist the image reference and calibration in the session.
-- Tests: calibration math, anchor stability across viewport changes, missing image file handling.
-
-Acceptance: an external chart screenshot can be aligned to a numerical series and restored with the session.
-
-## 2.11 Image export
-
-Depends on: 2.3.
-
-- Add `screenshot <path> [target=chart|window]` to the unified command surface; default to `chart`.
-- `chart` captures the active chart area only (offscreen render, independent of tabs/panels); `window` captures the composed egui viewport later.
-- Core produces a capture request; `vvv-app`/`vvv-ui` execute it. CLI and GUI share the request, no separate business logic.
-- Use a real PNG encoder; do not copy the uncompressed writer from the upstream example.
-- Tests: chart-only PNG dimensions/content, headless CLI export, window-capture request path, missing path errors.
-
-Acceptance: a chart image can be exported from the CLI and the GUI with the same command.
-
-## 2.12 Stage 2 test and documentation pass
-
-- Integration fixtures for each parsing profile and OHLC file.
-- Render smoke tests for candles, volume, overlay, table and multi-view.
-- Update `docs/spec.md`, `docs/architecture.md`, and `docs/commands.md` for any new commands (`open` profile options, overlay commands, panel commands, `screenshot`).
-- Update this file and `ROADMAP.md` statuses together.
-
-Acceptance: the Stage 2 acceptance scenarios are executable from the CLI and the in-GUI prompt.
-
-## 2.13 Command bar and status polish
-
-Depends on: the Stage 1 command bar and status bar.
-
-- **Fuzzy-match character highlight in Level-1.** Extend `filter_candidates`/`rank` to return matched character ranges (prefix, alias prefix, substring) and paint only those characters in an accent while the user types, Zed/Helix(boo-berry) style. Keep the row selection plate a separate state: `Tab` navigation clears the character highlight, and the first text edit restores it. Do not rely on color alone; the command name must stay readable without the highlight.
-- **Status line and `Ctrl+C` contract.** Define what belongs to the status bar (dataset identity, base statistics, transient outcome/error, what is deliberately excluded) and how it is displayed (single line, truncation, error color, compact numbers). Make copy predictable: one target, no competing label/text-selection copy; decide whether `Ctrl+C` copies the visible line or the full context and document the rule. Add a clipboard test and update `docs/command-bar-ui.md`.
-- **`help` result widget.** Render `Payload::Help` in a dedicated scrollable panel or overlay (category sections with aligned command/description columns) instead of squeezing it into the status line; `?` and `:help` open it, `Esc` closes it, and the CLI text message stays the fallback format. Reuse the same `HelpReport` payload; no separate help data in `vvv-ui`.
-- **Command/status baseline.** Verify that the `24 px` command line and the `12 px` status line share a baseline and do not visibly jump when switching modes; tune the status line box if needed without changing the command font size.
-- **Argument hints after a space.** Once the command verb is complete and a space is typed, switch Level-1 from command names to command-specific argument, option and value hints. For `open`/`save`, offer filesystem paths and directory contents; for options, offer option names/values. Use the Helix completion menu as a UX reference, but keep one completion model in `vvv-core` (catalog metadata plus a path source) so CLI, GUI and MCP stay identical. Level-1 stays full width and keeps the same row metrics; the command list remains reachable by deleting back to the verb.
-
-Acceptance: fuzzy matches are visible without losing readability, the status/copy behavior is documented and tested, and after `command ` the popup offers the command's arguments or paths instead of unrelated command names.
-
-## 2.14 Theme system
-
-- Add a light theme from the same role map as the current dark theme.
-- Support font selection (Lilex default, JetBrains Mono option) and user-editable themes.
-- Keep one palette/typography source shared by the shell and the chart.
-
-Acceptance: switching theme updates the shell and chart from one source; no hard-coded colours live outside the theme definitions.
-
-## 2.15 Per-series X columns
-
-Depends on: 2.3.
-
-- Assign different X columns to different Y series within one table (continuous-numeric / continuous-datetime / `xy`); keep the shared-X fast path for the common case.
-- Follow-up (post-0.1.0): a derived `counts` overlay may target a non-default X column once this lands; several counts layers on one plot are allowed only when their `AxisKind` is compatible. See [Derived counts and distribution view](#derived-counts-and-distribution-view-post-0100); depends on counts v1 (shared X) and this task.
-- Vendor prerequisite for per-axis X selectors: `ferrochart_plot::AxisId` currently exposes only `X`, `Left` and `Right`, with one horizontal axis. If distinct X columns need visible top/bottom axes, first extend the vendored `Plot` with a second horizontal axis (new `AxisId`, layout, hit-testing, grid/axis options); then extend `chart axes=` with `top`/`bottom` (decide what is meant by `x`: whether it remains the primary horizontal axis, or if it refers to both the bottom and top axes—by analogy with `y`) and map each series' X to its axis. Do not emulate extra X axes on a time axis.
-- Tests: two Y series reading X from different columns; mixed numeric/datetime X.
-
-Acceptance: within one CSV, series can use distinct X columns on continuous/`xy` axes.
-
-## 2.16 Viewport/axis range clamp
-
-Depends on: 2.5.
-
-- Optional per-axis limits (default: data min/max ± padding) that keep pan/zoom inside the range; independent X and Y.
-- The vendor has `AxisRange::{Auto,Fixed}` and `locked`, but no interactive clamp — implement first-party (clamp the view after input).
-- Tests: pan/zoom cannot leave the range; padding respected; per-axis independence.
-
-Acceptance: the viewport stays within configured bounds while pan/zoom stays free inside them.
-
-## 2.17 `columns` introspection command
-
-- `columns [path]` prints a CSV's column count and names, honoring the profile/delimiter; unknown/missing path errors cleanly.
-- Note: reuse the existing header/`collect_records` (and delimiter sniffing) logic from `csv.rs` rather than re-implementing.
-- Tests: header and headerless files, custom delimiter, count + names output.
-
-Acceptance: a user can list columns to author a profile's `x`/`y` without loading the full dataset.
-
-## 2.18 Semantic X validation
-
-Depends on: 2.3.
-
-- Detect duplicate categorical keys and report them (decide: warn-and-dedupe vs reject); datetime/epoch already rejects non-finite — keep it, no silent coercion.
-- Tests: duplicate category keys detected; non-finite epoch/datetime rejected.
-
-Acceptance: semantically invalid X is surfaced to the user, not silently coerced.
-
-## 2.19 Chart settings panel (GUI)
-
-Depends on: 2.5.4 command surface; benefits from 2.7 (multi-view) and optionally 2.14 (theme).
-
-- Goal: an `egui` panel that **only** drives the existing commands/core API (toggles and fields map to the same `key=value` operations), for axis/grid and per-series presentation.
-- Prerequisite on the same track: per-series border width/style for bars and dot marks. Add a narrow `ferrochart-plot` patch (`MarkOptions` border fields → `IconInst` for points, a drawn outline for bars). Fill opacity stays a single `fill-alpha` across area/bars/scatter, and the border color derives from the series color (an independent border color is optional and deferred). Surface the new keys through 2.5.4 and the panel.
-- Do not add parallel business logic in the widget: it reads state from core and writes through the command/core path used by 2.5.4.
-- Tests: every control has a command equivalent; the panel can be absent while headless/scripts still configure the chart.
-
-Acceptance: every panel control has a command equivalent, and the chart is fully configurable without the panel.
-
-## 2.20 Chart legend and series visibility (GUI)
-
-Depends on: 2.7 (multi-series) and 2.5.4 (command surface); benefits from 2.14 (theme).
-
-- Add a chart-native legend (series name plus color sample) and per-series visibility controls; both read `Presentation` from core and write through the same command/core path as 2.5.4, with no parallel state.
-- The legend is chart chrome (rendered near the plot), not an egui settings panel; keep it optional and collapsible. This restores the `docs/ui-style.md` rule that a legend is required beyond four series; 0.1.0 ships command-driven visibility without it.
-- Tests: the legend lists visible series with resolved colors; toggling visibility updates the chart and is reproducible through the command; hidden series disappear from both legend and plot.
-
-Acceptance: series can be identified and toggled from the chart, and every legend/visibility action has a command equivalent.
-
-## 2.21 FerroChart core/plot convergence study
-
-Depends on: 0.1.0.
-
-- Compare the then-current upstream `ferrochart-core` and `ferrochart-plot` with our snapshot (`0.6.0`, commit in `VENDOR.md`) **before** our patches: how far upstream has moved, which of our patches still apply, and which are now upstream.
-- Inventory duplicated concepts (axes/scales, input/gestures, rules/labels, theme/frame, hit-testing, layout/padding, annotation rendering) and OHLC-unique concepts (time-indexed X, panes, candles/volume, drawings/indicators).
-- Estimate (a) a unified fork with shared primitives and thin `Plot`/`Chart` frontends, (b) keeping the split slice plus the `vvv-chart` adapter, (c) the upstream contribution path. Record the migration/port effort for our patch set.
-- Output: an English decision note under `docs/`, with `VENDOR.md` and the ROADMAP updated. No code changes until the decision is accepted.
-
-Acceptance: the document compares the raw upstream `core`/`plot` with our pre-patch slice, quantifies duplication and patch-port cost, and recommends one path with a rationale.
-
-## 2.22 Multiple price series on one OHLC view
-
-Depends on: 0.1.0 (2.7.2), 2.3, 2.6; benefits from 2.20.
-
-- Core: allow one table to produce several OHLC-backed `NamedSeries` (each with its own `bars` and optional volume) instead of exactly one. Keep the single dataset/session model and the dataset-wide `has_bars` decision; per-series presentation and `series=` targeting already exist.
-- Chart: add one candlestick/OHLC-bar series per price group to the main market pane on the shared time axis and the single right price scale. The vendor merges per-series timestamps into one union axis and reports `TimeAxisMerged` when a series inserts slots between existing bars, so define the supported gap/misalignment policy and surface the warning rather than hiding it.
-- Presentation: per-series `color`/`down_color`/`visible` through the existing `chart series=` surface; the volume source is explicit (one volume column per price series or one chosen series) and follows the 2.7.2 pane placement. Price series must not become chart panes: panes stay for volume/indicators, and a different dataset stays a separate view.
-- Command grammar: `ohlc=` currently takes exactly one group. Decide and document the declaration before coding (a documented group list inside one value, or a companion `series-add` command); never use `;` inside a value, and validate every group before mutating state.
-- Tests: two OHLC series render in the main pane with one time axis and one right scale; independent colors/visibility; volume source selection; differing timestamps follow the documented union/gap policy and warning; invalid groups reject before mutation; `status` lists both series.
-
-Acceptance: one OHLC view displays at least two independent price series on one shared time axis and one right price scale, with a documented volume-source and timestamp policy.
-
-## 2.23 Percentage and indexed price scale on OHLC
-
-Depends on: 0.1.0 (2.7.1); 2.22 for the multi-series comparison use case.
-
-- The vendored `PriceScaleMode` already has `Percentage` and `IndexedTo100`: every series on the scale normalizes to its own first visible value, so series at different price levels compare directly; switching into or out of a relative mode re-enables auto-scale.
-- Core: add a pane-level mode for the market chart (for example `chart price-scale=normal|percent|indexed`), stored with the chart view state and read back by `status`. Define the interaction with the existing per-series `log` key on OHLC: one pane scale cannot be linear, log and relative at once, so either reject conflicting keys or let `price-scale` own the mode and keep `log` as its OHLC synonym.
-- Chart: apply the vendor scale mode on the right price scale without rebuilding the OHLC columns; manual `range`/`zoom`/`pan` read back in the relative units; annotations keep raw price coordinates while the axis labels show percent/index, with the rule documented.
-- Tests: percent and indexed modes repaint without a data reload; two series at different price levels normalize independently from their first visible values; switching modes re-enables auto-scale; `range`/`zoom`/`pan`/`status` agree in relative units; conflicting `log`/`price-scale` keys reject before mutation.
-- Vendor-native: no patch expected; confirm against the vendored `price_scale.rs` before implementing.
-
-Acceptance: the OHLC right price axis switches between absolute, percent and indexed modes through one command, compares series from different price levels, and the state is visible in `status`.
-
-## Derived counts and distribution view (post-0.1.0)
-
-Plan only: no counts or histogram view is implemented now. `mark=histogram` was removed on 2026-12-12 and is not promised for 0.1.0. This plan replaces the old 2.5.5 series mark.
-
-**Contract**
-
-- **A. Overlay counts:** `counts [series=<ref[,ref...]>] [x=<col>] [bins=<n>] [band=<0..=1>] [y-axis=<left|right>] [color=] [visible=<bool>]` draws derived bars over one X source without changing any series `mark`. Derived layers live outside `Dataset.series` (not in the data table and not targeted by `chart series=`).
-  - `series=` bins the X of the selected sources; layers are deduplicated by `(source_x, bins[, band])` (same bins reuse one layer, different bins stay distinct). `x=<col>` targets an explicit X column once 2.15 lands. Without a selector it is allowed only when exactly one X source is visible; otherwise it errors and lists the sources.
-  - `bins` is the equal-interval count (default 20), `band` defaults to 1.0 so bins touch. `counts visible=false` removes all layers; `counts series=… visible=false` hides one.
-  - Counts may share a value axis with series: default to the left axis when it is free (so the main right axis does not rescale), otherwise the source series' axis; `y-axis=` overrides. `fit`/auto-range include the counts on their axis.
-- **B. Distribution view:** `histogram <column> [bins=<n>]` opens a separate view where X is the column's values and Y is the counts; the source XY view and its series are untouched. The actionable task lives in the ROADMAP Stage 3 list (after Panels and tabs UI).
-
-**Stages**
-
-1. **Now (done 2026-12-12):** `mark=histogram`, the `bins=` key, `Presentation.bins` and `vvv-chart::derived` are removed; no histogram feature is promised in 0.1.0.
-2. **After 0.1.0 — counts v1 on shared X.** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface) and 2.7 (multi-series axes). Resolved sequencing: the 0.1.0 gate stays 2.7 + cursor, so counts starts after the release, not before the cursor.
-3. **With/after 2.15 — counts per X source.** Allow several counts layers for different X columns on one plot only when their `AxisKind` is compatible and the columns are deliberately overlaid on one domain; mixing timestamp and numeric X stays rejected. Depends on: counts v1 and 2.15.
-4. **After Stage 3 (Panels and tabs UI) — distribution view.** `histogram <column> [bins=<n>]` as a separate view (X = values, Y = counts) without touching the source XY view; tracked in the ROADMAP Stage 3 list. Depends on: Stage 3 panels/tabs/views and the counts binning.
-
-The Stage 3 "Histogram binning strategies" task applies to these derived layers, not to a series mark.
-
-**Tests (when implemented):** one layer per distinct X source; dedupe by `(source_x, bins[, band])` (different `bins` stay distinct); per-layer visibility; the left-if-free Y default and `y-axis=` override; `fit` includes the counts; derived layers are absent from the data table and from `chart series=`; invalid selectors/values reject before mutation.
+The release gate after tasks 2.1–2.12 (including the research/approval tasks 2.8–2.10, 2.7 parity, 2.11 series/panes/sync and 2.12 crosshair mode) and the release checklist are maintained in [milestone-0.1.0.md](milestone-0.1.0.md). Post-0.1.0 tasks live in [stage-3.md](stage-3.md).

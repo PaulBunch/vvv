@@ -1,6 +1,6 @@
 # Модель сессии, панелей, вкладок и представлений (черновик)
 
-Статус: черновик для Stage 3. Фиксирует текущее представление, чтобы не потерять основу для дальнейшей проработки. Не является окончательной спецификацией.
+Статус: черновик для Stage 4. Фиксирует текущее представление, чтобы не потерять основу для дальнейшей проработки. Не является окончательной спецификацией.
 
 Канонические термины: [terminology.md](terminology.md), краткая русская памятка: [terminology.ru.md](terminology.ru.md). В этом черновике «Panel» означает **session panel**; панель внутри OHLC-графика — это **chart pane**, не session panel.
 
@@ -79,7 +79,7 @@ Stage 1:
 - all CLI commands (`vvv open ...`, `-c`, `exec`, `--stdin`) are headless and documented as such;
 - a dataset is opened inside the GUI with `:open`.
 
-Stage 3 (target):
+Stage 4 (target):
 
 - the top-level stateful entry point is the Session, not a dataset flag:
   `vvv <session-file>` opens the GUI with the saved panels/tabs/views/datasets/annotations;
@@ -94,7 +94,7 @@ Stage 3 (target):
 - **`schema_version` + миграция как данные** — версионированный JSON; tolerant-чтение с явными дефолтами; major-несовместимость = ошибка, minor = предупреждение (вместо XSLT binjr).
 - **Явное разделение persist vs transient** — в файл сессии идёт документ + view-state; эфемерные удобства (presentation mode, видимость сайдбара, очередь недавно закрытых вкладок) не персистятся или персистятся отдельно.
 - **Грязное отслеживание (dirty tracking)** — кандидат на `ChangeWatcher`/`IsDirty`: знать, что изменилось с момента save, для prompt-on-exit и «сохранить при закрытии».
-- **Undo закрытия вкладки** — `closedWorksheetQueue` binjr: закрытая вкладка не теряется безвозвратно. Кандидат для Stage 3.
+- **Undo закрытия вкладки** — `closedWorksheetQueue` binjr: закрытая вкладка не теряется безвозвратно. Кандидат для Stage 4.
 - **Гранулярность reload** — `ReloadPolicy` (UNLOADED/INCOMPLETE/ALL) + `ReloadStatus`: инкрементальная перезагрузка больших файлов.
 - **Идентичность по содержимому** — `path + fingerprint + rebind` (см. ниже) — осознанное улучшение относительно binjr (`path + adapterId`): переживает перемещение файла.
 

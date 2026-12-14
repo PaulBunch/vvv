@@ -93,7 +93,7 @@ Depends on: 1.3.
 
 Acceptance: the user approves the visual pass; `docs/ui-style.md` matches the implemented tokens.
 
-Check (2026-12-05): the four-principle filter and review checklist are agreed; Gruvbox Dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius is the single `2 px` value. Closed (2026-12-05): the user approved the visual pass; deferred items live in Stage 2 (status/fuzzy/hints, theme system) and Stage 3 (annotation label collision).
+Check (2026-12-05): the four-principle filter and review checklist are agreed; Gruvbox Dark palette, mono typography (`13/12/10` with a `24 px` command-bar line), spacing/density, command-bar geometry, series palette (8), annotation line/plate style, provenance and `3%` chart breathing room are recorded in `docs/ui-style.md` and `docs/command-bar-ui.md`. Accent radius is the single `2 px` value. Closed (2026-12-05): the user approved the visual pass; deferred items live in Stage 3 (status/fuzzy/hints, theme system) and Stage 4 (annotation label collision).
 
 ## 1.8 Mechanical UI and annotation text (agent-only)
 
@@ -121,7 +121,7 @@ Depends on: the existing command bar from Stage 1; independent of the visual-des
 - Add ghost autocomplete: show the untyped suffix of the best candidate, accept it with `Right`, keep `Tab`/`Shift+Tab` for cycling, keep the caret at the end after completion, and never block normal typing or paste.
 - Keep the Level-2 card closed on activation and on partial prefixes; open it only for `Tab`/`Shift+Tab` cycling or an exact command/alias match (the state flag is `CommandPrompt::details`).
 - Define the Level-2 text contract: use `CommandSpec` for summary, syntax, aliases, options and the unavailable reason; wrap long summaries inside the `54em` card without breaking the `20 px` line rhythm; cap the card height and keep long descriptions readable. Add a layout test with a long summary and an unavailable command.
-- Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 3) or automation (Stage 4), and `&`/`|` require a job/stream model that does not exist yet.
+- Support multiple commands in one input separated by `;` (outside quotes), executed sequentially with per-command status; errors are reported but do not stop the sequence, while `quit` does. Implement only `;` in Stage 1; `&&`/`||` are evaluated later with rules (Stage 4) or automation (Stage 5), and `&`/`|` require a job/stream model that does not exist yet.
 - Update `docs/command-bar-ui.md` for the navigation order, ghost text and separators.
 - Tests: `Shift+Tab` direction, column-major order and scroll-at-edge, ghost acceptance/caret, quoted separators, stop on `quit`.
 
@@ -152,10 +152,10 @@ Depends on: 1.10.
 
 - Keep `label=<text>` as the only annotation-label form (`vline 42 label=Breakout`, `vline 42 label="Entry zone"`). It is canonical for the CLI, command bar, scripts, sessions and MCP.
 - Do not add a positional label, space-separated `label text`, or a short `-l`/`--label` alias on Stage 1: they would make `key=value` lines ambiguous and add debt for scripts, session files and MCP.
-- Speed up option entry in the GUI through argument/option hints after a space (Stage 2, task 2.13), not through alternative grammar.
+- Speed up option entry in the GUI through argument/option hints after a space (Stage 3, task 3.3), not through alternative grammar.
 - Record the decision in `docs/commands.md`. The existing parser, `CATALOG`, tests and `prompt.rs` already match it and stay unchanged.
 
-Check (2026-12-06): `label=` remains canonical; no sugar was added; option hints are scheduled in Stage 2, task 2.13; the decision is documented in `docs/commands.md`.
+Check (2026-12-06): `label=` remains canonical; no sugar was added; option hints are scheduled in Stage 3, task 3.3; the decision is documented in `docs/commands.md`.
 
 Acceptance: the user has tried the variants and the chosen syntax is documented and tested.
 
