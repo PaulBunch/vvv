@@ -454,6 +454,30 @@ Depends on: 0.1.0.
 
 Acceptance: the document compares the raw upstream `core`/`plot` with our pre-patch slice, quantifies duplication and patch-port cost, and recommends one path with a rationale.
 
+## 2.22 Multiple price series on one OHLC view
+
+Depends on: 0.1.0 (2.7.2), 2.3, 2.6; benefits from 2.20.
+
+- Core: allow one table to produce several OHLC-backed `NamedSeries` (each with its own `bars` and optional volume) instead of exactly one. Keep the single dataset/session model and the dataset-wide `has_bars` decision; per-series presentation and `series=` targeting already exist.
+- Chart: add one candlestick/OHLC-bar series per price group to the main market pane on the shared time axis and the single right price scale. The vendor merges per-series timestamps into one union axis and reports `TimeAxisMerged` when a series inserts slots between existing bars, so define the supported gap/misalignment policy and surface the warning rather than hiding it.
+- Presentation: per-series `color`/`down_color`/`visible` through the existing `chart series=` surface; the volume source is explicit (one volume column per price series or one chosen series) and follows the 2.7.2 pane placement. Price series must not become chart panes: panes stay for volume/indicators, and a different dataset stays a separate view.
+- Command grammar: `ohlc=` currently takes exactly one group. Decide and document the declaration before coding (a documented group list inside one value, or a companion `series-add` command); never use `;` inside a value, and validate every group before mutating state.
+- Tests: two OHLC series render in the main pane with one time axis and one right scale; independent colors/visibility; volume source selection; differing timestamps follow the documented union/gap policy and warning; invalid groups reject before mutation; `status` lists both series.
+
+Acceptance: one OHLC view displays at least two independent price series on one shared time axis and one right price scale, with a documented volume-source and timestamp policy.
+
+## 2.23 Percentage and indexed price scale on OHLC
+
+Depends on: 0.1.0 (2.7.1); 2.22 for the multi-series comparison use case.
+
+- The vendored `PriceScaleMode` already has `Percentage` and `IndexedTo100`: every series on the scale normalizes to its own first visible value, so series at different price levels compare directly; switching into or out of a relative mode re-enables auto-scale.
+- Core: add a pane-level mode for the market chart (for example `chart price-scale=normal|percent|indexed`), stored with the chart view state and read back by `status`. Define the interaction with the existing per-series `log` key on OHLC: one pane scale cannot be linear, log and relative at once, so either reject conflicting keys or let `price-scale` own the mode and keep `log` as its OHLC synonym.
+- Chart: apply the vendor scale mode on the right price scale without rebuilding the OHLC columns; manual `range`/`zoom`/`pan` read back in the relative units; annotations keep raw price coordinates while the axis labels show percent/index, with the rule documented.
+- Tests: percent and indexed modes repaint without a data reload; two series at different price levels normalize independently from their first visible values; switching modes re-enables auto-scale; `range`/`zoom`/`pan`/`status` agree in relative units; conflicting `log`/`price-scale` keys reject before mutation.
+- Vendor-native: no patch expected; confirm against the vendored `price_scale.rs` before implementing.
+
+Acceptance: the OHLC right price axis switches between absolute, percent and indexed modes through one command, compares series from different price levels, and the state is visible in `status`.
+
 ## Derived counts and distribution view (post-0.1.0)
 
 Plan only: no counts or histogram view is implemented now. `mark=histogram` was removed on 2026-12-12 and is not promised for 0.1.0. This plan replaces the old 2.5.5 series mark.
