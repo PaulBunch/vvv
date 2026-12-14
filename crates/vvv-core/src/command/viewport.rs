@@ -205,37 +205,37 @@ impl CoreState {
         ))
     }
 
-    pub(super) fn command_view(
+    pub(super) fn command_range_mode(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis", "mode"])?;
         if !command.positional.is_empty() {
             return Err(CommandError::execution(
-                "view: takes no positional arguments; use axis=<id> mode=<auto|manual>",
+                "range-mode: takes no positional arguments; use axis=<id> mode=<auto|manual>",
             ));
         }
         let axis_raw = command
             .options
             .get("axis")
-            .ok_or_else(|| CommandError::execution("view: missing axis=<x|left|right>"))?;
-        let axis = parse_single_axis("view", axis_raw)?;
+            .ok_or_else(|| CommandError::execution("range-mode: missing axis=<x|left|right>"))?;
+        let axis = parse_single_axis("range-mode", axis_raw)?;
         if self.is_ohlc() && axis == ViewAxis::Left {
-            return Err(ohlc_left_axis_error("view"));
+            return Err(ohlc_left_axis_error("range-mode"));
         }
         let mode_raw = command
             .options
             .get("mode")
-            .ok_or_else(|| CommandError::execution("view: missing mode=<auto|manual>"))?;
+            .ok_or_else(|| CommandError::execution("range-mode: missing mode=<auto|manual>"))?;
         let mode = ViewMode::from_token(mode_raw).ok_or_else(|| {
             CommandError::execution(format!(
-                "view: unknown mode `{mode_raw}`; expected auto or manual"
+                "range-mode: unknown mode `{mode_raw}`; expected auto or manual"
             ))
         })?;
         self.view.axis_mut(axis).mode = mode;
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!("view {axis} {mode}"),
+            format!("range-mode {axis} {mode}"),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()

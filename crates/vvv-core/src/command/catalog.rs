@@ -142,11 +142,11 @@ pub const CATALOG: [CommandSpec; 20] = [
         category: Category::Viewport,
     },
     CommandSpec {
-        name: "view",
+        name: "range-mode",
         aliases: &[],
-        syntax: "view axis=<id> mode=<auto|manual>",
+        syntax: "range-mode axis=<id> mode=<auto|manual>",
         summary: concat!(
-            "Switch one axis between automatic and manual without changing its range.\n",
+            "Switch one axis between an automatic and a manual range without changing it.\n",
             "Options: axis=<x|left|right>, mode=<auto|manual>.",
         ),
         category: Category::Viewport,

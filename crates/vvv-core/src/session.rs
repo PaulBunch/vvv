@@ -405,10 +405,10 @@ mod tests {
     fn round_trips_per_axis_modes_and_ranges() -> TestResult {
         let mut state = CoreState::new();
         state.execute("range 1 5")?;
-        state.execute("view axis=x mode=auto")?;
+        state.execute("range-mode axis=x mode=auto")?;
         state.execute("range 10 20 axis=left")?;
         state.execute("range 30 40 axis=right")?;
-        state.execute("view axis=right mode=auto")?;
+        state.execute("range-mode axis=right mode=auto")?;
         state.execute("hline 3 axis=left label=left")?;
 
         let path = temp_path("axes");

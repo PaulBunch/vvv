@@ -2,7 +2,7 @@
 
 Статус: черновик для Stage 3. Фиксирует текущее представление, чтобы не потерять основу для дальнейшей проработки. Не является окончательной спецификацией.
 
-Канонические термины: [terminology.md](terminology.md). В этом черновике «Panel» означает **session panel**; панель внутри OHLC-графика — это **chart pane**, не session panel.
+Канонические термины: [terminology.md](terminology.md), краткая русская памятка: [terminology.ru.md](terminology.ru.md). В этом черновике «Panel» означает **session panel**; панель внутри OHLC-графика — это **chart pane**, не session panel.
 
 См. также: [binjr-research.ru.md](binjr-research.ru.md) (RU) — что перенимаем из модели сессий binjr.
 

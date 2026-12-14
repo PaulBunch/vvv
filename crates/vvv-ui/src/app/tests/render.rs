@@ -114,7 +114,7 @@ fn chart_series_command_reaches_mark_options() -> Result<(), String> {
 }
 
 #[test]
-fn view_mode_command_reaches_the_renderer() -> Result<(), String> {
+fn range_mode_command_reaches_the_renderer() -> Result<(), String> {
     let mut core = CoreState::new();
     let mut status = String::new();
     open_series_fixture(&mut core, &mut status);
@@ -122,7 +122,7 @@ fn view_mode_command_reaches_the_renderer() -> Result<(), String> {
     render_core(&core, &mut renderer)?;
     assert!(renderer.y_auto(), "open leaves the right axis automatic");
 
-    apply_line(&mut core, &mut status, "view axis=right mode=manual");
+    apply_line(&mut core, &mut status, "range-mode axis=right mode=manual");
     assert_eq!(
         core.axis_view(vvv_core::ViewAxis::Right).mode,
         vvv_core::ViewMode::Manual

@@ -30,7 +30,7 @@ fn ohlc_accepts_right_value_axis_and_x_navigation() -> TestResult {
     state.execute("pan 1 2 axis=right")?;
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
 
-    state.execute("view axis=right mode=manual")?;
+    state.execute("range-mode axis=right mode=manual")?;
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
 
     state.execute("range 1704153600 1704171600")?;
@@ -67,8 +67,8 @@ fn ohlc_rejects_left_value_axis() -> TestResult {
             "zoom: the left value axis is not available on OHLC datasets; use axis=right",
         ),
         (
-            "view axis=left mode=manual",
-            "view: the left value axis is not available on OHLC datasets; use axis=right",
+            "range-mode axis=left mode=manual",
+            "range-mode: the left value axis is not available on OHLC datasets; use axis=right",
         ),
         (
             "pan 1 1 axis=left",

@@ -119,21 +119,21 @@ fn range_zoom_and_pan_switch_only_the_target_axis_to_manual() -> TestResult {
 }
 
 #[test]
-fn view_switches_one_mode_without_changing_the_range() -> TestResult {
+fn range_mode_switches_one_mode_without_changing_the_range() -> TestResult {
     let mut state = CoreState::new();
     state.execute("range 2 8")?;
-    let output = state.execute("view axis=x mode=auto")?;
+    let output = state.execute("range-mode axis=x mode=auto")?;
     assert!(output.effects.viewport_dirty);
     let view = state.axis_view(ViewAxis::X);
     assert_eq!(view.mode, ViewMode::Auto);
     assert_eq!((view.min, view.max), (2.0, 8.0));
 
-    state.execute("view axis=x mode=manual")?;
+    state.execute("range-mode axis=x mode=manual")?;
     let view = state.axis_view(ViewAxis::X);
     assert_eq!(view.mode, ViewMode::Manual);
     assert_eq!((view.min, view.max), (2.0, 8.0));
-    assert!(state.execute("view axis=x").is_err());
-    assert!(state.execute("view axis=x mode=sideways").is_err());
+    assert!(state.execute("range-mode axis=x").is_err());
+    assert!(state.execute("range-mode axis=x mode=sideways").is_err());
     Ok(())
 }
 
@@ -165,7 +165,7 @@ fn axis_selectors_validate_arity_and_names() -> TestResult {
     // Unknown axes are rejected by every selector.
     assert!(state.execute("range 0 1 axis=top").is_err());
     assert!(state.execute("fit axes=top").is_err());
-    assert!(state.execute("view axis=bottom mode=auto").is_err());
+    assert!(state.execute("range-mode axis=bottom mode=auto").is_err());
     // `axis=` is a single id, never a comma list.
     assert!(state.execute("zoom 2 axis=left,right").is_err());
     // A pan with `axis=` needs a `dy`.

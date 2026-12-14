@@ -122,25 +122,25 @@ Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_C
 
 ### Viewport & Navigation
 
-| Command | Alias | Syntax                               | Description                                                                     |
-| :------ | :---- | :----------------------------------- | :------------------------------------------------------------------------------ |
-| `range` | `r`   | `range <min> <max> [axis=<id>]`      | Set the visible range of one axis explicitly.                                   |
-| `zoom`  | `z`   | `zoom <factor> [axis=<id>]`          | Zoom the selected axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
-| `pan`   | `p`   | `pan <dx> [dy] [axis=<id>]`          | Shift the viewport by logical delta `dx` (and optional `dy`).                   |
-| `fit`   | —     | `fit [axes=<id>[,<id>...]]`          | Auto-fit the selected axes to the visible series as drawn.                      |
-| `view`  | —     | `view axis=<id> mode=<auto\|manual>` | Switch one axis between an automatic and a manual range.                        |
+| Command  | Alias | Syntax                               | Description                                                                     |
+| :------- | :---- | :----------------------------------- | :------------------------------------------------------------------------------ |
+| `range`  | `r`   | `range <min> <max> [axis=<id>]`      | Set the visible range of one axis explicitly.                                   |
+| `zoom`   | `z`   | `zoom <factor> [axis=<id>]`          | Zoom the selected axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
+| `pan`    | `p`   | `pan <dx> [dy] [axis=<id>]`          | Shift the viewport by logical delta `dx` (and optional `dy`).                   |
+| `fit`    | —     | `fit [axes=<id>[,<id>...]]`          | Auto-fit the selected axes to the visible series as drawn.                      |
+| `range-mode` | — | `range-mode axis=<id> mode=<auto\|manual>` | Switch one axis between an automatic and a manual range.                  |
 
-**Options — `range`, `zoom`, `pan`, `fit`, `view`**
+**Options — `range`, `zoom`, `pan`, `fit`, `range-mode`**
 
 | Option | Values                                                 | Default                                     | Meaning                           |
 | :----- | :----------------------------------------------------- | :------------------------------------------ | :-------------------------------- |
 | `axis` | `x`, `left`, `right`                                   | `x` for `range`/`zoom`; `right` for Y `pan` | Single axis the value applies to. |
 | `axes` | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`                                       | Axes fitted by `fit`.             |
-| `mode` | `auto`, `manual`                                       | —                                           | Range mode set by `view`.         |
+| `mode` | `auto`, `manual`                                       | —                                           | Range mode set by `range-mode`.   |
 
 `axis=` takes exactly one id and `axes=` takes a comma-separated list; a command accepts one or the other, never both. For `pan`, `dx` always moves X while `dy` moves the right value axis unless `axis=left` selects the left one; `axis=x` with `dy`, and any `axis=` without `dy`, are rejected.
 
-`fit` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, and stacked `bars`/`area` use the running sums. Every selected axis returns to its automatic range, so each value axis fits the series assigned to it. `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X. `view` switches one axis between `auto` and `manual` without moving its current visible range. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins a value axis until a `fit` that includes it.
+`fit` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, and stacked `bars`/`area` use the running sums. Every selected axis returns to its automatic range, so each value axis fits the series assigned to it. `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X. `range-mode` switches one axis between `auto` and `manual` without moving its current visible range. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins a value axis until a `fit` that includes it.
 
 On a timestamp X axis, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`); quote a value that contains a space. `pan` on X also accepts a duration made of `s`, `m`, `h`, `d` or `w` segments (`30m`, `1d5h32m`, `-2h30m`); a bare number stays Unix seconds. Y values are always plain numbers; a duration token on a numeric X axis is rejected with `expected a number`.
 
@@ -161,8 +161,8 @@ pan -2h30m
 pan 2 axis=left
 fit
 fit axes=left,right
-view axis=right mode=manual
-view axis=x mode=auto
+range-mode axis=right mode=manual
+range-mode axis=x mode=auto
 ```
 
 ### Logical Annotations
@@ -285,7 +285,7 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 - `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay on the main pane; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection.
 - `chart` accepts the chart-level `axis`/`axis-line`/`grid`/`volume` keys and the series-level `mark`/`color`/`fill-alpha`/`base`/`visible` keys, scoped by `axes=`/`series=`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `base` applies to close `area`/`bars`; `visible=false` hides the drawn mark without dropping the data. Volume stays drawn across mark switches; `volume=false` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
 - `line-width`, `line-style`, `step`, `y-axis`, `log`, `stack` and `band` are not supported on OHLC datasets and return `not applicable to OHLC datasets`; the command is rejected before any state changes.
-- The market chart has only the right value axis. `range`, `zoom`, `pan` and `view` work on `axis=x` and `axis=right`; `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`/`axes=y` by fitting the right axis, while an explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis.
+- The market chart has only the right value axis. `range`, `zoom`, `pan` and `range-mode` work on `axis=x` and `axis=right`; `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`/`axes=y` by fitting the right axis, while an explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis.
 - Cursor/crosshair modes are the separate pre-release task; the snapping crosshair is not part of this parity slice.
 
 X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working. A deferred Chart capability is an explicit limitation here, never a silent no-op.
@@ -413,7 +413,7 @@ Axes are first-class targets, but the verb stays short. Two selectors encode int
 
 | Selector              | Arity       | Used by        | Meaning                                             |
 | :-------------------- | :---------- | :------------- | :-------------------------------------------------- |
-| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `view`, `vline`, `hline`, `zone` | The single axis the value or coordinate belongs to. |
+| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `range-mode`, `vline`, `hline`, `zone` | The single axis the value or coordinate belongs to. |
 | `axes=<id>[,<id>...]` | one or more | `chart`, `fit` | Apply the same setting to every listed axis.        |
 
 Rules:
@@ -432,12 +432,12 @@ hline 1.25 axis=left
 vline 42 axis=x
 ```
 
-### 7.2 View commands
+### 7.2 Range and mode commands
 
 - `fit [axes=...]` auto-fits the selected axes (default: all). It never asks for confirmation.
 - `range`, `zoom` and `pan` set the targeted axis to manual. `pan` by X never changes a Y mode.
-- `view axis=<id> mode=auto|manual` switches one axis explicitly without changing its current range. Switching to manual keeps the current visible range; switching to auto hands the axis back to the data.
-- View modes are per axis and persisted with the viewport in sessions.
+- `range-mode axis=<id> mode=auto|manual` switches one axis explicitly without changing its current range. Switching to manual keeps the current visible range; switching to auto hands the axis back to the data.
+- Range modes are per axis and persisted with the viewport in sessions.
 - `auto` currently means the vendor `AxisRange::Auto` over all visible data. Fitting Y to only the data inside the current X viewport is a separate future mode (`auto-window`, see [ROADMAP.md](../ROADMAP.md)).
 
 ### 7.3 Destructive commands and `reset`

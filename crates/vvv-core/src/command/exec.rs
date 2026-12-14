@@ -83,7 +83,7 @@ impl CoreState {
             "zoom" => self.command_zoom(command),
             "pan" => self.command_pan(command),
             "fit" => self.command_fit(command),
-            "view" => self.command_view(command),
+            "range-mode" => self.command_range_mode(command),
             "vline" => self.command_vline(command),
             "hline" => self.command_hline(command),
             "zone" => self.command_zone(command),
