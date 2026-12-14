@@ -15,7 +15,7 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 - `crates/vvv-ui` — `egui`/`eframe` shell and progressive panels.
 - `crates/vvv-app` — binary entry point: CLI command surface, headless execution, GUI launcher (same operations for CLI, GUI, and future MCP).
 - `vendor/ferrochart/` — isolated upstream slice: `ferrochart-core`, `-text`, `-render-cpu`, `-render-wgpu`, `-plot`. Keep `VENDOR.md` current; new domain-agnostic features and high-level chart logic go to `vvv-chart`.
-- `docs/` — `spec.md`, `architecture.md`, `commands.md`, `command-bar-ui.md`, `tasks/` (atomic checklists; `ROADMAP.md` is the status source), plus RU research notes (`*.ru.md`).
+- `docs/` — `spec.md`, `architecture.md`, `terminology.md`, `commands.md`, `command-bar-ui.md`, `tasks/` (atomic checklists; `ROADMAP.md` is the status source), plus RU research notes (`*.ru.md`).
 - `scripts/` — developer helpers (`gui-sway-screenshot.sh`, `check-file-sizes.sh`); first-party shell.
 - Root: `LICENSE` (Apache-2.0), `NOTICE` (upstream attributions), `REUSE.toml` (SPDX rules), `clippy.toml`.
 
@@ -36,7 +36,8 @@ If Cargo/rustc reports corrupted build metadata (`stream did not contain valid U
 
 Hard rules (traps) — prefer these over reinventing layer boundaries. The full architecture map and rationale live in [docs/architecture.md](docs/architecture.md); do not restate architecture here.
 
-- **`Plot` for generic axes, `Chart` for the market axis.** Use `ferrochart-plot` for continuous numeric/date X, X–Y, logarithmic and categorical charts; use `ferrochart-core::Chart` for time-indexed OHLC/volume, financial panes and drawing tools. Never emulate numeric X with `0..N-1`. Panes inside one `Chart` share its time scale; `SyncGroup` is only for syncing separate views.
+- **Use the canonical vocabulary.** A chart pane, a view, a tab, a UI panel and a session panel are different objects; the engines are Chart (OHLC) and Plot (generic). Read [docs/terminology.md](docs/terminology.md) before naming new types, commands or docs.
+- **`Plot` for generic axes, `Chart` for the market axis.** Use `ferrochart-plot` for continuous numeric/date X, X–Y, logarithmic and categorical charts; use `ferrochart-core::Chart` for time-indexed OHLC/volume, financial panes and drawing tools. Never emulate numeric X with `0..N-1`. Panes inside one `Chart` share its time scale; separate views synchronize through the core `ViewState` (vendor `SyncGroup` is time-only and does not cover value axes).
 - **One engine instance per renderer.** `ChartRenderer` holds one `PlotView` and one `ChartView`, creates each once, and switches on `Dataset::has_bars`; never recreate an engine per frame. The GPU backend caches layers by frame revisions, so invalidate that cache when the active engine changes. The same reuse rule applies to `Plot` LOD/hit-test state.
 - **Set data once, change only the viewport.** Convert core columns on a dataset revision; navigation uses `Plot::set_view` / `handle_input` or `Chart::time_scale` / `price_scale`. No per-frame data conversion on the pan/zoom path.
 - **Input belongs to the engine.** `vvv-ui` maps `egui` events to `InputEvent`, passes them to the active engine, and applies `InputResult::cursor`. Pan/zoom/axis-scaling/hit-testing math stays in the engine.

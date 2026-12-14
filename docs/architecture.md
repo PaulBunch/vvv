@@ -129,6 +129,7 @@ A thin wrapper over the same set of core/CLI operations, not separate business l
 ## Related Documents
 
 - [spec.md](spec.md) — requirements and axis model
+- [terminology.md](terminology.md) — canonical pane/view/tab and engine vocabulary
 - [ferrochart-audit.ru.md](ferrochart-audit.ru.md) — upstream crate audit and UI host decision (RU)
 - [tech-choice.ru.md](tech-choice.ru.md) — chart layer choice and boundaries (RU)
 - [../ROADMAP.md](../ROADMAP.md) — stages
