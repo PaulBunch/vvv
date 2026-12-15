@@ -115,17 +115,17 @@ Depends on: 3.9 (shared semantics for percent/indexed normalization).
 
 Acceptance: a generic view's value axis switches between absolute, percent and indexed modes through the unified command surface, compares series from different magnitudes, and reports the state in `status`.
 
-## 3.11 Series from multiple datasets in one view
+## 3.11 Series from different datasets in one graphical view
 
 Depends on: 2.3, 2.12, 3.7, 3.8; coordinates with 3.4 (data composition) instead of depending on it.
 
-Goal: one view can display series that come from different datasets, preserving `file → dataset → series` provenance.
+Goal: one graphical view can display series that come from different datasets, preserving `file → dataset → series` provenance.
 
 - Keep `Dataset` as the parsed source; a view holds resolved series where each series remembers its owning dataset (path, parsing profile/provenance), not only a column index in one table.
 - Support series from several datasets in one view for both view types: generic (`Plot`) and market/OHLC (`Chart`), subject to axis compatibility (shared X domain and compatible `AxisKind`; reject incompatible mixes clearly).
 - Do not overload data composition (3.4): composition concatenates files into one logical series with provenance; this task composes independently loaded datasets/series in one view. Coordinate with per-series X (3.7) so each series keeps its own X column when configured; shared X stays the fast path.
-- For OHLC views, build on multiple price series from one table (3.8) and the documented union/time-axis policy; a different dataset in a separate view remains allowed.
-- Define view/dataset identity before the Stage 4 session model: 0.1.0 views share one dataset; this task introduces multi-dataset views and records how status/session/save and file rebind refer to each dataset.
+- For OHLC views, build on multiple price series from one table (3.8) and the documented union/time-axis policy; series from another dataset in a separate view remain allowed.
+- Define view/dataset identity before the Stage 4 session model: 0.1.0 graphical views share one dataset; this task introduces graphical views whose series come from multiple datasets and records how status/session/save and file rebind refer to each dataset.
 - Reference binjr source binding/multi-file provenance in [docs/binjr-research.ru.md](../binjr-research.ru.md); record what is reused and what is rejected.
 - Tests: series from two datasets in one generic view; OHLC series from two datasets in one OHLC view (or a documented limitation if the vendor time-axis policy blocks it); provenance preserved in `status`; incompatible axes rejected before changing state; hiding/removing a series leaves its dataset usable.
 
@@ -197,10 +197,11 @@ Depends on: 2.3.
 
 Acceptance: a chart image can be exported from the CLI and the GUI with the same command.
 
-## 3.18 Screenshot overlay
+## 3.18 Screenshot overlay (annotation)
 
 Depends on: 2.3, 2.5.
 
+- Classification: a **view-level logical annotation/overlay**, not a series property and not owned by a series; it belongs to the view's annotation model and z-order, is anchored in logical coordinates, and persists in the session like other annotations.
 - Add an image underlay with calibration: place two reference points on the image and map them to two logical axis points; scale/rotate as needed (rotation optional if calibration is axis-aligned).
 - Anchor in logical coordinates; survive pan/zoom/resize. The engine has no image draw command, so implement the layer in `vvv-chart` or compose it in `egui`; use `Plot::value_to_px`/`px_to_value`.
 - Keep opacity and visibility controls; persist the image reference and calibration in the session.

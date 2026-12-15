@@ -288,6 +288,8 @@ Depends on: 2.8.
 - Treat the hierarchy approved here as the baseline: if the Zed research in 2.10 shows that the vocabulary or focus scope needs refinement, 2.10 records that change and synchronizes [docs/terminology.md](../terminology.md), [docs/terminology.ru.md](../terminology.ru.md) and [docs/session-model.ru.md](../session-model.ru.md) in that same task.
 - No production code in this task; terminology documents only.
 
+Check (2026-12-15): updated `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md` with the approved `Session → Session panel → Tab group → Tab → View → Chart pane` hierarchy, split layout, one-tab/one-view (binjr-style multi-view tabs deferred), view-type independence from dataset, view kinds and synchronization table, and the series model; `docs/session-model.ru.md` hierarchy diagram and definitions now match the canon, with open questions preserved and extended; `ROADMAP.md` marks 2.9 done. No production code, tests, vendor files or commits changed.
+
 Acceptance: the canonical and Russian terminology documents agree on the hierarchy, one-tab/one-view, view-type independence, view kinds and their synchronization behavior, and the series definition; the ASCII diagram and open questions are present; no code changed.
 
 ## 2.10 Focus model and interaction targets approval

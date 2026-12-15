@@ -206,7 +206,7 @@ timelineDisplayMode, durationUnit
 
 ### 4.2 Что берём в vvv
 
-- **Двухуровневая модель: `sources` (данные + профиль) отдельно от `views` (график + выбор серий + представление).** Это напрямую отображается на `docs/session-model.ru.md` (Session → Panels → Tabs → Chart/Table view → datasets/series/annotations) и на `docs/spec.md`.
+- **Двухуровневая модель: `sources` (данные + профиль) отдельно от `views` (график + выбор серий + представление).** Это напрямую отображается на `docs/session-model.ru.md` (Session → Session panel → Tab group → Tab → View: серии/аннотации; датасеты — источники серий) и на `docs/spec.md`.
 - **`schema_version` + tolerant-чтение + явные дефолты** для отсутствующих полей (вместо XSLT — версионированный JSON).
 - **Вложение профиля в описание источника** для воспроизводимости: при открытии сессии датасет парсится тем же профилем, что при сохранении.
 - **Серию описывает маленький объект** `{ name, selected, color, binding }` — переносим в vvv как «серия на графике» (`TimeSeriesInfo` → будущий `vvv-core` тип серии-на-графике).
