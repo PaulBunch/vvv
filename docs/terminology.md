@@ -263,8 +263,8 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 | `open`                        | Load a source table into a dataset                      | dataset                   | Not a view.                                      |
 | `save`, `load-session`        | Save/restore the session                                | session                   | Not a dataset file.                              |
 | `range`, `zoom`, `pan`, `fit` | Axis ranges and fitting                                 | axis range, `ViewState`   | Apply to the target axis.                        |
-| `range-mode`                  | Per-axis automatic/manual range mode | axis range mode   | Renamed from `view` before 0.1.0 to free `views` and avoid the view entity. |
-| `views` (2.12)                | Window layout of views (`single`, `side`, `stack`)      | view                      | Not a chart pane.                                |
+| `range-mode`                  | Per-axis automatic/manual range mode | axis range mode   | To be removed before 0.1.0: `fit` returns to auto/refit, `pin` freezes the current manual range. |
+| `layout` (2.12)               | Layout of views (`single`, `side`, `stack`); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
 | `chart`                       | Presentation of the active chart surface (both engines) | presentation, chart style | The lowercase command is not the `Chart` engine. |
 | `chart volume=pane`           | Volume placement inside an OHLC view                    | chart pane                | Not a view.                                      |
 | `table`                       | The data-table UI panel                                 | UI panel                  | Not a chart pane.                                |

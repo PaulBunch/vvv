@@ -189,13 +189,14 @@ Acceptance: the viewport stays within configured bounds while pan/zoom stays fre
 
 Depends on: 2.3.
 
-- Add `screenshot <path> [target=chart|window]` to the unified command surface; default to `chart`.
-- `chart` captures the active chart area only (offscreen render, independent of tabs/panels); `window` captures the composed egui viewport later.
-- Core produces a capture request; `vvv-app`/`vvv-ui` execute it. CLI and GUI share the request, no separate business logic.
+- Add `screenshot <path> [view=<id>[,<id>...]] [window=true] [format=...]` to the unified command surface; no `target=` key.
+- `view=` selects one or more views by the flat view selector (multi-target); each listed view produces one image file, not a combined image. With no `view=` and no `window=true`, capture the focused view. Document the multi-view output naming rule (for example a `-view-<id>` suffix before the extension; a single view uses the given path).
+- `window=true` captures the whole application window in its current state (composed egui viewport); it cannot be combined with `view=`. Screenshot capture is primarily for MCP and automation, and can also serve user-facing view export to image formats (png first; jpg/svg via the documented `format=` option later).
+- Core produces capture requests; `vvv-app`/`vvv-ui` execute them. CLI, GUI and MCP share the request, no separate business logic.
 - Use a real PNG encoder; do not copy the uncompressed writer from the upstream example.
-- Tests: chart-only PNG dimensions/content, headless CLI export, window-capture request path, missing path errors.
+- Tests: single-view PNG dimensions/content, list `view=2,4` produces one file per view, headless CLI export, window-capture request path, `view=` + `window=true` rejected, unknown view id rejected before capture, missing path errors.
 
-Acceptance: a chart image can be exported from the CLI and the GUI with the same command.
+Acceptance: one or more views, or the whole application window, can be captured from the CLI, GUI and future MCP with the same command.
 
 ## 3.18 Screenshot overlay (annotation)
 

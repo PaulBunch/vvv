@@ -146,8 +146,8 @@ Session
 | `open`                        | Загрузка таблицы в dataset                     | dataset                   | Не view.                                                    |
 | `save`, `load-session`        | Сохранение/загрузка сессии                     | session                   | Не файл датасета.                                           |
 | `range`, `zoom`, `pan`, `fit` | Диапазоны и fit осей                           | axis range, ViewState     | Применяются к выбранной оси.                                |
-| `range-mode`                  | Авто/ручной режим диапазона оси                | axis range mode           | Переименована из `view` до 0.1.0, чтобы освободить `views`. |
-| `views` (2.12)                | Раскладка видов: `single`/`side`/`stack`       | view                      | Не chart pane.                                              |
+| `range-mode`                  | Авто/ручной режим диапазона оси                | axis range mode           | Будет удалена до 0.1.0: `fit` возвращает автоматический режим и пересчёт, `pin` фиксирует текущий ручной диапазон. |
+| `layout` (2.12)               | Раскладка видов (`single`/`side`/`stack`); с 4.15 адресная раскладка tab groups | view, tab group | Названа `layout` сразу, чтобы не переименовывать при появлении вкладок; не chart pane. |
 | `chart`                       | Presentation активной поверхности (оба движка) | presentation, chart style | Команда с маленькой буквы — не движок `Chart`.              |
 | `chart volume=pane`           | Размещение объёма в OHLC                       | chart pane                | Не view.                                                    |
 | `table`                       | UI panel таблицы данных                        | UI panel                  | Не chart pane.                                              |

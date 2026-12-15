@@ -417,23 +417,24 @@ These decisions are implemented in the catalog above: `fit` replaced the old aut
 
 Axes are first-class targets, but the verb stays short. Two selectors encode intent and arity:
 
-| Selector              | Arity       | Used by        | Meaning                                             |
-| :-------------------- | :---------- | :------------- | :-------------------------------------------------- |
-| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `range-mode`, `vline`, `hline`, `zone` | The single axis the value or coordinate belongs to. |
-| `axes=<id>[,<id>...]` | one or more | `chart`, `fit` | Apply the same setting to every listed axis.        |
+| Selector              | Arity       | Used by        | Meaning                                      |
+| :-------------------- | :---------- | :------------- | :------------------------------------------- |
+| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `range-mode`, `vline`, `hline`, `zone` | The single concrete side axis (`bottom`, `top`, `left`, `right`), or a group `x`/`y` that resolves to exactly one existing axis. |
+| `axes=<id>[,<id>...]` | one or more | `chart`, `fit` | Apply the same setting to every listed axis. |
 
 Rules:
 
 - A command accepts either `axis=` or `axes=`, never both.
 - `axis=` rejects a comma list; `axes=` accepts a comma-separated list.
 - `chart` keeps `axes=`; `fit` uses `axes=`; single-value view and annotation commands use `axis=`.
-- Defaults preserve current behavior: X commands target the bottom X axis, Y commands target the right Y axis.
-- Axis identifiers start with `x`, `left`, `right`; future axes extend the same namespace (`top`, `left2`, …).
+- Defaults: horizontal commands use `x` (the single horizontal axis wherever it is placed); Y commands default to `right`.
+- Axis identifiers are symmetric for X and Y: concrete sides `bottom`, `top`, `left`, `right`; groups `x` = `bottom` + `top`, `y` = `left` + `right`, and `all` = every existing axis. There are at most four axes per view/chart pane, one per side; numbered side axes such as `left2`, `right2`, `top2` are not planned. `bottom` and `top` are placement sides, not a "main" axis: the single logical X axis may sit at either side and is addressed by `x` regardless of placement. Different series units are handled by a linear transform or percentage/indexed normalization, not by extra axes. In `axis=`, a group token is accepted only when it resolves to one existing axis; otherwise use a concrete side or `axes=`.
 
 ```text
 chart axes=x,right grid=false
 fit axes=left,right
 range 0 10 axis=right
+range 0 10 axis=bottom
 hline 1.25 axis=left
 vline 42 axis=x
 ```
