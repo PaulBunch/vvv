@@ -55,7 +55,7 @@ MCP Adapter (Stage 5) ──────────────────┘
 
 **Booleans and lists.** Booleans accept `true`/`false` plus the synonyms `open` already uses (`1`/`0`, `yes`/`no`); lists such as column names stay comma-separated inside one value (`y=open,high,low`).
 
-**Multi-target.** Selectors that accept a comma-separated list (`axes=` and `series=` today; future selectors such as `view=`, `tab=`, `group=` and `panel=` follow the same rule) apply the same `key=value` options to every listed target. `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`:
+**Multi-target.** Selectors that accept a comma-separated list (`axes=` and `series=` today; future selectors such as `view=`, `group=` and `panel=` follow the same rule) apply the same `key=value` options to every listed target. `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`:
 
 - every listed target receives the same values; different values for different targets require separate commands (`chart series=1 mark=bars; chart series=2 mark=line`), not separate blocks in one line;
 - a list has no `all` shorthand beyond a selector's own documented values (for example, `axes=all` is an axis selector token, not a list wildcard);

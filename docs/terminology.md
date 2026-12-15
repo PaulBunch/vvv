@@ -4,7 +4,7 @@ Canonical vocabulary for code, docs, commands, issues and agent sessions. If an 
 
 Status: hierarchy, one-tab/one-view, view-type independence, view kinds and the series model were approved in task 2.9 (2026-12-15).
 
-Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.md](commands.md) · [terminology.ru.md](terminology.ru.md) (RU quick reference, non-normative) · [session-model.ru.md](session-model.ru.md) (RU, Stage 4 draft) · [tasks/stage-3.md](tasks/stage-3.md) §3.6, §3.8–3.9.
+Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.md](commands.md) · [terminology.ru.md](terminology.ru.md) (RU quick reference, non-normative) · [session-model.ru.md](session-model.ru.md) (RU, Stage 4 draft) · [focus-model.ru.md](focus-model.ru.md) (RU, approved focus model) · [tasks/stage-3.md](tasks/stage-3.md) §3.6, §3.8–3.9.
 
 ## 1. Core nouns
 
@@ -34,8 +34,8 @@ Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.m
 | **Chart series table view**| A table view showing the series of a chart. It may synchronize with that chart.                             | Stage 4 draft                     | An OHLC/generic view or a UI panel.     |
 | **Chart pane**             | A horizontal strip inside one OHLC view (one Chart engine). Panes share the chart's time scale; each has its own right price scale. Generic and table views have no panes. | Vendor `PaneId` | A view, a tab, a UI panel. |
 | **UI panel**               | Any docked `egui` panel or window chrome: data table, settings, command/status bar.                         | `vvv-ui` panels                   | A chart pane or a session panel.        |
-| **Session panel**          | Stage 4 **UI panel** and primary visualization container; hosts one or more tab groups; one by default. A specialization of UI panel, not a separate kind of object. | Draft in [session-model.ru.md](session-model.ru.md) | A chart pane or a UI panel in general. |
-| **Tab group**              | A strip of tabs plus one active tab inside a session panel. Groups are arranged horizontally or vertically as a split layout; one group by default. | Stage 4 layout | A chart pane or a standalone object. |
+| **Session panel**          | Stage 4 **UI panel** and central primary visualization container; hosts the split layout of tab groups; one by default. A specialization of UI panel, not a separate kind of object. | Draft in [session-model.ru.md](session-model.ru.md) | A chart pane or a UI panel in general. |
+| **Tab group**              | A leaf container inside a session panel's split layout: a strip of tabs plus one active tab. Tab groups are siblings and are not nested inside each other; groups are arranged horizontally/vertically as a split layout; one group by default. | Stage 4 layout | A chart pane, a nested tab group, or a standalone object. |
 | **Tab**                    | Selectable tab inside one tab group; shows exactly one View. A future multi-view tab (view layout inside a tab) is reserved, not in the current model. | Draft in [session-model.ru.md](session-model.ru.md) | A view or a chart pane. |
 | **Session**                | Saved application state: theme, settings, layout, datasets, views, annotations.                             | `vvv_core::session` (early form)  | A dataset or a view.                    |
 | **Renderer**               | The unit that owns a backend and its engine views. Currently one per window; 2.12 moves to one per view.    | `vvv_chart::ChartRenderer`        | A view or an engine.                    |
@@ -97,6 +97,17 @@ Table views do not wrap an engine; they are first-party `egui` surfaces inside a
 
 **Why this matters:** "panel" alone is ambiguous across three different objects. Say **chart pane**, **UI panel** or **session panel**, never bare "panel"; for tab arrangement say **tab group** or **split layout**.
 
+### Focus and addressing terms
+
+| Term                  | Meaning                                                                                                                                                                                                                                                              | Not to be confused with             |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------- |
+| **Focus path**        | The single active branch `Session panel → Tab group → Tab → View → [Chart pane]`, stored in core/session state; the default target for commands without selectors and the structural focus shown in the status/command bar.                                          | Keyboard focus; a UI widget handle. |
+| **Keyboard focus**    | Transient ownership of keyboard input (chart canvas, table, command bar, picker/search field). It may move to a modal or command bar without changing the focus path.                                                                                                | The focus path.                     |
+| **Focus coordinates** | The compact `key=value` display of the focus path (`panel=`, `group=`, `view=`, optional `pane=`); derived targets (`dataset`, `series`, `axis`) are resolved inside the focused view, not focus levels. | Command path syntax. |
+| **View id**           | A stable session-scoped numeric identifier assigned when a View is created (`1`, `2`, ...), persisted in the session, unaffected by reorder/move and never reused within the session. The View id is the value of the single `view=` selector. The display title is separate and may duplicate; no separate tab-level or generic target key is introduced. | Tab order/index; a file name; alternate addressing keys. |
+
+Focus is an explicit visible target with one authoritative path per session; a container remembers its active child so returning restores it. Hover and wheel scrolling never change the focus path. See [focus-model.ru.md](focus-model.ru.md) for the approved transitions, fallback, persistence and Zed findings.
+
 ## 4. Why a pane is not a view
 
 A pane and a view are different because they belong to different levels of the model:
@@ -105,7 +116,7 @@ A pane and a view are different because they belong to different levels of the m
 - **Structural time sharing vs explicit synchronization.** Panes share the chart's single time scale by construction. Graphical views have independent viewports and must be synchronized explicitly through the core `ViewState`.
 - **Series context.** A pane can only host series of its own chart (price, volume, future indicators). A graphical view shows resolved series; each series remembers its source dataset, and future series from different datasets may share a graphical view (3.11).
 - **Layout ownership.** Pane heights and separators belong to the engine; a view rectangle belongs to its tab (in 0.1.0, before tabs, the window layout `single`/`side`/`stack` arranges views directly).
-- **Identity.** A pane has no session identity of its own. A view is the unit that will own a dataset, viewport and annotations in the session hierarchy; a tab owns only the view it displays.
+- **Identity.** A pane has no session identity of its own. A view is the unit that owns series references, viewport and annotations in the session hierarchy; a tab owns only the view it displays.
 - **Drawing and undo.** Chart panes participate in the chart's drawing and undo context. Core annotations are a first-party overlay; they do not turn a pane into a view.
 - **UI level vs engine level.** UI panels, session panels and tab groups arrange window chrome; a split layout arranges tab groups. Chart panes arrange one engine's internal plot area. They look similar on screen but belong to different layers.
 
@@ -276,3 +287,4 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 - Distinguish **primary**, **close projection**, **linked volume** and **derived** content. Do not call an indicator or a count a primary series.
 - **Synchronized views** means separate engine instances. Panes are structurally time-aligned, not synchronized.
 - **Engine** is the vendored `Chart`/`Plot`; **view** is the first-party `ChartView`/`PlotView`; **renderer** is `ChartRenderer` and its backend.
+- **Focus** means the structural **focus path** unless explicitly qualified as **keyboard focus**; say **focus coordinates** for its displayed `key=value` form.

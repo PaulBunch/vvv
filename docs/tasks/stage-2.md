@@ -298,16 +298,18 @@ Goal: after the approved hierarchy (2.9), define focus as an explicit, visible t
 
 Depends on: 2.8, 2.9.
 
-- Define where focus lives in `Session → Session panel → Tab group → Tab → View → Chart pane`: whether focus is session-wide or tracked per session panel/tab group, how the active session panel, tab group, tab and view are selected, and what happens to focus in a split layout.
+- Define where focus lives in `Session → Session panel → Tab group → Tab → View → Chart pane`: a single session-level focus path with remembered active child per container; how the active session panel, tab group, tab, view and chart pane are selected, and what happens to focus in a split layout.
 - Define focus as the default command target and the coordinates derived from it: the active view and the addresses a command may need (`panel`, `group`, `tab`, `view`, `dataset`, `series`, `pane`, `axis`); record how implicit default focus relates to explicit flat selectors (the selector syntax itself stays in 2.11).
 - Define focus transitions: user activation (tab, click, split/close, picker or command), command-driven focus changes, and fallback when the focused target is closed or replaced. Hover and scrolling must not change the persistent focus. Decide whether focus history/back-forward is needed in 0.1.0 or deferred.
-- Define stable tab identifiers/names for targeting an inactive tab (for example `tab=<id>`): how they are assigned, shown, scoped to a group/session and persisted, without path syntax.
+- Define stable numeric view identifiers/names for targeting an inactive view/tab (single `view=<id>` selector; no separate tab-level or generic target key is introduced): how they are assigned, shown on the tab chip/GUI, scoped to a session and persisted, without path syntax.
 - Define visual focus indication: compact focus coordinates in the status bar and, while the `:` command bar is open (it replaces the status line), on the right side of the command bar; if needed, in the Level-2 detail card only when it does not add noise. Specify a short readable format.
 - Research Zed (`tmp/zed-main/`, if needed `tmp/AGENTS-zed.md`) for its widget hierarchy and focus/panel/tab/pane model; write a short Russian note (for example `docs/zed-research.ru.md` or a section in `docs/focus-model.ru.md`), and revisit the focus/window/target open questions in `docs/helix-research.ru.md`.
 - A working draft is already started in [docs/focus-model.ru.md](../focus-model.ru.md); extend it with the Zed research, resolve the open questions, make the decisions and approve the focus model.
-- Result: complete and approve the Russian focus model in `docs/focus-model.ru.md`, covering scope, transitions, addressing coordinates, tab ids, visual indication, rejected ideas and open questions; if the vocabulary changes, synchronize `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md`. No production code.
+- Result: complete and approve the Russian focus model in `docs/focus-model.ru.md`, covering scope, transitions, addressing coordinates, view ids, visual indication, rejected ideas and open questions; if the vocabulary changes, synchronize `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md`. No production code.
 
-Acceptance: the focus model document exists and covers placement/scope, transitions, implicit focus versus explicit targets, tab ids, visual indication, Zed findings, rejected ideas and open questions; the terminology/session-model links agree; no code changed.
+Check (2026-12-15): approved `docs/focus-model.ru.md` with the single session-level `Session panel → Tab group → Tab → View → [Chart pane]` focus path, separate transient keyboard focus, command targeting and activation rules, close/replace fallback, stable session-scoped numeric view ids shown in the GUI and addressed by `view=` (no separate tab-level or generic target key), status/command-bar focus coordinates and session persistence rules; full Zed technical research saved in `docs/zed-research.ru.md` with references and terminology crosswalk, while `focus-model.ru.md` keeps the semantic conclusions and rejected ideas; synchronized `docs/terminology.md`, `docs/terminology.ru.md`, `docs/session-model.ru.md`; `ROADMAP.md` marks 2.10 done. No production code, tests or vendor files changed.
+
+Acceptance: the focus model document exists and covers placement/scope, transitions, implicit focus versus explicit targets, view ids, visual indication, Zed findings, rejected ideas and open questions; the terminology/session-model links agree; no code changed.
 
 ## 2.11 Command model and addressing approval
 
@@ -316,8 +318,8 @@ Goal: prepare and review a Russian draft of the command focus/addressing model b
 Depends on: 2.8, 2.9, 2.10.
 
 - Prepare a Russian draft, for example `docs/commands-model.ru.md` (RU), covering:
-  - focus plus flat selectors: `view=`, `pane=`, `axis=`, `series=`, `dataset=`, and later `tab=`, `group=`, `panel=`;
-  - the **Multi-target** concept: list the current and future multi-target selectors (`axes=`, `series=`, later `view=`, `tab=`, `group=`, `panel=`), the rule that one command applies the same `key=value` to every listed target, atomic validation before any state change, no `all` shorthand unless explicitly documented, ordering and duplicates, and that different values for different targets require separate commands; compare with the Helix report;
+  - focus plus flat selectors: `view=`, `pane=`, `axis=`, `series=`, `dataset=`, and later `group=`, `panel=`; `view=` is the only view-level key (no alternate or generic target key is introduced);
+  - the **Multi-target** concept: list the current and future multi-target selectors (`axes=`, `series=`, later `view=`, `group=`, `panel=`), the rule that one command applies the same `key=value` to every listed target, atomic validation before any state change, no `all` shorthand unless explicitly documented, ordering and duplicates, and that different values for different targets require separate commands; compare with the Helix report;
   - how `series=` is resolved when several datasets are loaded in one view: when `dataset=` is required, and how names/indices scope to a dataset;
   - the rule separating global from targeted commands;
   - the decision on `range`/`mode=`/`fit`, including the duplication of `mode=auto` and `fit`;
