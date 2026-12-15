@@ -337,6 +337,8 @@ Goal: prepare and approve a Russian draft `docs/commands-model.ru.md` before cha
 - A migration table for current commands is only an internal working aid for 2.11.3, not a required published document; pre-0.1.0 allows free command changes.
 - No production code changes in this part.
 
+Check (2026-12-15): prepared official Russian draft `docs/commands-model.ru.md` covering the syntax canon; focus path, stable numeric `View id` and flat selectors (`view=`, `pane=`, `axis=`/`axes=`, `series=`, `dataset=`, reserved `group=`/`panel=`, no `tab=`/`target=` or path syntax); multi-target rules; `file → dataset → series` and dataset-scoped `series=` resolution for 3.11; global-vs-targeted classification incl. removal of `save`/`load-session` and `range-mode`; `range`/`fit`/`pin` and the distinction from 3.16 clamp; `open`/replace/new-view rules; headless/CLI/MCP rules; scalable `CommandSpec` metadata; comparison with Helix/Zed/focus-model/terminology, rejected ideas and open questions. Service migration table kept outside the official docs in `docs/commands-model-migration.ru.md`. `ROADMAP.md` marks 2.11.1 done while 2.11 remains open until 2.11.2–2.11.3. No production code, tests or vendor files changed.
+
 Acceptance: the Russian draft exists, covers focus/selectors/multi-target/global-vs-targeted/dataset-scoped series resolution/range-mode/fit/path syntax, compares with Helix, and lists open questions; command code is unchanged.
 
 ### 2.11.2 Focus core implementation
