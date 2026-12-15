@@ -311,28 +311,60 @@ Check (2026-12-15): approved `docs/focus-model.ru.md` with the single session-le
 
 Acceptance: the focus model document exists and covers placement/scope, transitions, implicit focus versus explicit targets, view ids, visual indication, Zed findings, rejected ideas and open questions; the terminology/session-model links agree; no code changed.
 
-## 2.11 Command model and addressing approval
+## 2.11 Command model, focus basics and command alignment
 
-Goal: prepare and review a Russian draft of the command focus/addressing model before changing any command code.
+Goal: approve a scalable command/addressing model, implement the focus/addressing core, and align the existing command surface with the approved model before multi-view work (2.12).
 
 Depends on: 2.8, 2.9, 2.10.
 
-- Prepare a Russian draft, for example `docs/commands-model.ru.md` (RU), covering:
-  - focus plus flat selectors: `view=`, `pane=`, `axis=`, `series=`, `dataset=`, and later `group=`, `panel=`; `view=` is the only view-level key (no alternate or generic target key is introduced);
+The task is sequenced in three parts: 2.11.1 draft/approval (documentation only), 2.11.2 focus core implementation, and 2.11.3 current command alignment.
+
+### 2.11.1 Command model and addressing draft approval
+
+Goal: prepare and approve a Russian draft `docs/commands-model.ru.md` before changing command code.
+
+- Prepare the Russian draft covering:
+  - focus plus flat selectors: `view=` (single view-level key; stable simple numeric view id), `pane=`, `axis=`, `axes=`, `series=`, `dataset=`, and later `group=`, `panel=`; no alternate or generic target key (`tab=`/`target=`) and no path syntax;
   - the **Multi-target** concept: list the current and future multi-target selectors (`axes=`, `series=`, later `view=`, `group=`, `panel=`), the rule that one command applies the same `key=value` to every listed target, atomic validation before any state change, no `all` shorthand unless explicitly documented, ordering and duplicates, and that different values for different targets require separate commands; compare with the Helix report;
   - how `series=` is resolved when several datasets are loaded in one view: when `dataset=` is required, and how names/indices scope to a dataset;
-  - the rule separating global from targeted commands;
-  - the decision on `range`/`mode=`/`fit`, including the duplication of `mode=auto` and `fit`;
-  - the fate of the current command `range-mode`;
+  - the rule separating global from targeted commands, and the classification of current/future commands;
+  - the decision on `range`/`mode=`/`fit`: `fit` is the explicit way to return an axis to automatic range and refit visible data; `range <min> <max>` sets an explicit manual range; freezing the current visible range is a separate useful operation (for example `range mode=manual` or a short command such as `pin`); `mode=auto` duplicates `fit` and should be removed/rejected with a hint to use `fit` (or kept only as an explicitly justified alias);
+  - the fate of the current command `range-mode` (likely removed after replacing its useful manual-pin behavior);
+  - the generic rules for `open`/replace/new view and their focus effects (coordinate with 2.12/2.14);
+  - headless/CLI/MCP focus/selector rules and scalable `CommandSpec` metadata for help/completion/availability/MCP schemas;
   - the deliberate absence of path syntax in 0.1.0.
-- Compare the draft with the Helix report (2.8), the approved hierarchy (2.9) and the focus model (2.10); record findings and open questions.
-- No production code changes until the model is approved.
+- Compare the draft with the Helix report (2.8), the approved hierarchy (2.9), the focus model (2.10) and Zed research; record findings and open questions.
+- A migration table for current commands is only an internal working aid for 2.11.3, not a required published document; pre-0.1.0 allows free command changes.
+- No production code changes in this part.
 
 Acceptance: the Russian draft exists, covers focus/selectors/multi-target/global-vs-targeted/dataset-scoped series resolution/range-mode/fit/path syntax, compares with Helix, and lists open questions; command code is unchanged.
 
+### 2.11.2 Focus core implementation
+
+Goal: implement the approved focus model basics in core/session state so 2.12 and later tasks rely on a real focus/addressing foundation.
+
+- Implement the single session-level focus path `Session panel → Tab group → Tab → View → [Chart pane]`, remembered active child per container, and separation from transient keyboard focus.
+- Implement stable simple numeric view ids (`1`, `2`, ...), assigned at view creation, persisted in the session, unaffected by reorder/move and not reused; resolve the single `view=<id>` selector in core/state, with target selection not changing focus unless activation.
+- Implement focus transitions and fallback, session save/restore validation, focus coordinates exposure for status/command bar, and modal/command-bar focus restore policy; hover and wheel scrolling do not change the focus path.
+- Tests: focus path transitions/fallback, hover/scroll no-op, view ids and `view=` resolution without focus mutation, persistence round-trip and missing-target fallback, displayed focus coordinates; `CARGO_INCREMENTAL=0 cargo test/check/clippy` green.
+
+Acceptance: the approved focus basics are implemented and tested in core/state, 2.12 can build on them, and existing behavior does not regress.
+
+### 2.11.3 Align current commands with the approved model
+
+Goal: bring the current command surface, catalog, parser, handlers, UI/CLI and docs into conformance with the approved command/focus model.
+
+- Apply the approved model decisions (flat selectors including `view=`, default focus target, global vs targeted commands, series/dataset resolution, `range`/`fit`/pin/mode and removal of `range-mode`, open/replace rules) across `vvv-core`, `vvv-ui`, `vvv-app`, `docs/commands.md`, tests and examples.
+- No accepted-but-ignored commands; breaking command changes are allowed before 0.1.0 without compatibility shims unless the approved model says otherwise. Any migration mapping stays a working service aid, not a required official document.
+- Tests: selectors/targeting, focus behavior, atomic validation, range/fit/pin behavior, CLI/UI command paths; keep `CARGO_INCREMENTAL=0 cargo check/test/clippy --workspace` and `cargo fmt --all -- --check` green.
+
+Acceptance: every current command conforms to the approved model and `docs/commands.md`, tests cover selectors/focus/range behavior, and workspace checks are green.
+
+Acceptance (whole 2.11): all three parts are complete and consistent; the model is approved, focus core is implemented, and the current command surface conforms to it.
+
 ## 2.12 Multiple series, panes, axes and synchronized views
 
-Depends on: 2.2, 2.3, 2.5, 2.6, 2.7.
+Depends on: 2.2, 2.3, 2.5, 2.6, 2.7, 2.11.
 
 Goal: more than one series/panel/view, with the two kinds of "panels" kept distinct.
 
@@ -346,6 +378,8 @@ Goal: more than one series/panel/view, with the two kinds of "panels" kept disti
 Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7 acceptance also applies.
 
 ## 2.13 Cursor/crosshair mode (pre-release)
+
+Depends on: 2.11.
 
 - Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
 - Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
