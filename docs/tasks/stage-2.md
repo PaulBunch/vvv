@@ -1,6 +1,6 @@
 # Stage 2 — atomic tasks
 
-Execution breakdown of the pre-0.1.0 tasks in [ROADMAP.md](../../ROADMAP.md), up to task 2.13. The 0.1.0 release gate and checklist live in [milestone-0.1.0.md](milestone-0.1.0.md); post-0.1.0 tasks live in [stage-3.md](stage-3.md). `ROADMAP.md` is the status source; this file is the working checklist.
+Execution breakdown of the pre-0.1.0 tasks in [ROADMAP.md](../../ROADMAP.md), up to task 2.14. The 0.1.0 release gate and checklist live in [milestone-0.1.0.md](milestone-0.1.0.md); post-0.1.0 tasks live in [stage-3.md](stage-3.md). `ROADMAP.md` is the status source; this file is the working checklist.
 
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task.
 
@@ -268,6 +268,8 @@ Depends on: none (research task; it can run alongside the remaining pre-release 
 - Compare with the current `vvv` command surface ([docs/commands.md](../commands.md)) and the draft session hierarchy ([docs/session-model.ru.md](../session-model.ru.md)); compare tab/panel models only where Helix has an equivalent, rather than looking for our exact `tab`/`pane` objects in Helix.
 - List conclusions and open questions; do not change code, tests, vendor files or existing behavioural decisions.
 
+Check (2026-12-15): `docs/helix-research.ru.md` created; covers commands/`:`-commands/palette/aliases/arguments/completion, buffers/windows/splits/focus/pickers/multiple views of one buffer, mapping onto `docs/commands.md` and `docs/session-model.ru.md`, findings, rejected ideas and open questions; no production code changed.
+
 Acceptance: the Russian report covers commands/`:`-commands/palette/aliases/arguments/completion, buffers, windows/splits, focus, pickers and multiple views of one buffer; it maps those patterns to our addressing rules and lists findings and open questions; no production code changed.
 
 ## 2.9 Terminology and hierarchy approval
@@ -283,6 +285,7 @@ Depends on: 2.8.
 - Clarify the definition of a **series**: Y column, OHLC group, X–Y pair, derived series — state which entities exist and how they map to `Dataset`/`Series`/view content.
 
 - Update [docs/terminology.md](../terminology.md), [docs/terminology.ru.md](../terminology.ru.md) and [docs/session-model.ru.md](../session-model.ru.md); include an ASCII hierarchy diagram and a list of open questions.
+- Treat the hierarchy approved here as the baseline: if the Zed research in 2.10 shows that the vocabulary or focus scope needs refinement, 2.10 records that change and synchronizes [docs/terminology.md](../terminology.md), [docs/terminology.ru.md](../terminology.ru.md) and [docs/session-model.ru.md](../session-model.ru.md) in that same task.
 - No production code in this task; terminology documents only.
 
 Acceptance: the canonical and Russian terminology documents agree on the hierarchy, one-tab/one-view, view-type independence, view kinds and their synchronization behavior, and the series definition; the ASCII diagram and open questions are present; no code changed.
@@ -299,7 +302,8 @@ Depends on: 2.8, 2.9.
 - Define stable tab identifiers/names for targeting an inactive tab (for example `tab=<id>`): how they are assigned, shown, scoped to a group/session and persisted, without path syntax.
 - Define visual focus indication: compact focus coordinates in the status bar and, while the `:` command bar is open (it replaces the status line), on the right side of the command bar; if needed, in the Level-2 detail card only when it does not add noise. Specify a short readable format.
 - Research Zed (`tmp/zed-main/`, if needed `tmp/AGENTS-zed.md`) for its widget hierarchy and focus/panel/tab/pane model; write a short Russian note (for example `docs/zed-research.ru.md` or a section in `docs/focus-model.ru.md`), and revisit the focus/window/target open questions in `docs/helix-research.ru.md`.
-- Result: a Russian draft of the focus model (for example `docs/focus-model.ru.md`) covering scope, transitions, addressing coordinates, tab ids, visual indication, rejected ideas and open questions; if the vocabulary changes, synchronize `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md`. No production code.
+- A working draft is already started in [docs/focus-model.ru.md](../focus-model.ru.md); extend it with the Zed research, resolve the open questions, make the decisions and approve the focus model.
+- Result: complete and approve the Russian focus model in `docs/focus-model.ru.md`, covering scope, transitions, addressing coordinates, tab ids, visual indication, rejected ideas and open questions; if the vocabulary changes, synchronize `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md`. No production code.
 
 Acceptance: the focus model document exists and covers placement/scope, transitions, implicit focus versus explicit targets, tab ids, visual indication, Zed findings, rejected ideas and open questions; the terminology/session-model links agree; no code changed.
 
@@ -348,6 +352,24 @@ Acceptance: chart-internal panes share X without sync plumbing, and at least two
 
 Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
 
+## 2.14 Simple picker for interactive target selection
+
+Goal: lower the entry barrier with a small reusable interactive chooser for files, datasets, series and views that drives the same command/core operations as the command surface; it is not a persistent dataset browser.
+
+Depends on: 2.10, 2.11; benefits from 2.12.
+
+- One reusable picker overlay: fuzzy filter, columns, preview where useful, keyboard navigation, Enter for the default action, Esc to cancel; the UI owns no domain state.
+- Categories:
+  - file/dataset to open, with an explicit choice of "replace current view / open in new view" following the 2.11 rules;
+  - series to add or show in the current view;
+  - current view to move focus to, using the coordinates/identifiers from 2.10;
+  - tabs only if they exist.
+- Every picker action maps to an existing command/core operation with explicit selectors and introduces no separate business rules; cancel changes nothing.
+- Out of scope: a persistent dataset/series tree and drag-and-drop (Stage 4, task 4.16).
+- Tests: filter/navigation/preview; action equivalence to the command surface; focus/selection updates; cancel leaves state unchanged; large lists stay responsive.
+
+Acceptance: from the GUI, a user can open a file, choose a dataset/series and switch the focused view without typing selectors, and every action has an equivalent command path.
+
 ## Milestone 0.1.0
 
-The release gate after tasks 2.1–2.13 (including the research/approval tasks 2.8–2.11, 2.7 parity, 2.12 series/panes/sync and 2.13 crosshair mode) and the release checklist are maintained in [milestone-0.1.0.md](milestone-0.1.0.md). Post-0.1.0 tasks live in [stage-3.md](stage-3.md).
+The release gate after tasks 2.1–2.14 (including the research/approval tasks 2.8–2.11, 2.7 parity, 2.12 series/panes/sync, 2.13 crosshair mode and 2.14 simple picker) and the release checklist are maintained in [milestone-0.1.0.md](milestone-0.1.0.md). Post-0.1.0 tasks live in [stage-3.md](stage-3.md).

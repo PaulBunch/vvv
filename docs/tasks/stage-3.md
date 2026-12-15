@@ -242,7 +242,7 @@ Plan only: no counts or histogram view is implemented now. `mark=histogram` was 
 **Sequencing**
 
 1. **Now (done 2026-12-12):** `mark=histogram`, the `bins=` key, `Presentation.bins` and `vvv-chart::derived` are removed; no histogram feature is promised in 0.1.0.
-2. **After 0.1.0 — counts v1 on shared X (3.13).** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface), 2.7 (Chart/Plot parity) and 2.12 (multi-series axes/views). Resolved sequencing: the 0.1.0 gate stays at 2.1–2.13, so counts starts after the release.
+2. **After 0.1.0 — counts v1 on shared X (3.13).** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface), 2.7 (Chart/Plot parity) and 2.12 (multi-series axes/views). Resolved sequencing: the 0.1.0 gate stays at 2.1–2.14, so counts starts after the release.
 3. **With/after per-series X (3.7) — counts per X source (3.14).** Allow several counts layers for different X columns on one plot only when their `AxisKind` is compatible and the columns are deliberately overlaid on one domain; mixing timestamp and numeric X stays rejected. Depends on: counts v1 (3.13) and 3.7.
 4. **After 0.1.0 — distribution view (3.15).** `histogram <column> [bins=<n>]` as a separate generic/`Plot` view (X = values, Y = counts) without touching the source XY/OHLC view; it can open over an OHLC dataset as a generic/Plot view. Depends on: the binning from 3.13/3.14 and separate views from 2.12; automatic binning strategy follows in Stage 4 task 4.7.
 

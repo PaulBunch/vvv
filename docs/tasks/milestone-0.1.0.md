@@ -2,7 +2,7 @@
 
 Release gate split out of [stage-2.md](stage-2.md); status source: [ROADMAP.md](../../ROADMAP.md). Post-0.1.0 tasks: [stage-3.md](stage-3.md).
 
-Cut the first public release after tasks 2.1–2.13 are accepted (including the research/approval tasks 2.8–2.11, 2.7 Chart/Plot parity, 2.12 multiple series/panes/sync and 2.13 crosshair mode), before the Stage 3 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.13.
+Cut the first public release after tasks 2.1–2.14 are accepted (including the research/approval tasks 2.8–2.11, 2.7 Chart/Plot parity, 2.12 multiple series/panes/sync, 2.13 crosshair mode and 2.14 simple picker), before the Stage 3 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.14.
 
 **In 0.1.0**
 
@@ -11,13 +11,14 @@ Cut the first public release after tasks 2.1–2.13 are accepted (including the 
 - 2.8–2.11: documentation/decision tasks with no production code changes — 2.8 Helix research note, 2.9 approved terminology/hierarchy, 2.10 focus model and interaction targets, and 2.11 command/addressing model draft.
 - 2.12: multiple series, panes, axes and synchronized views.
 - 2.13: cursor/crosshair mode (off by default, opt-in modes).
+- 2.14: simple reusable picker for interactive selection of files, datasets, series and views (not a persistent tree); every action has a command equivalent.
 - Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, and session save/restore.
 
 **Not in 0.1.0** (post-release, [stage-3.md](stage-3.md)): `columns` (3.1), semantic X validation (3.2), command-bar/status polish (3.3), data composition (3.4), columnar cache (3.5), FerroChart convergence study (3.6), per-series X columns (3.7), multiple price series on OHLC (3.8), percentage/indexed scales on OHLC (3.9) and Generic Plot (3.10), series from multiple datasets in one view (3.11), chart legend (3.12), derived counts and distribution view (3.13–3.15), range clamp (3.16), image export (3.17), screenshot-overlay (3.18), theme system (3.19), chart settings panel (3.20), and UI panels/tabs (Stage 4 session model).
 
 **Release checklist**
 
-- [ ] Scope: 2.1–2.13 acceptance criteria pass, including 2.7 parity, 2.12 series/panes/sync and 2.13 cursor/crosshair mode; no release-blocking bugs remain.
+- [ ] Scope: 2.1–2.14 acceptance criteria pass, including 2.7 parity, 2.12 series/panes/sync, 2.13 cursor/crosshair mode and 2.14 simple picker; no release-blocking bugs remain.
 - [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, annotate on both line and OHLC views, open multiple series/panes, then save and restore a session; repeat the supported paths through the headless CLI.
 - [ ] Version/tag: workspace version `0.1.0` (already set), `vvv --version` reports it, `Cargo.lock` is committed, and an annotated `v0.1.0` tag is created on `main`.
 - [ ] Release notes: user-facing summary, known limitations (including any deferred Chart capability such as a left value axis or independent `axis-line`) and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.
