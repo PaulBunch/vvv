@@ -30,8 +30,9 @@ Depends on: the Stage 1 command bar and status bar.
 - **`help` result widget.** Render `Payload::Help` in a dedicated scrollable panel or overlay (category sections with aligned command/description columns) instead of squeezing it into the status line; `?` and `:help` open it, `Esc` closes it, and the CLI text message stays the fallback format. Reuse the same `HelpReport` payload; no separate help data in `vvv-ui`.
 - **Command/status baseline.** Verify that the `24 px` command line and the `12 px` status line share a baseline and do not visibly jump when switching modes; tune the status line box if needed without changing the command font size.
 - **Argument hints after a space.** Once the command verb is complete and a space is typed, switch Level-1 from command names to command-specific argument, option and value hints. For `open`/`save`, offer filesystem paths and directory contents; for options, offer option names/values. Use the Helix completion menu as a UX reference, but keep one completion model in `vvv-core` (catalog metadata plus a path source) so CLI, GUI and MCP stay identical. Level-1 stays full width and keeps the same row metrics; the command list remains reachable by deleting back to the verb.
+- **History in Level-1.** When the input is empty or nearly empty, `↑`/`↓` shows the saved command history of the current session in the Level-1 grid (newest first, with the same row metrics and columns as candidates) instead of only pasting one line into the input. Selecting an entry substitutes the command into the input line, the arrows continue browsing the history, and `Esc` cancels. History remains session-local unless persisting it in the session is separately approved.
 
-Acceptance: fuzzy matches are visible without losing readability, the status/copy behavior is documented and tested, and after `command ` the popup offers the command's arguments or paths instead of unrelated command names.
+Acceptance: fuzzy matches are visible without losing readability, the status/copy behavior is documented and tested, command history is shown in Level-1 from an empty input with selection filling the input line, and after `command ` the popup offers the command's arguments or paths instead of unrelated command names.
 
 ## 3.4 Data composition
 
@@ -81,11 +82,11 @@ Acceptance: within one CSV, series can use distinct X columns on continuous/`xy`
 
 ## 3.8 Multiple price series on one OHLC view
 
-Depends on: 0.1.0 (2.11), 2.3, 2.6; benefits from 3.12.
+Depends on: 0.1.0 (2.12), 2.3, 2.6; benefits from 3.12.
 
 - Core: allow one table to produce several OHLC-backed `NamedSeries` (each with its own `bars` and optional volume) instead of exactly one. Keep the single dataset/session model; view-type selection is independent of this mapping (2.9/3.15). Per-series presentation and `series=` targeting already exist.
 - Chart: add one candlestick/OHLC-bar series per price group to the main market pane on the shared time axis and the single right price scale. The vendor merges per-series timestamps into one union axis and reports `TimeAxisMerged` when a series inserts slots between existing bars, so define the supported gap/misalignment policy and surface the warning rather than hiding it.
-- Presentation: per-series `color`/`down_color`/`visible` through the existing `chart series=` surface; the volume source is explicit (one volume column per price series or one chosen series) and follows the 2.11 pane placement. Price series must not become chart panes: panes stay for volume/indicators; series from a different dataset are handled by 3.11, not as chart panes.
+- Presentation: per-series `color`/`down_color`/`visible` through the existing `chart series=` surface; the volume source is explicit (one volume column per price series or one chosen series) and follows the 2.12 pane placement. Price series must not become chart panes: panes stay for volume/indicators; series from a different dataset are handled by 3.11, not as chart panes.
 - Command grammar: `ohlc=` currently takes exactly one group. Decide and document the declaration before coding (a documented group list inside one value, or a companion `series-add` command); never use `;` inside a value, and validate every group before mutating state.
 - Tests: two OHLC series render in the main pane with one time axis and one right scale; independent colors/visibility; volume source selection; differing timestamps follow the documented union/gap policy and warning; invalid groups reject before mutation; `status` lists both series.
 
@@ -116,7 +117,7 @@ Acceptance: a generic view's value axis switches between absolute, percent and i
 
 ## 3.11 Series from multiple datasets in one view
 
-Depends on: 2.3, 2.11, 3.7, 3.8; coordinates with 3.4 (data composition) instead of depending on it.
+Depends on: 2.3, 2.12, 3.7, 3.8; coordinates with 3.4 (data composition) instead of depending on it.
 
 Goal: one view can display series that come from different datasets, preserving `file → dataset → series` provenance.
 
@@ -132,7 +133,7 @@ Acceptance: one view displays series from at least two loaded datasets, each ser
 
 ## 3.12 Chart legend and series visibility (GUI)
 
-Depends on: 2.11 (multi-series) and 2.5.4 (command surface); benefits from 3.19 (theme).
+Depends on: 2.12 (multi-series) and 2.5.4 (command surface); benefits from 3.19 (theme).
 
 - Add a chart-native legend (series name plus color sample) and per-series visibility controls; both read `Presentation` from core and write through the same command/core path as 2.5.4, with no parallel state.
 - The legend is chart chrome (rendered near the plot), not an egui settings panel; keep it optional and collapsible. This restores the `docs/ui-style.md` rule that a legend is required beyond four series; 0.1.0 ships command-driven visibility without it.
@@ -142,7 +143,7 @@ Acceptance: series can be identified and toggled from the chart, and every legen
 
 ## 3.13 Derived counts overlay
 
-Depends on: 0.1.0, 2.5.4, 2.7 and 2.11.
+Depends on: 0.1.0, 2.5.4, 2.7 and 2.12.
 
 - Add `counts [series=<ref[,ref...]>] [x=<col>] [bins=<n>] [band=<0..=1>] [y-axis=<left|right>] [color=] [visible=<bool>]`: derived bars over one X source without changing any series `mark`. Derived layers live outside `Dataset.series` (not in the data table and not targeted by `chart series=`).
 - `series=` bins the X of the selected sources; layers are deduplicated by `(source_x, bins[, band])` (same bins reuse one layer, different bins stay distinct). `x=<col>` targets an explicit X column once 3.7 lands. Without a selector it is allowed only when exactly one X source is visible; otherwise it errors and lists the sources.
@@ -163,7 +164,7 @@ Acceptance: several count layers for different compatible X columns can coexist 
 
 ## 3.15 Distribution view
 
-Depends on: 3.13/3.14 binning and the separate-view layout from 2.11; coordinates with 4.7 for automatic binning strategies.
+Depends on: 3.13/3.14 binning and the separate-view layout from 2.12; coordinates with 4.7 for automatic binning strategies.
 
 Goal: `histogram <column> [bins=<n>]` opens a separate **generic/Plot view** where X is the column's values and Y is the counts, leaving the source XY/OHLC view untouched.
 
@@ -217,7 +218,7 @@ Acceptance: switching theme updates the shell and chart from one source; no hard
 
 ## 3.20 Chart settings panel (GUI)
 
-Depends on: 2.5.4 command surface; benefits from 2.11 (multi-view) and optionally 3.19 (theme).
+Depends on: 2.5.4 command surface; benefits from 2.12 (multi-view) and optionally 3.19 (theme).
 
 - Goal: an `egui` panel that **only** drives the existing commands/core API (toggles and fields map to the same `key=value` operations), for axis/grid and per-series presentation.
 - Prerequisite on the same track: per-series border width/style for bars and dot marks. Add a narrow `ferrochart-plot` patch (`MarkOptions` border fields → `IconInst` for points, a drawn outline for bars). Fill opacity stays a single `fill-alpha` across area/bars/scatter, and the border color derives from the series color (an independent border color is optional and deferred). Surface the new keys through 2.5.4 and the panel.
@@ -241,9 +242,9 @@ Plan only: no counts or histogram view is implemented now. `mark=histogram` was 
 **Sequencing**
 
 1. **Now (done 2026-12-12):** `mark=histogram`, the `bins=` key, `Presentation.bins` and `vvv-chart::derived` are removed; no histogram feature is promised in 0.1.0.
-2. **After 0.1.0 — counts v1 on shared X (3.13).** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface), 2.7 (Chart/Plot parity) and 2.11 (multi-series axes/views). Resolved sequencing: the 0.1.0 gate stays at 2.1–2.12, so counts starts after the release.
+2. **After 0.1.0 — counts v1 on shared X (3.13).** Add the `counts` command, a derived bars layer over the shared X source, per-layer visibility, and the `(source_x, bins[, band])` dedupe. Depends on: the 0.1.0 release, 2.5.4 (command surface), 2.7 (Chart/Plot parity) and 2.12 (multi-series axes/views). Resolved sequencing: the 0.1.0 gate stays at 2.1–2.13, so counts starts after the release.
 3. **With/after per-series X (3.7) — counts per X source (3.14).** Allow several counts layers for different X columns on one plot only when their `AxisKind` is compatible and the columns are deliberately overlaid on one domain; mixing timestamp and numeric X stays rejected. Depends on: counts v1 (3.13) and 3.7.
-4. **After 0.1.0 — distribution view (3.15).** `histogram <column> [bins=<n>]` as a separate generic/`Plot` view (X = values, Y = counts) without touching the source XY/OHLC view; it can open over an OHLC dataset as a generic/Plot view. Depends on: the binning from 3.13/3.14 and separate views from 2.11; automatic binning strategy follows in Stage 4 task 4.7.
+4. **After 0.1.0 — distribution view (3.15).** `histogram <column> [bins=<n>]` as a separate generic/`Plot` view (X = values, Y = counts) without touching the source XY/OHLC view; it can open over an OHLC dataset as a generic/Plot view. Depends on: the binning from 3.13/3.14 and separate views from 2.12; automatic binning strategy follows in Stage 4 task 4.7.
 
 The Stage 4 "Histogram binning strategies" task (4.7) applies to these derived layers, not to a series mark.
 

@@ -109,7 +109,7 @@ Session
 | `save`, `load-session`        | Сохранение/загрузка сессии                     | session                   | Не файл датасета.                                           |
 | `range`, `zoom`, `pan`, `fit` | Диапазоны и fit осей                           | axis range, ViewState     | Применяются к выбранной оси.                                |
 | `range-mode`                  | Авто/ручной режим диапазона оси                | axis range mode           | Переименована из `view` до 0.1.0, чтобы освободить `views`. |
-| `views` (2.11)                | Раскладка видов: `single`/`side`/`stack`       | view                      | Не chart pane.                                              |
+| `views` (2.12)                | Раскладка видов: `single`/`side`/`stack`       | view                      | Не chart pane.                                              |
 | `chart`                       | Presentation активной поверхности (оба движка) | presentation, chart style | Команда с маленькой буквы — не движок `Chart`.              |
 | `chart volume=pane`           | Размещение объёма в OHLC                       | chart pane                | Не view.                                                    |
 | `table`                       | UI panel таблицы данных                        | UI panel                  | Не chart pane.                                              |
@@ -123,7 +123,7 @@ Session
 | :-------------------------------- | :------------------------------- | :------------------ | :---------------------- | :--------------------------------- |
 | Первичная OHLC price series       | Да; одна сейчас, несколько с 3.8 | Нет                 | Только close projection | Да, как OHLC view                  |
 | Первичная value series из таблицы | Нет в 0.1.0                      | Нет                 | Да                      | Да, как generic view               |
-| Объём                             | Overlay или своя панель (2.11)   | Да (2.11)           | Не применимо            | Не применимо                       |
+| Объём                             | Overlay или своя панель (2.12)   | Да (2.12)           | Не применимо            | Не применимо                       |
 | Close projection                  | Да, как mark                     | Нет                 | Да                      | Да                                 |
 | Индикатор из source series        | Позже                            | Позже               | Не в 0.1.0              | —                                  |
 | Counts / derived layers           | Нет                              | Нет                 | После 0.1.0 (3.13–3.14) | Distribution view — Stage 3 (3.15) |
@@ -186,7 +186,7 @@ Session
 ## 10. Как говорить
 
 - **Chart pane** (или **pane** только по контексту) — полоса внутри OHLC-вида; у generic и table видов панелей нет.
-- **View** — одна поверхность внутри вкладки: **OHLC view**, **generic view**, **dataset table view** или **chart series table view**. Для 2.11 — split view / side-by-side views.
+- **View** — одна поверхность внутри вкладки: **OHLC view**, **generic view**, **dataset table view** или **chart series table view**. Для 2.12 — split view / side-by-side views.
 - **Tab** — выбираемая вкладка внутри tab group; одна вкладка показывает ровно один View. Multi-view tab — зарезервированное расширение, не текущее поведение.
 - **Tab group** — полоса вкладок + активная вкладка внутри session panel. Группы располагаются горизонтально/вертикально (split layout).
 - **UI panel** — любая GUI-панель; **session panel** — основной UI panel визуализации, хостящий tab groups.

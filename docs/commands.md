@@ -55,6 +55,12 @@ MCP Adapter (Stage 5) ──────────────────┘
 
 **Booleans and lists.** Booleans accept `true`/`false` plus the synonyms `open` already uses (`1`/`0`, `yes`/`no`); lists such as column names stay comma-separated inside one value (`y=open,high,low`).
 
+**Multi-target.** Selectors that accept a comma-separated list (`axes=` and `series=` today; future selectors such as `view=`, `tab=`, `group=` and `panel=` follow the same rule) apply the same `key=value` options to every listed target. `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`:
+
+- every listed target receives the same values; different values for different targets require separate commands (`chart series=1 mark=bars; chart series=2 mark=line`), not separate blocks in one line;
+- a list has no `all` shorthand beyond a selector's own documented values (for example, `axes=all` is an axis selector token, not a list wildcard);
+- an unknown, out-of-range or empty list item rejects the whole command before any state changes.
+
 **Anti-patterns.** `-l`/`--label`/positional labels for annotations; mixing flag and `key=value` styles in one command; different grammar for GUI and headless.
 
 **Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 3, task 3.3), not by alternative grammar.
@@ -224,7 +230,7 @@ Chart-level options:
 
 `grid` follows the vendor plot's single horizontal grid: `axes=x` toggles only the vertical grid, while `axes=left`, `axes=right` and `axes=y` all set the shared horizontal grid, so they target both value axes. `axes=all` sets both directions. The chart style is view state, so `open` does not reset it; every command validates all values, including `axes=`, before any state changes.
 
-**Multi-target selectors.** A comma-separated `axes=` or `series=` list applies the same `key=value` options to each listed target: `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. Because any Y selector drives the shared horizontal `grid`, `axes=x,right grid=false` clears the vertical grid and both Y grids. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`. Different values for different targets need separate commands (`chart series=1 mark=bars; chart series=2 mark=line`), not different blocks in one line; the list has no `all` shorthand and an unknown, out-of-range, or empty item rejects the whole command before any state changes.
+**Multi-target selectors.** A comma-separated `axes=` or `series=` list follows the **Multi-target** rule in §2 (`chart axes=x,right axis-line=true`, `chart series=1,2 mark=bars visible=false`). Because any Y selector drives the shared horizontal `grid`, `axes=x,right grid=false` clears the vertical grid and both Y grids.
 
 Series-level options:
 

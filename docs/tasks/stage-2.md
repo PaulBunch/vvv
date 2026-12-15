@@ -1,6 +1,6 @@
 # Stage 2 — atomic tasks
 
-Execution breakdown of the pre-0.1.0 tasks in [ROADMAP.md](../../ROADMAP.md), up to task 2.12. The 0.1.0 release gate and checklist live in [milestone-0.1.0.md](milestone-0.1.0.md); post-0.1.0 tasks live in [stage-3.md](stage-3.md). `ROADMAP.md` is the status source; this file is the working checklist.
+Execution breakdown of the pre-0.1.0 tasks in [ROADMAP.md](../../ROADMAP.md), up to task 2.13. The 0.1.0 release gate and checklist live in [milestone-0.1.0.md](milestone-0.1.0.md); post-0.1.0 tasks live in [stage-3.md](stage-3.md). `ROADMAP.md` is the status source; this file is the working checklist.
 
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task.
 
@@ -89,7 +89,7 @@ Check (2026-12-07): `vvv-core` now has `Dataset { name, series: Vec<NamedSeries>
 
 ### 2.3.2 Chart + UI: render multiple series
 
-Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.11).
+Goal: render every series in the dataset (minimal multi-mark; presentation polish is 2.5/2.12).
 
 - `vvv-chart`: change `PlotView::set_data` to accept the dataset and create one mark per series with one palette color per series (reuse `theme::GRUVBOX_DARK.series`); keep the single-mark path for one series.
 - `vvv-ui`: pass the dataset through unchanged; confirm `status` output is readable.
@@ -235,14 +235,14 @@ Acceptance: a CSV with OHLC columns renders candles and volume without first-par
 
 Depends on: 2.2, 2.3, 2.5, 2.6.
 
-The user should not be able to tell which engine draws the view. This task closes the UX gap for OHLC; task 2.11 covers multiple series, panes, axes and synchronized views. Both are part of 0.1.0. `Plot` already supports left/right value axes through `chart ... y-axis=`; a per-axis linear transform (`y-scale=k*y+b`) is a later follow-up (Stage 4, task 4.10), not part of 2.7.
+The user should not be able to tell which engine draws the view. This task closes the UX gap for OHLC; task 2.12 covers multiple series, panes, axes and synchronized views. Both are part of 0.1.0. `Plot` already supports left/right value axes through `chart ... y-axis=`; a per-axis linear transform (`y-scale=k*y+b`) is a later follow-up (Stage 4, task 4.10), not part of 2.7.
 
 Goal: every interaction and command that works for a line view has an explicit, equivalent behavior on the OHLC view, or a documented limitation; no accepted-but-ignored command.
 
 - Annotations: render the core `Annotation` model on the `Chart` with a first-party `LayerPlugin` overlay in logical coordinates, not vendor drawings. Keep `vline`/`hline`/`zone` + `label` visuals aligned with `Plot`; remove the OHLC guards in `command_vline`/`hline`/`zone` and the early return in `ChartRenderer::apply_annotations`. Core remains the single source of truth; the overlay does not participate in the engine's drawing undo/selection.
 - Presentation: apply `Presentation` to the Chart (`color`, `down_color`, `line_width`, `line_style`, where meaningful for candles) and `ChartStyle` to `Appearance` (`price_axis`, `time_axis`, `grid`). `chart` must no longer reject every key on OHLC. Decide the two vendor gaps explicitly: series `visible` (`SeriesOptions` has no field; remove/re-add or a narrow vendor field) and independent `axis-line` (Chart has no equivalent; narrow patch or a documented limitation).
 - Value axes: apply and read back the supported price scale through `Chart::price_scale`; `range`/`zoom`/`pan`/`range-mode` stop being rejected on the right axis. The vendor exposes only the right scale; a left value axis on OHLC is either vendor work or a documented 0.1.0 limitation.
-- Cursor: the pre-release crosshair task (2.12) defines `off`/`follow`/`snap`; both engines must honor it (Chart has `CrosshairMode`, Plot needs the narrow patch).
+- Cursor: the pre-release crosshair task (2.13) defines `off`/`follow`/`snap`; both engines must honor it (Chart has `CrosshairMode`, Plot needs the narrow patch).
 - Tests: the annotation overlay draws and survives pan/zoom/prepend; command parity; presentation changes repaint without reloading data; Y read-back; no command is accepted but ignored.
 - Acceptance: on OHLC, the same annotation, presentation, cursor and value-axis controls work as on Plot, or the limitation is explicit in `docs/commands.md` and the release notes.
 
@@ -287,25 +287,42 @@ Depends on: 2.8.
 
 Acceptance: the canonical and Russian terminology documents agree on the hierarchy, one-tab/one-view, view-type independence, view kinds and their synchronization behavior, and the series definition; the ASCII diagram and open questions are present; no code changed.
 
-## 2.10 Command model and addressing approval
+## 2.10 Focus model and interaction targets approval
 
-Goal: prepare and review a Russian draft of the command focus/addressing model before changing any command code.
+Goal: after the approved hierarchy (2.9), define focus as an explicit, visible target before the command addressing model (2.11) and before 0.1.0.
 
 Depends on: 2.8, 2.9.
 
+- Define where focus lives in `Session → Session panel → Tab group → Tab → View → Chart pane`: whether focus is session-wide or tracked per session panel/tab group, how the active session panel, tab group, tab and view are selected, and what happens to focus in a split layout.
+- Define focus as the default command target and the coordinates derived from it: the active view and the addresses a command may need (`panel`, `group`, `tab`, `view`, `dataset`, `series`, `pane`, `axis`); record how implicit default focus relates to explicit flat selectors (the selector syntax itself stays in 2.11).
+- Define focus transitions: user activation (tab, click, split/close, picker or command), command-driven focus changes, and fallback when the focused target is closed or replaced. Hover and scrolling must not change the persistent focus. Decide whether focus history/back-forward is needed in 0.1.0 or deferred.
+- Define stable tab identifiers/names for targeting an inactive tab (for example `tab=<id>`): how they are assigned, shown, scoped to a group/session and persisted, without path syntax.
+- Define visual focus indication: compact focus coordinates in the status bar and, while the `:` command bar is open (it replaces the status line), on the right side of the command bar; if needed, in the Level-2 detail card only when it does not add noise. Specify a short readable format.
+- Research Zed (`tmp/zed-main/`, if needed `tmp/AGENTS-zed.md`) for its widget hierarchy and focus/panel/tab/pane model; write a short Russian note (for example `docs/zed-research.ru.md` or a section in `docs/focus-model.ru.md`), and revisit the focus/window/target open questions in `docs/helix-research.ru.md`.
+- Result: a Russian draft of the focus model (for example `docs/focus-model.ru.md`) covering scope, transitions, addressing coordinates, tab ids, visual indication, rejected ideas and open questions; if the vocabulary changes, synchronize `docs/terminology.md`, `docs/terminology.ru.md` and `docs/session-model.ru.md`. No production code.
+
+Acceptance: the focus model document exists and covers placement/scope, transitions, implicit focus versus explicit targets, tab ids, visual indication, Zed findings, rejected ideas and open questions; the terminology/session-model links agree; no code changed.
+
+## 2.11 Command model and addressing approval
+
+Goal: prepare and review a Russian draft of the command focus/addressing model before changing any command code.
+
+Depends on: 2.8, 2.9, 2.10.
+
 - Prepare a Russian draft, for example `docs/commands-model.ru.md` (RU), covering:
   - focus plus flat selectors: `view=`, `pane=`, `axis=`, `series=`, `dataset=`, and later `tab=`, `group=`, `panel=`;
+  - the **Multi-target** concept: list the current and future multi-target selectors (`axes=`, `series=`, later `view=`, `tab=`, `group=`, `panel=`), the rule that one command applies the same `key=value` to every listed target, atomic validation before any state change, no `all` shorthand unless explicitly documented, ordering and duplicates, and that different values for different targets require separate commands; compare with the Helix report;
   - how `series=` is resolved when several datasets are loaded in one view: when `dataset=` is required, and how names/indices scope to a dataset;
   - the rule separating global from targeted commands;
   - the decision on `range`/`mode=`/`fit`, including the duplication of `mode=auto` and `fit`;
   - the fate of the current command `range-mode`;
   - the deliberate absence of path syntax in 0.1.0.
-- Compare the draft with the Helix report (2.8) and the approved hierarchy (2.9); record findings and open questions.
+- Compare the draft with the Helix report (2.8), the approved hierarchy (2.9) and the focus model (2.10); record findings and open questions.
 - No production code changes until the model is approved.
 
-Acceptance: the Russian draft exists, covers focus/selectors/global-vs-targeted/dataset-scoped series resolution/range-mode/fit/path syntax, compares with Helix, and lists open questions; command code is unchanged.
+Acceptance: the Russian draft exists, covers focus/selectors/multi-target/global-vs-targeted/dataset-scoped series resolution/range-mode/fit/path syntax, compares with Helix, and lists open questions; command code is unchanged.
 
-## 2.11 Multiple series, panes, axes and synchronized views
+## 2.12 Multiple series, panes, axes and synchronized views
 
 Depends on: 2.2, 2.3, 2.5, 2.6, 2.7.
 
@@ -314,13 +331,13 @@ Goal: more than one series/panel/view, with the two kinds of "panels" kept disti
 - Multiple marks on one `Plot` with independent left/right axes; per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 3.12).
 - Chart-internal panes (volume, indicators): `Chart::add_pane` + `add_series`; one shared time scale, no `SyncGroup` inside one `Chart`; pane heights and per-pane price scales.
 - Separate synchronized views: several `Plot` instances via `PlotEvent::ViewChanged`, or several `Chart` instances via `SyncGroup`. Define which axis drives the sync and what happens with different ranges; avoid feedback loops.
-- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up (Stage 4, task 4.10), not part of 2.11.
+- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up (Stage 4, task 4.10), not part of 2.12.
 - Tests: two synchronized views stay aligned after pan/zoom; independent Y scales; no feedback loop; the volume pane shares X but has its own price scale; multiple marks on one Plot.
 - Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](stage-3.md#derived-counts-and-distribution-view)).
 
 Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7 acceptance also applies.
 
-## 2.12 Cursor/crosshair mode (pre-release)
+## 2.13 Cursor/crosshair mode (pre-release)
 
 - Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
 - Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
@@ -333,4 +350,4 @@ Acceptance: the crosshair does not appear unless the user enables it; the snappi
 
 ## Milestone 0.1.0
 
-The release gate after tasks 2.1–2.12 (including the research/approval tasks 2.8–2.10, 2.7 parity, 2.11 series/panes/sync and 2.12 crosshair mode) and the release checklist are maintained in [milestone-0.1.0.md](milestone-0.1.0.md). Post-0.1.0 tasks live in [stage-3.md](stage-3.md).
+The release gate after tasks 2.1–2.13 (including the research/approval tasks 2.8–2.11, 2.7 parity, 2.12 series/panes/sync and 2.13 crosshair mode) and the release checklist are maintained in [milestone-0.1.0.md](milestone-0.1.0.md). Post-0.1.0 tasks live in [stage-3.md](stage-3.md).
