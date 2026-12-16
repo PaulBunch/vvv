@@ -115,7 +115,7 @@ A pane and a view are different because they belong to different levels of the m
 - **One engine vs several engines.** All panes live inside one Chart engine. A graphical view wraps a separate engine instance with its own renderer and input state; table views have no engine.
 - **Structural time sharing vs explicit synchronization.** Panes share the chart's single time scale by construction. Graphical views have independent viewports and must be synchronized explicitly through the core `ViewState`.
 - **Series context.** A pane can only host series of its own chart (price, volume, future indicators). A graphical view shows resolved series; each series remembers its source dataset, and future series from different datasets may share a graphical view (3.11).
-- **Layout ownership.** Pane heights and separators belong to the engine; a view rectangle belongs to its tab (in 0.1.0, before tabs, the window layout `single`/`side`/`stack` arranges views directly).
+- **Layout ownership.** Pane heights and separators belong to the engine; a view rectangle belongs to its tab (in 0.1.0, before tabs, the window arranges views directly with explicit split sides `left`/`right`/`top`/`bottom`, default `right` for a new adjacent view).
 - **Identity.** A pane has no session identity of its own. A view is the unit that owns series references, viewport and annotations in the session hierarchy; a tab owns only the view it displays.
 - **Drawing and undo.** Chart panes participate in the chart's drawing and undo context. Core annotations are a first-party overlay; they do not turn a pane into a view.
 - **UI level vs engine level.** UI panels, session panels and tab groups arrange window chrome; a split layout arranges tab groups. Chart panes arrange one engine's internal plot area. They look similar on screen but belong to different layers.
@@ -160,13 +160,13 @@ Session
 | Container         | Where it sits           | Arrangement                                                                     | Shared                     | Independent             |
 | :---------------- | :---------------------- | :------------------------------------------------------------------------------ | :------------------------- | :---------------------- |
 | **Chart pane**    | Inside one OHLC view    | Stacked top to bottom, appended below; no horizontal panes, no reordering       | One time scale, interaction and drawing context | Right price scale, stretch factor (draggable separator) |
-| **View**          | Inside one tab (Stage 4); window content area in 0.1.0 | One view per tab; in 0.1.0 the window arranges views with `single`, `side`, `stack` | Core `ViewState` when synchronized | Rectangle, full axes and gutters, engine, series references (each keeps its source dataset) |
+| **View**          | Inside one tab (Stage 4); window content area in 0.1.0 | One view per tab; in 0.1.0 the window arranges views with explicit split sides (`split=left\|right\|top\|bottom`, default `right`) | Core `ViewState` when synchronized | Rectangle, full axes and gutters, engine, series references (each keeps its source dataset) |
 | **Tab**           | Tab group (Stage 4)     | Selectable tab; shows one view                                                  | Nothing at the chart level | The view it contains    |
 | **Tab group**     | Session panel (Stage 4) | Tab strip and one active tab; groups are arranged by the session panel's split layout | Session panel        | Its tabs and active tab |
 | **UI panel**      | Window edge             | Docked left/right/top/bottom and resizable                                      | Window                     | Its own content         |
 | **Session panel** | Session (Stage 4)       | A UI panel that hosts one or more tab groups in a split layout (one by default) | Session                    | Its tab groups          |
 
-Panes are **always stacked**. `side` and `stack` describe how **views** are arranged in 0.1.0; in Stage 4 horizontal or vertical arrangement belongs to **tab groups** (split layout). They are not pane properties. There is no left/right pane placement in the market chart.
+Panes are **always stacked**. `split=left|right|top|bottom` describes how **views** are arranged in 0.1.0 (default `right` for a new adjacent view); in Stage 4 horizontal or vertical arrangement belongs to **tab groups** (split layout). These are not pane properties. There is no left/right pane placement in the market chart.
 
 An editor-style **split pane** is a tab-group split, not a chart pane. When discussing window layout, say **tab group** or **split layout**; never call it a chart pane.
 
@@ -221,8 +221,8 @@ Status values: **now** = implemented today; **0.1.0** = planned for the release 
 | Multiple marks with independent Y            | No (one price series now)                        | Yes                              | OHLC multiple series: post 3.8   |
 | Chart panes                                  | None yet; volume pane in 0.1.0                   | No pane concept                  | Indicator panes later            |
 | Shared time across panes                     | Yes, structurally                                | Not applicable                   | No `SyncGroup` inside one Chart  |
-| Separate synchronized views                  | No split yet                                     | No split yet                     | 0.1.0: `single`/`side`/`stack`   |
-| View split layout (`side`/`stack`)           | No                                               | No                               | 0.1.0                            |
+| Separate synchronized views                  | No split yet                                     | No split yet                     | 0.1.0: explicit split sides (`split=left\|right\|top\|bottom`) |
+| View split layout (`split=left\|right\|top\|bottom`) | No                                       | No                               | 0.1.0                            |
 | Series visibility                            | Command now; legend later (3.12)                 | Command now; legend later (3.12) |                                  |
 | Annotations                                  | Core overlay; pane-spanning in 0.1.0             | Rules and labels                 |                                  |
 | Drawings and undo                            | Engine drawings (not core annotations)           | No drawings                      |                                  |
@@ -264,7 +264,7 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 | `save`, `load-session`        | Save/restore the session                                | session                   | Not a dataset file.                              |
 | `range`, `zoom`, `pan`, `fit` | Axis ranges and fitting                                 | axis range, `ViewState`   | Apply to the target axis.                        |
 | `range-mode`                  | Per-axis automatic/manual range mode | axis range mode   | To be removed before 0.1.0: `fit` returns to auto/refit, `pin` freezes the current manual range. |
-| `layout` (2.12)               | Layout of views (`single`, `side`, `stack`); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
+| `layout` (2.12)               | Layout of views via explicit sides (`split=left\|right\|top\|bottom`, default `right`); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
 | `chart`                       | Presentation of the active chart surface (both engines) | presentation, chart style | The lowercase command is not the `Chart` engine. |
 | `chart volume=pane`           | Volume placement inside an OHLC view                    | chart pane                | Not a view.                                      |
 | `table`                       | The data-table UI panel                                 | UI panel                  | Not a chart pane.                                |
