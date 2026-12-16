@@ -345,10 +345,15 @@ Acceptance: the Russian draft exists, covers focus/selectors/multi-target/global
 
 Goal: implement the approved focus model basics in core/session state so 2.12 and later tasks rely on a real focus/addressing foundation.
 
-- Implement the single session-level focus path `Session panel → Tab group → Tab → View → [Chart pane]`, remembered active child per container, and separation from transient keyboard focus.
-- Implement stable simple numeric view ids (`1`, `2`, ...), assigned at view creation, persisted in the session, unaffected by reorder/move and not reused; resolve the single `view=<id>` selector in core/state, with target selection not changing focus unless activation.
-- Implement focus transitions and fallback, session save/restore validation, focus coordinates exposure for status/command bar, and modal/command-bar focus restore policy; hover and wheel scrolling do not change the focus path.
-- Tests: focus path transitions/fallback, hover/scroll no-op, view ids and `view=` resolution without focus mutation, persistence round-trip and missing-target fallback, displayed focus coordinates; `CARGO_INCREMENTAL=0 cargo test/check/clippy` green.
+Depends on: 2.11.1 (approved command/focus model).
+
+- Implement the single session-level focus path `Session panel → Tab group → Tab → View → [Chart pane]`, with remembered active child per container and the 0.1.0 degenerate path (implicit session panel/tab group/tab + active view, optional active chart pane). Keep the authoritative path in core/session state, not only in UI.
+- Keep transient keyboard focus (chart, table, command bar, picker/search, modal) separate from the focus path; opening/closing the command bar or modal, or cancelling a picker, restores keyboard focus without changing the focus path; preview must not mutate core focus.
+- Implement stable simple numeric `View id`s (`1`, `2`, ...), assigned at view creation, persisted with the session, unaffected by reorder/move and never reused within a session; expose the single `view=<id>` resolution in core/state. Explicit `view=` selects a target and never moves focus; unknown id is an error (no fallback to focused view).
+- Implement explicit focus transitions and fallback: user activation, command-driven activation where documented, close/replace fallback (last active/MRU, neighbour, first available, or no focus when no views remain); hover and wheel scrolling are no-ops on the focus path.
+- Expose compact focus coordinates as flat `key=value` (`view=<id>`, optional `pane=`; Stage 4 `panel=`/`group=` reserved) for the status bar and the right side of the command bar; Level-2 does not duplicate them.
+- Provide persistence/restore validation of structural focus state (active children, view ids, focus path) for the future session format, with deterministic fallback for a missing target; do not persist keyboard focus, open modals/command bar, or runtime UI handles and do not add `save`/`load-session` commands.
+- Tests: focus path transitions/fallback, hover/scroll no-op, view id assignment/non-reuse, `view=` resolution without focus mutation, persistence round-trip and missing-target fallback, displayed focus coordinates; `CARGO_INCREMENTAL=0 cargo test/check/clippy` green.
 
 Acceptance: the approved focus basics are implemented and tested in core/state, 2.12 can build on them, and existing behavior does not regress.
 
@@ -356,11 +361,20 @@ Acceptance: the approved focus basics are implemented and tested in core/state, 
 
 Goal: bring the current command surface, catalog, parser, handlers, UI/CLI and docs into conformance with the approved command/focus model.
 
-- Apply the approved model decisions (flat selectors including `view=`, default focus target, global vs targeted commands, series/dataset resolution, `range`/`fit`/pin/mode and removal of `range-mode`, open/replace rules) across `vvv-core`, `vvv-ui`, `vvv-app`, `docs/commands.md`, tests and examples.
-- No accepted-but-ignored commands; breaking command changes are allowed before 0.1.0 without compatibility shims unless the approved model says otherwise. Any migration mapping stays a working service aid, not a required official document.
-- Tests: selectors/targeting, focus behavior, atomic validation, range/fit/pin behavior, CLI/UI command paths; keep `CARGO_INCREMENTAL=0 cargo check/test/clippy --workspace` and `cargo fmt --all -- --check` green.
+Depends on: 2.11.1, 2.11.2.
 
-Acceptance: every current command conforms to the approved model and `docs/commands.md`, tests cover selectors/focus/range behavior, and workspace checks are green.
+- Apply flat selectors (`view=`, `pane=`, `axis=`/`axes=`, `series=`, `dataset=`), default focus target, global-vs-targeted command rules and atomic validation-before-mutation across `vvv-core`, `vvv-ui`, `vvv-app`, `docs/commands.md`, tests and examples; reject unsupported selectors/keys instead of ignoring them.
+- Introduce the minimal session **dataset registry** (`Dataset id`, path, fingerprint, parsing profile, parsed dataset, table) and minimal per-view **series list** (`Series id`, source dataset/series, `Presentation`); implement `Dataset id` non-reuse, view-scoped reusable `Series id`, `dataset=` and `series=` resolution (name/id), and expose datasets in `status`. Split parsing options from series/view mapping in the profile data model before 2.12; mapping changes do not create or reparse a dataset.
+- Implement the approved `open` behavior: strict automatic visualization only for the documented unambiguous cases (one numeric column or recognized time + exactly one numeric Y; OHLC only with explicit `ohlc=`), dataset-only mode for ambiguous valid files with the dataset shown in the dataset table (keyboard focus moves to the table; structural focus path unchanged/absent), explicit mapping without guessing, parsing-profile-aware dataset identity/reuse, and `x=`/`y=` kept as source-column mapping. In 0.1.0 support only `place=replace` (default) and `view=` placement; reject `place=new`/`split=` until 2.12; root view becomes focused when created.
+- Decouple the dataset table panel from the graphical view: it is dataset-addressed, defaults to the last opened dataset, and supports explicit `table dataset=<id>` (or unique name); table view selectors remain for 4.15. Reserve future `series-add` for adding series from a registered dataset without reopening the file.
+- Adopt symmetric axis naming: concrete sides `bottom`, `top`, `left`, `right`; groups `x` (`bottom`+`top`), `y` (`left`+`right`), `all`; `axis=` accepts one concrete side or a group resolving to exactly one existing axis; `axes=` accepts a side/group list with Multi-target rules; no numbered side axes. Update range/zoom/pan/fit/chart/annotation commands and OHLC availability errors accordingly.
+- Implement `range`/`fit`/`pin`: `fit` is the only auto/refit command, `range <min> <max>` sets an explicit manual range, `pin [axis=]` freezes the current visible range as manual; remove `range-mode` with no aliases/hints, reject `range mode=` as an unknown option without special messages, and distinguish `pin` from task 3.16 clamp.
+- Remove `save` and `load-session` from the catalog, dispatcher, CLI/UI/help, `docs/commands.md` and tests; remove the internal provisional session serialization module and its state/tests (recover from git history at commit `7e05940` if useful in 4.13); leave no compatibility shims or hints for removed names.
+- Extend `CommandSpec` metadata (positionals, options/selectors, target class, availability, examples) as the single source for help/completion/Level-2/availability/MCP; keep `layout` reserved (not `views`) and `series-add` reserved for later tasks.
+- No accepted-but-ignored commands; breaking command changes are allowed before 0.1.0 without shims. The migration table remains a service aid only and should be removed after alignment.
+- Tests: selectors/targeting, focus behavior, atomic validation, open modes/output, dataset registry/table decoupling, axis naming, range/fit/pin behavior, removed commands absent, CLI/UI command paths; keep `CARGO_INCREMENTAL=0 cargo check/test/clippy --workspace` and `cargo fmt --all -- --check` green.
+
+Acceptance: every current command conforms to the approved model and `docs/commands.md`, tests cover selectors/focus/open/range behavior, and workspace checks are green.
 
 Acceptance (whole 2.11): all three parts are complete and consistent; the model is approved, focus core is implemented, and the current command surface conforms to it.
 
@@ -370,25 +384,26 @@ Depends on: 2.2, 2.3, 2.5, 2.6, 2.7, 2.11.
 
 Goal: more than one series/panel/view, with the two kinds of "panels" kept distinct.
 
-- Multiple marks on one `Plot` with independent left/right axes; per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 3.12).
-- Chart-internal panes (volume, indicators): `Chart::add_pane` + `add_series`; one shared time scale, no `SyncGroup` inside one `Chart`; pane heights and per-pane price scales.
+- Extend the per-view series list from 2.11.3 (`Series id`, source dataset/series, `Presentation`) to multiple marks on one `Plot` with independent left/right axes and per-series visibility through the command surface from 2.5.4 (no GUI legend in 0.1.0; the legend is 3.12). Add `series-add` for adding series from an already registered dataset to a view (`[view=] dataset= x= y= ...`), without reopening/revalidating the file; the full cross-dataset case is 3.11.
+- Chart-internal panes (volume, indicators): `Chart::add_pane` + `add_series`; one shared time scale, no `SyncGroup` inside one `Chart`; pane heights and per-pane price scales; `pane=` addressing for pane-scoped commands.
 - Separate synchronized views: several `Plot` instances via `PlotEvent::ViewChanged`, or several `Chart` instances via `SyncGroup`. Define which axis drives the sync and what happens with different ranges; avoid feedback loops.
-- `y-axis=left|right` already covers the current multi-axis need. A per-axis `y-scale=k*y+b` transform is a later follow-up (Stage 4, task 4.10), not part of 2.12.
-- Tests: two synchronized views stay aligned after pan/zoom; independent Y scales; no feedback loop; the volume pane shares X but has its own price scale; multiple marks on one Plot.
+- View placement and layout: `open` with visualization defaults to `place=new` creating a focused adjacent view on the right (`split=right`); `place=replace` (focused or explicit `view=`) remains explicit; no open-without-focus. Add the global `layout` command using the shared explicit sides `split=left|right|top|bottom` (default `right`); do not introduce `single`/`side`/`stack`; `table` remains the dataset-addressed UI panel (its dataset selection is `table dataset=<id>`) until 4.15.
+- `y-axis=left|right` already covers the current multi-axis need; axis naming follows `bottom`/`top`/`left`/`right` with group `x`/`y`. A per-axis `y-scale=k*y+b` transform is a later follow-up (Stage 4, task 4.10), not part of 2.12.
+- Tests: two synchronized views stay aligned after pan/zoom; independent Y scales; no feedback loop; the volume pane shares X but has its own price scale; multiple marks on one Plot; `place=new`/`split=` defaults and explicit `place=replace`; `layout split=`; `series-add` from a registered dataset; `Series id` stability/reuse on view series changes.
 - Enables the post-0.1.0 derived `counts` overlay to share a plot and its left/right Y axes (see [Derived counts and distribution view](stage-3.md#derived-counts-and-distribution-view)).
 
-Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. 2.7 acceptance also applies.
+Acceptance: chart-internal panes share X without sync plumbing, and at least two synchronized views of the same dataset pan/zoom together without drift. `open`/layout placement and per-view series behavior follow the command model. 2.7 acceptance also applies.
 
 ## 2.13 Cursor/crosshair mode (pre-release)
 
 Depends on: 2.11.
 
 - Make the snapping crosshair opt-in: off by default; add a per-chart cursor mode (off / follow-pointer / snap-to-nearest).
-- Expose the cursor mode through the unified command surface (e.g. `cursor mode=off|follow|snap`), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
+- Expose the cursor mode through the unified command surface (`cursor mode=off|follow|snap`, targeted to the focused view and accepting explicit `view=<id>` without moving focus), reusing the chart-level command style established in 2.5.4; default `off`, state lives in core so it persists with the session. No GUI-only setting and no second grammar.
 - Reuse the vendor crosshair toggle/style where it suffices; otherwise add a narrow `ferrochart-plot` patch.
 - Note: `PlotView` currently sets `crosshair: true` (a boolean) on the generic `Plot`; the vendor `ferrochart-core::Chart` has a richer `CrosshairStyle { vertical, horizontal, labels, dot }` + `CrosshairMode`, but `Plot` has only the boolean, so off/follow/snap likely needs a narrow `ferrochart-plot` patch. Cursor mode shares the same chart-level command style as 2.5.4; implementing it is not part of 2.5.4.
 - Hit-testing and snapping must follow the **drawn** position, not the raw series values: stacked bars/areas report the running-sum layer the pointer is on (and which series that layer belongs to), and `base`/future `y_scale` offsets shift the snap target accordingly. The vendor currently reports the raw value for stacked bars, so fix this in the chart layer or with a narrow hit-test patch before wiring cursor snapping.
-- Tests: default off, each mode renders, the choice persists.
+- Tests: default off, each mode renders, the choice persists, `view=` targeting works without focus mutation.
 
 Acceptance: the crosshair does not appear unless the user enables it; the snapping mode is an explicit choice, settable by command and defaulting to off.
 
@@ -398,13 +413,14 @@ Goal: lower the entry barrier with a small reusable interactive chooser for file
 
 Depends on: 2.10, 2.11; benefits from 2.12.
 
-- One reusable picker overlay: fuzzy filter, columns, preview where useful, keyboard navigation, Enter for the default action, Esc to cancel; the UI owns no domain state.
+- One reusable picker overlay: fuzzy filter, columns, preview where useful, keyboard navigation, Enter for the default action, Esc to cancel; the UI owns no domain state; preview never mutates core focus.
 - Categories:
-  - file/dataset to open, with an explicit choice of "replace current view / open in new view" following the 2.11 rules;
-  - series to add or show in the current view;
-  - current view to move focus to, using the coordinates/identifiers from 2.10;
+  - file to open, with an explicit placement choice following the 2.11/2.12 rules: `place=replace` (focused view) vs `place=new` (new view/tab, default right / `split=left|right|top|bottom`), or an unambiguous dataset-only result shown in the dataset table;
+  - dataset to show in the dataset table (`table dataset=<id>`) and/or add its series to the current/selected view via `series-add` with explicit `view=`/`dataset=`/column selectors, without reopening the file;
+  - series to add or show in the current/selected view using `Series id`/name and `view=`/`dataset=`;
+  - current view to move focus to, using `View id` coordinates from 2.10;
   - tabs only if they exist.
-- Every picker action maps to an existing command/core operation with explicit selectors and introduces no separate business rules; cancel changes nothing.
+- Every picker action maps to an existing command/core operation with explicit selectors and introduces no separate business rules; choosing a view or confirming an action that activates focus uses the documented focus transition; cancel changes nothing.
 - Out of scope: a persistent dataset/series tree and drag-and-drop (Stage 4, task 4.16).
 - Tests: filter/navigation/preview; action equivalence to the command surface; focus/selection updates; cancel leaves state unchanged; large lists stay responsive.
 
