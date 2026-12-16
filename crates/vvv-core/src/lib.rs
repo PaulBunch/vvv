@@ -16,6 +16,7 @@ pub mod table;
 
 mod annotation;
 mod axis;
+mod focus;
 mod series;
 mod state;
 
@@ -24,6 +25,10 @@ pub use axis::{AxisKind, AxisView, KeyKind, ViewAxis, ViewMode, ViewState, Viewp
 pub use command::{
     Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
     catalog, find, parse,
+};
+pub use focus::{
+    FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, MAIN_PANE, ViewFocusSnapshot,
+    ViewId,
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{

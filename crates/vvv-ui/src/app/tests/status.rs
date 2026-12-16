@@ -5,16 +5,97 @@
 
 use eframe::egui;
 
-use vvv_core::CoreState;
+use vvv_core::{CoreState, KeyboardFocus};
 
 use crate::app::VvvApp;
 use crate::app::status::{
     command_input_id, context_text, copy_requested, dataset_name, display_status,
-    middle_click_paste, status_clipboard_text, status_points, table_rows,
+    focus_coordinates, middle_click_paste, status_clipboard_text, status_points, table_rows,
 };
 use crate::table::TableFilter;
 
-use super::support::{quote, test_app};
+use super::support::{open_series_fixture, quote, test_app};
+
+#[test]
+fn focus_coordinates_are_compact_flat_key_values() {
+    let core = CoreState::new();
+    assert_eq!(focus_coordinates(&core), "");
+
+    let mut core = CoreState::new();
+    let mut status = String::new();
+    open_series_fixture(&mut core, &mut status);
+    assert_eq!(focus_coordinates(&core), "view=1");
+
+    let mut ohlc = CoreState::new();
+    let path = format!(
+        "{}/../vvv-core/tests/fixtures/ohlc.csv",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert!(
+        ohlc.execute(&format!(
+            "open {} ohlc=open,high,low,close volume=volume",
+            quote(&path)
+        ))
+        .is_ok()
+    );
+    assert_eq!(focus_coordinates(&ohlc), "view=1 pane=main");
+}
+
+#[test]
+fn command_bar_keeps_the_focus_path_and_restores_keyboard_focus() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let path = app.core.focus_snapshot();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let raw = |events: Vec<egui::Event>| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        events,
+        ..egui::RawInput::default()
+    };
+    let key = |key: egui::Key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    let mut output = ctx.run_ui(raw(vec![key(egui::Key::Colon)]), |ui| {
+        app.handle_chart_input(ui.ctx());
+    });
+    output.textures_delta.clear();
+    assert!(app.prompt.is_active());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::CommandBar);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    let mut output = ctx.run_ui(raw(vec![key(egui::Key::Escape)]), |ui| {
+        let ctx = ui.ctx().clone();
+        app.bottom_panel(ui, &ctx);
+    });
+    output.textures_delta.clear();
+    assert!(!app.prompt.is_active());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    // Entering a line closes the bar and also restores keyboard focus.
+    let mut output = ctx.run_ui(raw(vec![key(egui::Key::Colon)]), |ui| {
+        app.handle_chart_input(ui.ctx());
+    });
+    output.textures_delta.clear();
+    app.prompt.set_input("status");
+    let mut output = ctx.run_ui(raw(vec![key(egui::Key::Enter)]), |ui| {
+        let ctx = ui.ctx().clone();
+        app.bottom_panel(ui, &ctx);
+    });
+    output.textures_delta.clear();
+    assert!(!app.prompt.is_active());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+}
 
 #[test]
 fn context_text_summarises_core_state() {

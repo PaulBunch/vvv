@@ -1,0 +1,438 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+use crate::Viewport;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn quote(path: &str) -> String {
+    format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn open_series(state: &mut CoreState) -> TestResult {
+    state.execute(&format!("open {}", quote(&fixture("simple.csv"))))?;
+    Ok(())
+}
+
+#[test]
+fn open_creates_focuses_and_reuses_the_root_view() -> TestResult {
+    let mut state = CoreState::new();
+    assert_eq!(state.focus_path().view, None);
+    assert_eq!(state.focus_coordinates(), "");
+    assert!(matches!(
+        state.resolve_view(None),
+        Err(FocusError::NoFocusedView)
+    ));
+
+    open_series(&mut state)?;
+    assert_eq!(state.focus_path().view, Some(ViewId(1)));
+    assert_eq!(state.focus_coordinates(), "view=1");
+    assert_eq!(state.resolve_view(None)?, ViewId(1));
+
+    // `open` replaces content of the focused view; focus and id stay.
+    state.execute(&format!("open {}", quote(&fixture("simple.csv"))))?;
+    assert_eq!(state.focus_path().view, Some(ViewId(1)));
+    assert_eq!(
+        state.focus_state().view_ids().collect::<Vec<_>>(),
+        [ViewId(1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn ohlc_open_sets_the_main_pane() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!(
+        "open {} ohlc=open,high,low,close volume=volume",
+        quote(&fixture("ohlc.csv"))
+    ))?;
+    assert_eq!(state.focus_coordinates(), "view=1 pane=main");
+    assert_eq!(state.focus_state().active_pane(), Some(MAIN_PANE));
+
+    // Replacing with generic content clears the optional pane.
+    open_series(&mut state)?;
+    assert_eq!(state.focus_coordinates(), "view=1");
+    assert_eq!(state.focus_state().active_pane(), None);
+    Ok(())
+}
+
+#[test]
+fn failed_open_does_not_create_a_view() {
+    let mut state = CoreState::new();
+    let missing = fixture("missing.csv");
+    assert!(state.execute(&format!("open {}", quote(&missing))).is_err());
+    assert_eq!(state.focus_path().view, None);
+    assert_eq!(state.focus_coordinates(), "");
+}
+
+#[test]
+fn view_ids_are_monotonic_and_never_reused() -> TestResult {
+    let mut state = CoreState::new();
+    assert_eq!(state.create_view().get(), 1);
+    let two = state.create_view();
+    assert_eq!(two.get(), 2);
+    assert_eq!(state.focus_path().view, Some(two));
+
+    state.close_view(two)?;
+    assert_eq!(state.focus_path().view, Some(ViewId(1)));
+    let three = state.create_view();
+    assert_eq!(three.get(), 3, "closed ids are not reused");
+    assert_eq!(state.focus_path().view, Some(three));
+
+    state.close_view(three)?;
+    state.close_view(ViewId(1))?;
+    assert_eq!(state.focus_path().view, None);
+    assert_eq!(state.create_view().get(), 4);
+    Ok(())
+}
+
+#[test]
+fn moving_a_view_keeps_ids_and_focus() -> TestResult {
+    let mut state = CoreState::new();
+    let one = state.create_view();
+    let two = state.create_view();
+    let three = state.create_view();
+    state.activate_view(one)?;
+    let before = state.focus_snapshot();
+
+    state.move_view(three, 0)?;
+    assert_eq!(state.focus_path().view, Some(one));
+    assert_eq!(
+        state.focus_state().view_ids().collect::<Vec<_>>(),
+        [three, one, two]
+    );
+    assert_eq!(state.focus_snapshot().active, before.active);
+    assert_eq!(state.focus_snapshot().next_view_id, before.next_view_id);
+    Ok(())
+}
+
+#[test]
+fn activation_updates_mru_and_restores_the_remembered_pane() -> TestResult {
+    let mut state = CoreState::new();
+    let one = state.create_view();
+    let two = state.create_view();
+    state.set_view_active_pane(one, Some("main"))?;
+    state.activate_view(one)?;
+    assert_eq!(state.focus_coordinates(), "view=1 pane=main");
+    assert_eq!(state.focus_state().mru(), &[one, two]);
+
+    state.activate_view(two)?;
+    assert_eq!(state.focus_path().view, Some(two));
+    assert_eq!(state.focus_state().active_pane(), None);
+    assert_eq!(state.focus_state().mru(), &[two, one]);
+
+    state.activate_view(one)?;
+    assert_eq!(state.focus_state().active_pane(), Some("main"));
+    assert!(matches!(
+        state.activate_view(ViewId(9)),
+        Err(FocusError::UnknownView(ViewId(9)))
+    ));
+    Ok(())
+}
+
+#[test]
+fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
+    let mut state = CoreState::new();
+    let one = state.create_view();
+    let two = state.create_view();
+    let three = state.create_view();
+
+    // MRU first: activate 1, 3, 2 -> closing 2 picks 3.
+    state.activate_view(one)?;
+    state.activate_view(three)?;
+    state.activate_view(two)?;
+    state.close_view(two)?;
+    assert_eq!(state.focus_path().view, Some(three));
+
+    // Closing a non-focused view leaves focus unchanged.
+    state.close_view(one)?;
+    assert_eq!(state.focus_path().view, Some(three));
+
+    // No MRU alternative: right neighbour, then left, then none.
+    let snapshot = FocusSnapshot {
+        next_view_id: 4,
+        views: vec![
+            ViewFocusSnapshot {
+                id: ViewId(1),
+                active_pane: None,
+            },
+            ViewFocusSnapshot {
+                id: ViewId(2),
+                active_pane: None,
+            },
+            ViewFocusSnapshot {
+                id: ViewId(3),
+                active_pane: None,
+            },
+        ],
+        active: FocusPath {
+            view: Some(ViewId(2)),
+            pane: None,
+        },
+        mru: vec![ViewId(2)],
+    };
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(snapshot);
+    assert_eq!(restored.focus_path().view, Some(ViewId(2)));
+    restored.close_view(ViewId(2))?;
+    assert_eq!(restored.focus_path().view, Some(ViewId(3)));
+
+    let snapshot = FocusSnapshot {
+        next_view_id: 3,
+        views: vec![
+            ViewFocusSnapshot {
+                id: ViewId(1),
+                active_pane: None,
+            },
+            ViewFocusSnapshot {
+                id: ViewId(2),
+                active_pane: None,
+            },
+        ],
+        active: FocusPath {
+            view: Some(ViewId(2)),
+            pane: None,
+        },
+        mru: vec![ViewId(2)],
+    };
+    restored.restore_focus_snapshot(snapshot);
+    restored.close_view(ViewId(2))?;
+    assert_eq!(restored.focus_path().view, Some(ViewId(1)));
+
+    restored.close_view(ViewId(1))?;
+    assert_eq!(restored.focus_path().view, None);
+    assert_eq!(restored.focus_coordinates(), "");
+    Ok(())
+}
+
+#[test]
+fn view_selector_resolves_without_moving_focus_and_never_falls_back() -> TestResult {
+    let mut state = CoreState::new();
+    let one = state.create_view();
+    let two = state.create_view();
+    let three = state.create_view();
+    state.activate_view(three)?;
+    let before = state.focus_snapshot();
+
+    assert_eq!(state.resolve_view(None)?, three);
+    assert_eq!(state.resolve_view(Some("1"))?, one);
+    assert_eq!(state.resolve_view(Some("2"))?, two);
+    assert_eq!(state.resolve_view(Some("03"))?, three);
+    assert_eq!(state.focus_snapshot(), before, "view= never moves focus");
+
+    assert!(matches!(
+        state.resolve_view(Some("9")),
+        Err(FocusError::UnknownView(ViewId(9)))
+    ));
+    assert_eq!(state.focus_snapshot(), before, "no fallback mutation");
+    for bad in ["", "0", "abc", "-1", "+1", "1.0", "99999999999"] {
+        assert!(
+            matches!(
+                state.resolve_view(Some(bad)),
+                Err(FocusError::InvalidViewSelector(_))
+            ),
+            "{bad}"
+        );
+        assert_eq!(state.focus_snapshot(), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_and_viewport_updates_are_no_ops_on_the_focus_path() -> TestResult {
+    let mut state = CoreState::new();
+    open_series(&mut state)?;
+    let before = state.focus_snapshot();
+
+    // Picker preview resolves a target without touching core focus.
+    assert_eq!(state.resolve_view(Some("1"))?, ViewId(1));
+    // Wheel/pan feedback updates the viewport, not the focus path.
+    state.record_engine_viewport(Viewport {
+        x_min: 0.0,
+        x_max: 4.0,
+        y_min: 0.0,
+        y_max: 6.0,
+    });
+    state.record_engine_view_state(crate::ViewState::default());
+    assert_eq!(state.focus_snapshot(), before);
+
+    // Transient keyboard focus does not change the path either.
+    state.enter_keyboard_focus(KeyboardFocus::CommandBar);
+    state.enter_keyboard_focus(KeyboardFocus::Modal);
+    assert_eq!(state.focus_snapshot(), before);
+    Ok(())
+}
+
+#[test]
+fn keyboard_focus_restores_without_changing_the_focus_path() -> TestResult {
+    let mut state = CoreState::new();
+    open_series(&mut state)?;
+    let path = state.focus_snapshot();
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Chart);
+
+    state.enter_keyboard_focus(KeyboardFocus::CommandBar);
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::CommandBar);
+    assert_eq!(state.focus_snapshot(), path);
+
+    state.enter_keyboard_focus(KeyboardFocus::Picker);
+    state.restore_keyboard_focus();
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::CommandBar);
+    state.restore_keyboard_focus();
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(state.focus_snapshot(), path);
+
+    // Restoring with an empty stack is a no-op.
+    state.restore_keyboard_focus();
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Chart);
+    Ok(())
+}
+
+#[test]
+fn focus_snapshot_round_trips_through_json() -> TestResult {
+    let mut state = CoreState::new();
+    open_series(&mut state)?;
+    let one = ViewId(1);
+    let two = state.create_view();
+    state.set_view_active_pane(two, Some("main"))?;
+    state.activate_view(one)?;
+
+    let json = serde_json::to_string(&state.focus_snapshot())?;
+    let snapshot: FocusSnapshot = serde_json::from_str(&json)?;
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(snapshot);
+
+    assert_eq!(restored.focus_path(), state.focus_path());
+    assert_eq!(
+        restored.focus_state().view_ids().collect::<Vec<_>>(),
+        [one, two]
+    );
+    assert_eq!(restored.focus_state().mru(), state.focus_state().mru());
+    assert_eq!(restored.focus_state().next_view_id(), 3);
+    assert_eq!(restored.create_view().get(), 3, "ids stay unique");
+
+    // Transient state is not persisted.
+    state.set_keyboard_focus(KeyboardFocus::Modal);
+    assert!(!json.contains("modal") && !json.contains("keyboard"));
+    Ok(())
+}
+
+#[test]
+fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
+    let snapshot = FocusSnapshot {
+        next_view_id: 2,
+        views: vec![
+            ViewFocusSnapshot {
+                id: ViewId(1),
+                active_pane: None,
+            },
+            ViewFocusSnapshot {
+                id: ViewId(4),
+                active_pane: Some("main".to_string()),
+            },
+        ],
+        active: FocusPath {
+            view: ViewId::new(9),
+            pane: None,
+        },
+        mru: vec![ViewId(9), ViewId(4), ViewId(4)],
+    };
+    let restored = FocusState::from_snapshot(snapshot);
+    assert_eq!(restored.focused_view(), Some(ViewId(4)), "MRU fallback");
+    assert_eq!(restored.active_pane(), Some("main"));
+    assert_eq!(restored.next_view_id(), 5, "next id stays above max");
+    assert_eq!(restored.mru(), &[ViewId(4)]);
+
+    // No MRU target: first available view.
+    let snapshot = FocusSnapshot {
+        next_view_id: 1,
+        views: vec![
+            ViewFocusSnapshot {
+                id: ViewId(3),
+                active_pane: None,
+            },
+            ViewFocusSnapshot {
+                id: ViewId(2),
+                active_pane: None,
+            },
+        ],
+        active: FocusPath {
+            view: ViewId::new(9),
+            pane: None,
+        },
+        mru: Vec::new(),
+    };
+    let restored = FocusState::from_snapshot(snapshot);
+    assert_eq!(restored.focused_view(), Some(ViewId(3)));
+    assert_eq!(restored.next_view_id(), 4);
+
+    // Empty views: focus absent until the first open creates a view.
+    let restored = FocusState::from_snapshot(FocusSnapshot::default());
+    assert_eq!(restored.focused_view(), None);
+    assert_eq!(restored.next_view_id(), 1);
+    Ok(())
+}
+
+#[test]
+fn restoring_drops_invalid_and_duplicate_records() -> TestResult {
+    let snapshot: FocusSnapshot = serde_json::from_str(
+        r#"{
+            "next_view_id": 1,
+            "views": [
+                {"id": 0, "active_pane": null},
+                {"id": 2, "active_pane": "  "},
+                {"id": 2, "active_pane": "main"},
+                {"id": 3, "active_pane": " price "}
+            ],
+            "active": {"view": 2, "pane": "main"},
+            "mru": [9, 3, 3, 0]
+        }"#,
+    )?;
+    let restored = FocusState::from_snapshot(snapshot);
+    assert_eq!(
+        restored.view_ids().collect::<Vec<_>>(),
+        [ViewId(2), ViewId(3)]
+    );
+    assert_eq!(restored.focused_view(), Some(ViewId(2)));
+    assert_eq!(restored.active_pane(), Some("main"));
+    assert_eq!(restored.mru(), &[ViewId(2), ViewId(3)]);
+    assert_eq!(restored.next_view_id(), 4);
+    Ok(())
+}
+
+#[test]
+fn focus_coordinates_are_flat_key_value_pairs() {
+    let empty = FocusPath::default();
+    assert_eq!(empty.coordinates(), "");
+    let view_only = FocusPath {
+        view: ViewId::new(2),
+        pane: None,
+    };
+    assert_eq!(view_only.coordinates(), "view=2");
+    let with_pane = FocusPath {
+        view: ViewId::new(3),
+        pane: Some("main".to_string()),
+    };
+    assert_eq!(with_pane.coordinates(), "view=3 pane=main");
+    assert!(!with_pane.coordinates().contains("panel="));
+    assert!(!with_pane.coordinates().contains("group="));
+}
+
+#[test]
+fn view_id_parsing_and_formatting() {
+    let id: ViewId = "12".parse().expect("valid id");
+    assert_eq!(id.get(), 12);
+    assert_eq!(id.to_string(), "12");
+    assert!(ViewId::new(0).is_none());
+    for bad in ["0", "", "x", "-1", "+1"] {
+        assert!(matches!(
+            ViewId::parse(bad),
+            Err(FocusError::InvalidViewSelector(_))
+        ));
+    }
+}

@@ -1,0 +1,651 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! Structural session focus: focus path, stable view ids and transient
+//! keyboard focus.
+//!
+//! In 0.1.0 the `Session panel -> Tab group -> Tab` containers are implicit
+//! singletons, so the path collapses to the active [`ViewId`] plus its optional
+//! chart pane. Each view still remembers its own active pane, and the
+//! activation history drives deterministic close fallback. Keyboard focus is
+//! transient UI state and never changes the structural focus path.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::CoreState;
+
+/// Name of the implicit main chart pane of an OHLC view.
+pub const MAIN_PANE: &str = "main";
+
+/// Stable session-scoped numeric View id (`1`, `2`, ...).
+///
+/// Assigned when a view is created, unchanged by move/reorder, persisted with
+/// the session and never reused within a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ViewId(u32);
+
+impl ViewId {
+    /// Builds a valid view id; zero is not a valid id.
+    #[must_use]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == 0 { None } else { Some(Self(raw)) }
+    }
+
+    /// Returns the numeric id.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Parses a bare positive decimal id, the value of the `view=` selector.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::InvalidViewSelector`] for empty, signed, non-digit,
+    /// overflowing or zero values.
+    pub fn parse(raw: &str) -> Result<Self, FocusError> {
+        if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(FocusError::InvalidViewSelector(raw.to_string()));
+        }
+        let value = raw
+            .parse::<u32>()
+            .map_err(|_| FocusError::InvalidViewSelector(raw.to_string()))?;
+        Self::new(value).ok_or_else(|| FocusError::InvalidViewSelector(raw.to_string()))
+    }
+}
+
+impl fmt::Display for ViewId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl FromStr for ViewId {
+    type Err = FocusError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+/// Error from focus path operations and `view=` resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FocusError {
+    /// A command without a selector needs a focused view, but none exists.
+    NoFocusedView,
+    /// The `view=` value is not a simple positive numeric id.
+    InvalidViewSelector(String),
+    /// The id does not name an existing view; there is no focused fallback.
+    UnknownView(ViewId),
+}
+
+impl fmt::Display for FocusError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoFocusedView => write!(f, "no focused view"),
+            Self::InvalidViewSelector(raw) => write!(
+                f,
+                "invalid view selector `{raw}`; expected a positive numeric view id"
+            ),
+            Self::UnknownView(id) => write!(f, "unknown view `{id}`"),
+        }
+    }
+}
+
+impl std::error::Error for FocusError {}
+
+/// Structural focus path in the 0.1.0 collapsed hierarchy.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FocusPath {
+    /// Active view (the implicit tab in 0.1.0), if any.
+    pub view: Option<ViewId>,
+    /// Active chart pane inside an OHLC view; absent for generic/table views.
+    pub pane: Option<String>,
+}
+
+impl FocusPath {
+    /// Formats compact focus coordinates as flat `key=value` pairs.
+    ///
+    /// `panel=` and `group=` are reserved for Stage 4 and are not emitted in
+    /// 0.1.0. An empty path has no coordinates.
+    #[must_use]
+    pub fn coordinates(&self) -> String {
+        let Some(view) = self.view else {
+            return String::new();
+        };
+        let mut out = format!("view={}", view.get());
+        if let Some(pane) = self.pane.as_deref() {
+            out.push_str(" pane=");
+            out.push_str(pane);
+        }
+        out
+    }
+}
+
+/// One view's remembered focus child for the persistence format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewFocusSnapshot {
+    /// Stable view id.
+    pub id: ViewId,
+    /// Remembered active chart pane of the view.
+    #[serde(default)]
+    pub active_pane: Option<String>,
+}
+
+/// Serializable structural focus state for the future session format.
+///
+/// Transient keyboard focus, open command bar/modal/picker state and runtime UI
+/// handles are deliberately not part of this snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FocusSnapshot {
+    /// Next id to assign; persisted so ids are never reused after restore.
+    pub next_view_id: u32,
+    /// Existing views in layout order with remembered active panes.
+    pub views: Vec<ViewFocusSnapshot>,
+    /// Authoritative focus path.
+    pub active: FocusPath,
+    /// Activation history, most recent first.
+    pub mru: Vec<ViewId>,
+}
+
+impl Default for FocusSnapshot {
+    fn default() -> Self {
+        Self {
+            next_view_id: 1,
+            views: Vec::new(),
+            active: FocusPath::default(),
+            mru: Vec::new(),
+        }
+    }
+}
+
+/// Single session-level structural focus state.
+///
+/// The implicit session panel, tab group and tab remember the active view
+/// through [`FocusPath::view`]; every view remembers its active chart pane in
+/// `views`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusState {
+    next_view_id: u32,
+    views: Vec<ViewFocus>,
+    path: FocusPath,
+    mru: Vec<ViewId>,
+}
+
+impl Default for FocusState {
+    fn default() -> Self {
+        Self {
+            next_view_id: 1,
+            views: Vec::new(),
+            path: FocusPath::default(),
+            mru: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViewFocus {
+    id: ViewId,
+    active_pane: Option<String>,
+}
+
+impl FocusState {
+    /// Creates an empty focus state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The authoritative structural focus path.
+    #[must_use]
+    pub fn path(&self) -> &FocusPath {
+        &self.path
+    }
+
+    /// The focused view, if any.
+    #[must_use]
+    pub const fn focused_view(&self) -> Option<ViewId> {
+        self.path.view
+    }
+
+    /// The active chart pane of the focused view, if any.
+    #[must_use]
+    pub fn active_pane(&self) -> Option<&str> {
+        self.path.pane.as_deref()
+    }
+
+    /// Existing views in layout order.
+    pub fn view_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        self.views.iter().map(|view| view.id)
+    }
+
+    /// Whether `id` names an existing view.
+    #[must_use]
+    pub fn contains_view(&self, id: ViewId) -> bool {
+        self.views.iter().any(|view| view.id == id)
+    }
+
+    /// The next id that [`create_view`](Self::create_view) will assign.
+    #[must_use]
+    pub const fn next_view_id(&self) -> u32 {
+        self.next_view_id
+    }
+
+    /// Activation history, most recent first.
+    #[must_use]
+    pub fn mru(&self) -> &[ViewId] {
+        &self.mru
+    }
+
+    /// Creates a view, assigns the next id and focuses it.
+    ///
+    /// Ids are monotonically assigned and never reused within the session.
+    pub fn create_view(&mut self) -> ViewId {
+        let raw = self.next_view_id.max(1);
+        let id = ViewId(raw);
+        self.next_view_id = raw.saturating_add(1).max(1);
+        self.views.push(ViewFocus {
+            id,
+            active_pane: None,
+        });
+        self.focus_view(id);
+        id
+    }
+
+    /// Ensures a focused view exists, creating the root view when empty.
+    pub fn ensure_focused_view(&mut self) -> ViewId {
+        if let Some(id) = self.path.view.filter(|&id| self.contains_view(id)) {
+            return id;
+        }
+        let fallback = self
+            .mru
+            .iter()
+            .copied()
+            .find(|&id| self.contains_view(id))
+            .or_else(|| self.views.first().map(|view| view.id));
+        if let Some(id) = fallback {
+            self.focus_view(id);
+            return id;
+        }
+        self.create_view()
+    }
+
+    /// Activates `id` as the user or a documented activation command would.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist; state is unchanged.
+    pub fn activate_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+        if !self.contains_view(id) {
+            return Err(FocusError::UnknownView(id));
+        }
+        self.focus_view(id);
+        Ok(())
+    }
+
+    /// Closes `id` and applies deterministic fallback when it was focused.
+    ///
+    /// The fallback is the last active remaining view (MRU), then the right
+    /// neighbour, then the left neighbour, or no focus when no views remain.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+        let Some(index) = self.views.iter().position(|view| view.id == id) else {
+            return Err(FocusError::UnknownView(id));
+        };
+        self.views.remove(index);
+        self.mru.retain(|&view| view != id);
+        if self.path.view != Some(id) {
+            return Ok(());
+        }
+        let fallback = self
+            .mru
+            .iter()
+            .copied()
+            .find(|&view| self.contains_view(view))
+            .or_else(|| self.views.get(index).map(|view| view.id))
+            .or_else(|| {
+                index
+                    .checked_sub(1)
+                    .and_then(|left| self.views.get(left))
+                    .map(|view| view.id)
+            });
+        if let Some(target) = fallback {
+            self.focus_view(target);
+        } else {
+            self.path = FocusPath::default();
+        }
+        Ok(())
+    }
+
+    /// Moves a view to `to_index` in layout order without changing its id or
+    /// focus.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn move_view(&mut self, id: ViewId, to_index: usize) -> Result<(), FocusError> {
+        let from = self
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .ok_or(FocusError::UnknownView(id))?;
+        let view = self.views.remove(from);
+        let index = to_index.min(self.views.len());
+        self.views.insert(index, view);
+        Ok(())
+    }
+
+    /// Sets the remembered active chart pane of a view.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn set_view_active_pane(
+        &mut self,
+        id: ViewId,
+        pane: Option<&str>,
+    ) -> Result<(), FocusError> {
+        let pane = normalize_pane(pane);
+        let focused = self.path.view == Some(id);
+        let Some(view) = self.views.iter_mut().find(|view| view.id == id) else {
+            return Err(FocusError::UnknownView(id));
+        };
+        view.active_pane = pane.clone();
+        if focused {
+            self.path.pane = pane;
+        }
+        Ok(())
+    }
+
+    /// Resolves the single `view=<id>` selector (or the focused view when
+    /// `selector` is `None`) without changing focus.
+    ///
+    /// An explicit selector never falls back to the focused view; an unknown
+    /// id is an error.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::NoFocusedView`] for `None` without a focused view,
+    /// [`FocusError::InvalidViewSelector`] for a malformed value, or
+    /// [`FocusError::UnknownView`] for a missing id.
+    pub fn resolve_view(&self, selector: Option<&str>) -> Result<ViewId, FocusError> {
+        match selector {
+            None => self.path.view.ok_or(FocusError::NoFocusedView),
+            Some(raw) => {
+                let id = ViewId::parse(raw)?;
+                if self.contains_view(id) {
+                    Ok(id)
+                } else {
+                    Err(FocusError::UnknownView(id))
+                }
+            }
+        }
+    }
+
+    /// Compact focus coordinates (`view=1` or `view=1 pane=main`).
+    #[must_use]
+    pub fn coordinates(&self) -> String {
+        self.path.coordinates()
+    }
+
+    /// Captures the structural focus state for session persistence.
+    #[must_use]
+    pub fn snapshot(&self) -> FocusSnapshot {
+        FocusSnapshot {
+            next_view_id: self.next_view_id,
+            views: self
+                .views
+                .iter()
+                .map(|view| ViewFocusSnapshot {
+                    id: view.id,
+                    active_pane: view.active_pane.clone(),
+                })
+                .collect(),
+            active: self.path.clone(),
+            mru: self.mru.clone(),
+        }
+    }
+
+    /// Restores structural focus with deterministic validation and fallback.
+    ///
+    /// Duplicate or zero view ids and dangling MRU entries are dropped. A
+    /// missing focused target falls back to the MRU, then the first available
+    /// view, then no focus. The next id stays above every existing id.
+    #[must_use]
+    pub fn from_snapshot(snapshot: FocusSnapshot) -> Self {
+        let mut views: Vec<ViewFocus> = Vec::new();
+        for record in snapshot.views {
+            if record.id.get() == 0 || views.iter().any(|view| view.id == record.id) {
+                continue;
+            }
+            views.push(ViewFocus {
+                id: record.id,
+                active_pane: normalize_pane_owned(record.active_pane),
+            });
+        }
+        let max_id = views.iter().map(|view| view.id.get()).max().unwrap_or(0);
+        let next_view_id = snapshot.next_view_id.max(max_id.saturating_add(1)).max(1);
+        let mut mru: Vec<ViewId> = Vec::new();
+        for id in snapshot.mru {
+            if views.iter().any(|view| view.id == id) && !mru.contains(&id) {
+                mru.push(id);
+            }
+        }
+        let active_view = snapshot
+            .active
+            .view
+            .filter(|id| views.iter().any(|view| view.id == *id));
+        let target = active_view
+            .or_else(|| mru.first().copied())
+            .or_else(|| views.first().map(|view| view.id));
+        let mut state = Self {
+            next_view_id,
+            views,
+            path: FocusPath::default(),
+            mru,
+        };
+        if let Some(id) = target {
+            let explicit_pane = if active_view == Some(id) {
+                normalize_pane_owned(snapshot.active.pane)
+            } else {
+                None
+            };
+            let remembered = state
+                .views
+                .iter()
+                .find(|view| view.id == id)
+                .and_then(|view| view.active_pane.clone());
+            let pane = explicit_pane.or(remembered);
+            if let Some(view) = state.views.iter_mut().find(|view| view.id == id) {
+                view.active_pane = pane.clone();
+            }
+            state.path = FocusPath {
+                view: Some(id),
+                pane,
+            };
+            state.touch_mru(id);
+        }
+        state
+    }
+
+    /// Replaces the focused view's content: keeps focus and sets the default
+    /// chart pane for OHLC content, or clears panes for generic content.
+    pub(crate) fn open_view(&mut self, has_bars: bool) -> ViewId {
+        let id = self.ensure_focused_view();
+        let pane = has_bars.then_some(MAIN_PANE);
+        if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
+            view.active_pane = pane.map(str::to_string);
+        }
+        if self.path.view == Some(id) {
+            self.path.pane = pane.map(str::to_string);
+        }
+        id
+    }
+
+    fn focus_view(&mut self, id: ViewId) {
+        let pane = self
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .and_then(|view| view.active_pane.clone());
+        self.path = FocusPath {
+            view: Some(id),
+            pane,
+        };
+        self.touch_mru(id);
+    }
+
+    fn touch_mru(&mut self, id: ViewId) {
+        self.mru.retain(|&view| view != id);
+        self.mru.insert(0, id);
+    }
+}
+
+/// Transient owner of keyboard input, separate from the structural focus path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyboardFocus {
+    /// Chart canvas.
+    #[default]
+    Chart,
+    /// Data-table panel or search field.
+    Table,
+    /// In-GUI `:` command bar.
+    CommandBar,
+    /// Picker / search overlay.
+    Picker,
+    /// Modal dialog.
+    Modal,
+}
+
+impl CoreState {
+    /// Structural focus state.
+    #[must_use]
+    pub fn focus_state(&self) -> &FocusState {
+        &self.focus
+    }
+
+    /// The authoritative focus path.
+    #[must_use]
+    pub fn focus_path(&self) -> &FocusPath {
+        self.focus.path()
+    }
+
+    /// Compact focus coordinates for the status bar and command bar.
+    #[must_use]
+    pub fn focus_coordinates(&self) -> String {
+        self.focus.coordinates()
+    }
+
+    /// Resolves `view=<id>` (or the focused view) without changing focus.
+    ///
+    /// # Errors
+    ///
+    /// See [`FocusState::resolve_view`].
+    pub fn resolve_view(&self, selector: Option<&str>) -> Result<ViewId, FocusError> {
+        self.focus.resolve_view(selector)
+    }
+
+    /// Creates a view, assigns its stable id and focuses it.
+    pub fn create_view(&mut self) -> ViewId {
+        self.focus.create_view()
+    }
+
+    /// Activates a view as user interaction or an activation command would.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn activate_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+        self.focus.activate_view(id)
+    }
+
+    /// Closes a view and applies deterministic focus fallback.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+        self.focus.close_view(id)
+    }
+
+    /// Moves a view in layout order without changing its id or focus.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn move_view(&mut self, id: ViewId, to_index: usize) -> Result<(), FocusError> {
+        self.focus.move_view(id, to_index)
+    }
+
+    /// Sets a view's remembered active chart pane.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn set_view_active_pane(
+        &mut self,
+        id: ViewId,
+        pane: Option<&str>,
+    ) -> Result<(), FocusError> {
+        self.focus.set_view_active_pane(id, pane)
+    }
+
+    /// Captures structural focus for persistence.
+    #[must_use]
+    pub fn focus_snapshot(&self) -> FocusSnapshot {
+        self.focus.snapshot()
+    }
+
+    /// Restores validated structural focus with deterministic fallback.
+    pub fn restore_focus_snapshot(&mut self, snapshot: FocusSnapshot) {
+        self.focus = FocusState::from_snapshot(snapshot);
+    }
+
+    /// Current transient keyboard focus owner.
+    #[must_use]
+    pub const fn keyboard_focus(&self) -> KeyboardFocus {
+        self.keyboard_focus
+    }
+
+    /// Sets the transient keyboard focus directly.
+    pub fn set_keyboard_focus(&mut self, focus: KeyboardFocus) {
+        self.keyboard_focus = focus;
+    }
+
+    /// Moves transient keyboard focus into `focus`, remembering the previous
+    /// owner for [`restore_keyboard_focus`](Self::restore_keyboard_focus).
+    pub fn enter_keyboard_focus(&mut self, focus: KeyboardFocus) {
+        self.keyboard_focus_return.push(self.keyboard_focus);
+        self.keyboard_focus = focus;
+    }
+
+    /// Restores the keyboard focus owner saved by the last
+    /// [`enter_keyboard_focus`](Self::enter_keyboard_focus).
+    pub fn restore_keyboard_focus(&mut self) {
+        if let Some(previous) = self.keyboard_focus_return.pop() {
+            self.keyboard_focus = previous;
+        }
+    }
+}
+
+fn normalize_pane(pane: Option<&str>) -> Option<String> {
+    pane.map(str::trim)
+        .filter(|pane| !pane.is_empty())
+        .map(str::to_string)
+}
+
+fn normalize_pane_owned(pane: Option<String>) -> Option<String> {
+    normalize_pane(pane.as_deref())
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,7 +12,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_core::CoreState;
+use vvv_core::{CoreState, KeyboardFocus};
 
 use super::VvvApp;
 
@@ -48,6 +48,7 @@ impl VvvApp {
         }
 
         if ctx.input(|input| input.key_pressed(egui::Key::Colon)) {
+            self.core.enter_keyboard_focus(KeyboardFocus::CommandBar);
             self.prompt.activate();
             return;
         }

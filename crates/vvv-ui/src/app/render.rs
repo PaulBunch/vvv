@@ -41,6 +41,9 @@ impl VvvApp {
                 });
                 if pressed_inside {
                     self.table_state.focused = false;
+                    if self.core.keyboard_focus() == vvv_core::KeyboardFocus::Table {
+                        self.core.set_keyboard_focus(vvv_core::KeyboardFocus::Chart);
+                    }
                 }
                 let pixels_per_point = ui.ctx().pixels_per_point();
                 let width = (rect.width() * pixels_per_point).round().max(1.0) as u32;

@@ -25,7 +25,7 @@ use eframe::egui;
 use ferrochart_core::interaction::CursorIcon;
 
 use vvv_chart::ChartRenderer;
-use vvv_core::CoreState;
+use vvv_core::{CoreState, KeyboardFocus};
 
 use crate::UiError;
 use crate::paint::ChartBlit;
@@ -105,8 +105,12 @@ impl eframe::App for VvvApp {
         let open = self.core.show_table();
         if !open {
             self.table_state.focused = false;
+            if self.core.keyboard_focus() == KeyboardFocus::Table {
+                self.core.set_keyboard_focus(KeyboardFocus::Chart);
+            }
         } else if !self.table_was_open {
             self.table_state.focused = true;
+            self.core.set_keyboard_focus(KeyboardFocus::Table);
         }
         self.table_was_open = open;
         self.bottom_panel(ui, &ctx);

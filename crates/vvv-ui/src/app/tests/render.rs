@@ -18,7 +18,7 @@ use crate::paint::ChartBlit;
 use crate::prompt::CommandPrompt;
 use crate::table::{TableFilter, TableState};
 
-use super::support::{open_series_fixture, quote, render_core};
+use super::support::{open_series_fixture, quote, render_core, test_app};
 
 #[test]
 fn ohlc_dataset_renders_candles_and_volume() -> Result<(), String> {
@@ -42,6 +42,35 @@ fn ohlc_dataset_renders_candles_and_volume() -> Result<(), String> {
     let rgba = render_core(&core, &mut renderer)?;
     assert_eq!(rgba.len(), 320 * 200 * 4);
     Ok(())
+}
+
+#[test]
+fn pointer_hover_and_wheel_do_not_change_the_focus_path() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let path = app.core.focus_snapshot();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        events: vec![
+            egui::Event::PointerMoved(egui::pos2(400.0, 300.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    assert_eq!(app.core.focus_snapshot(), path);
 }
 
 #[test]

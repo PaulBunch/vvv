@@ -7,7 +7,7 @@
 use eframe::egui;
 
 use vvv_chart::theme::GRUVBOX_DARK;
-use vvv_core::CoreState;
+use vvv_core::{CoreState, KeyboardFocus};
 
 use crate::table::{TableAction, TableFilter};
 use crate::theme;
@@ -34,6 +34,7 @@ impl VvvApp {
 
         if keys.escape {
             self.prompt.cancel();
+            self.core.restore_keyboard_focus();
         }
         if self.prompt.is_active() {
             self.apply_navigation(keys);
@@ -79,11 +80,12 @@ impl VvvApp {
             ctx.copy_text(status_clipboard_text(&self.status, &self.core));
         }
 
-        if keys.enter
-            && self.prompt.is_active()
-            && let Some(line) = self.prompt.take_line()
-        {
-            self.run_line(&line);
+        if keys.enter && self.prompt.is_active() {
+            let line = self.prompt.take_line();
+            self.core.restore_keyboard_focus();
+            if let Some(line) = line {
+                self.run_line(&line);
+            }
         }
     }
 
@@ -95,6 +97,7 @@ impl VvvApp {
     /// selections natively.
     fn handle_idle_clipboard(&mut self, ctx: &egui::Context, panel_rect: egui::Rect) {
         if let Some(text) = ctx.input(|input| middle_click_paste(&input.events, panel_rect)) {
+            self.core.enter_keyboard_focus(KeyboardFocus::CommandBar);
             self.prompt.activate();
             self.prompt.insert_text(&text);
             return;
@@ -121,6 +124,7 @@ impl VvvApp {
         // The table row counter lives here, so it must be computed before the
         // table panel draws; `table_rows` refreshes the matched cache itself.
         let rows = table_rows(&self.core, &mut self.table_filter);
+        let focus = focus_coordinates(&self.core);
         let message_color = if message.starts_with("error") {
             GRUVBOX_DARK.status_danger
         } else {
@@ -133,7 +137,16 @@ impl VvvApp {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // Right to left, most stable value first: live updates must not
-                // shift the labels at the right edge.
+                // shift the labels at the right edge. Focus coordinates own the
+                // section nearest the right window edge.
+                if !focus.is_empty() {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(focus)
+                            .font(theme::meta_font())
+                            .color(theme::color(GRUVBOX_DARK.text_muted)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
+                }
                 ui.add(egui::Label::new(
                     egui::RichText::new(points)
                         .font(theme::meta_font())
@@ -179,88 +192,102 @@ impl VvvApp {
     }
 
     fn command_line(&mut self, ui: &mut egui::Ui) {
+        let focus = focus_coordinates(&self.core);
         let size = ui.available_size();
         ui.allocate_ui_with_layout(
             size,
-            egui::Layout::left_to_right(egui::Align::Center),
+            egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let font = theme::ui_font();
-                let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ':'));
-                let (prompt_rect, prompt_response) = ui
-                    .allocate_exact_size(egui::vec2(advance, theme::ROW_UI), egui::Sense::click());
-
-                // Ghost text is view-only until `Right` accepts it. Requiring
-                // the caret at the end keeps normal arrow-key editing intact.
-                let mut ghost =
-                    if command_caret_at_end(ui.ctx(), self.prompt.input().chars().count()) {
-                        self.prompt.ghost()
-                    } else {
-                        None
-                    };
-                let accepted = ghost.is_some()
-                    && ui.input(|input| input.modifiers.is_none())
-                    && ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
-                    });
-                if accepted {
-                    self.prompt.accept_ghost();
-                    ghost = None;
+                if !focus.is_empty() {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(focus)
+                            .font(theme::meta_font())
+                            .color(theme::color(GRUVBOX_DARK.text_muted)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
                 }
-
-                let mut line = self.prompt.input().to_string();
-                let width = ui.available_width();
-                let output = egui::TextEdit::singleline(&mut line)
-                    .id(command_input_id())
-                    .lock_focus(true)
-                    .font(font.clone())
-                    .text_color(theme::color(GRUVBOX_DARK.text_primary))
-                    .frame(egui::Frame::NONE)
-                    .margin(egui::Margin::ZERO)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .min_size(egui::vec2(width, theme::ROW_UI))
-                    .desired_width(width)
-                    .show(ui);
-                if line != self.prompt.input() {
-                    self.prompt.set_input(&line);
-                }
-                if self.prompt.take_caret_to_end() {
-                    let end = egui::text::CCursor::new(self.prompt.input().chars().count());
-                    let mut state = output.state.clone();
-                    state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
-                    state.store(ui.ctx(), command_input_id());
-                }
-                // The prompt glyph sits on the editable text's baseline and
-                // occupies exactly one mono cell before the first character.
-                let color = theme::color(GRUVBOX_DARK.text_primary);
-                let colon = ui
-                    .painter()
-                    .layout_no_wrap(":".to_owned(), font.clone(), color);
-                ui.painter().galley(
-                    egui::pos2(prompt_rect.left(), output.galley_pos.y),
-                    colon,
-                    color,
-                );
-                if let Some(suffix) = ghost {
-                    let ghost_color = theme::color(GRUVBOX_DARK.text_disabled);
-                    let ghost_pos = egui::pos2(
-                        output.galley_pos.x + output.galley.size().x,
-                        output.galley_pos.y,
-                    );
-                    let ghost =
-                        ui.painter()
-                            .layout_no_wrap(suffix.to_owned(), font.clone(), ghost_color);
-                    ui.painter().galley(ghost_pos, ghost, ghost_color);
-                }
-                if prompt_response.clicked() {
-                    output.response.request_focus();
-                }
-                // Keep keyboard focus in the command line while it is open.
-                output.response.request_focus();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.command_input(ui);
+                });
             },
         );
+    }
+
+    fn command_input(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let font = theme::ui_font();
+        let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ':'));
+        let (prompt_rect, prompt_response) =
+            ui.allocate_exact_size(egui::vec2(advance, theme::ROW_UI), egui::Sense::click());
+
+        // Ghost text is view-only until `Right` accepts it. Requiring
+        // the caret at the end keeps normal arrow-key editing intact.
+        let mut ghost = if command_caret_at_end(ui.ctx(), self.prompt.input().chars().count()) {
+            self.prompt.ghost()
+        } else {
+            None
+        };
+        let accepted = ghost.is_some()
+            && ui.input(|input| input.modifiers.is_none())
+            && ui
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight));
+        if accepted {
+            self.prompt.accept_ghost();
+            ghost = None;
+        }
+
+        let mut line = self.prompt.input().to_string();
+        let width = ui.available_width();
+        let output = egui::TextEdit::singleline(&mut line)
+            .id(command_input_id())
+            .lock_focus(true)
+            .font(font.clone())
+            .text_color(theme::color(GRUVBOX_DARK.text_primary))
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .align(egui::Align2::LEFT_CENTER)
+            .min_size(egui::vec2(width, theme::ROW_UI))
+            .desired_width(width)
+            .show(ui);
+        if line != self.prompt.input() {
+            self.prompt.set_input(&line);
+        }
+        if self.prompt.take_caret_to_end() {
+            let end = egui::text::CCursor::new(self.prompt.input().chars().count());
+            let mut state = output.state.clone();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), command_input_id());
+        }
+        // The prompt glyph sits on the editable text's baseline and
+        // occupies exactly one mono cell before the first character.
+        let color = theme::color(GRUVBOX_DARK.text_primary);
+        let colon = ui
+            .painter()
+            .layout_no_wrap(":".to_owned(), font.clone(), color);
+        ui.painter().galley(
+            egui::pos2(prompt_rect.left(), output.galley_pos.y),
+            colon,
+            color,
+        );
+        if let Some(suffix) = ghost {
+            let ghost_color = theme::color(GRUVBOX_DARK.text_disabled);
+            let ghost_pos = egui::pos2(
+                output.galley_pos.x + output.galley.size().x,
+                output.galley_pos.y,
+            );
+            let ghost = ui
+                .painter()
+                .layout_no_wrap(suffix.to_owned(), font.clone(), ghost_color);
+            ui.painter().galley(ghost_pos, ghost, ghost_color);
+        }
+        if prompt_response.clicked() {
+            output.response.request_focus();
+        }
+        // Keep keyboard focus in the command line while it is open.
+        output.response.request_focus();
     }
 
     pub(super) fn table_panel(&mut self, ui: &mut egui::Ui) {
@@ -348,6 +375,9 @@ impl VvvApp {
         });
         if pressed_inside {
             self.table_state.focused = true;
+            if !self.prompt.is_active() {
+                self.core.set_keyboard_focus(KeyboardFocus::Table);
+            }
         }
 
         // Structural separator between the chart and the table (ui-style
@@ -372,6 +402,11 @@ impl VvvApp {
             }
         }
     }
+}
+
+/// Compact focus coordinates for the status and command bars.
+pub(super) fn focus_coordinates(core: &CoreState) -> String {
+    core.focus_coordinates()
 }
 
 /// Dataset basename for the status bar; the full path stays in the clipboard.

@@ -64,6 +64,8 @@ impl CoreState {
         self.touch_viewport();
         self.annotations.clear();
         self.touch_annotations();
+        let has_bars = self.is_ohlc();
+        self.focus.open_view(has_bars);
 
         let mut message = format!("opened {}", path.display());
         if let Some(summary) = summary

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::focus::{FocusState, KeyboardFocus};
 use crate::profile::ParsingProfile;
 use crate::{
     Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, Presentation, Series,
@@ -36,6 +37,9 @@ pub struct CoreState {
     pub(crate) show_row_numbers: bool,
     pub(crate) table_pad: Option<usize>,
     pub(crate) table_search: String,
+    pub(crate) focus: FocusState,
+    pub(crate) keyboard_focus: KeyboardFocus,
+    pub(crate) keyboard_focus_return: Vec<KeyboardFocus>,
 }
 
 impl Default for CoreState {
@@ -60,6 +64,9 @@ impl Default for CoreState {
             show_row_numbers: true,
             table_pad: None,
             table_search: String::new(),
+            focus: FocusState::default(),
+            keyboard_focus: KeyboardFocus::default(),
+            keyboard_focus_return: Vec::new(),
         }
     }
 }
