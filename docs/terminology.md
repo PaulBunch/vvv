@@ -78,7 +78,7 @@ Table views do not wrap an engine; they are first-party `egui` surfaces inside a
 | **UI panel**      | Window edge                      | Table, settings, command/status chrome | None                         | None                  | No                  | Table now; settings 3.20 |
 | **Session panel** | Inside a session (Stage 4)       | One or more tab groups in a split layout; one group by default | None | None                  | Via its tabs' views | Stage 4                  |
 
-**Main pane** is the first (top) pane of an OHLC view; **secondary pane** is any pane below it. Price series live in the main pane; volume and future indicator panes are secondary.
+The **primary pane** (pane id 1) is the first (top) pane of an OHLC view; **secondary panes** (pane id 2 and below) follow below it. Price series live in the primary pane; volume and future indicator panes are secondary.
 
 **Session panel is a UI panel.** Session panels are window chrome whose content is one or more **tab groups**. A **split layout** arranges tab groups horizontally or vertically inside a session panel; "split" is a layout mode, not an entity. A **chart pane** is not a UI panel: it is an engine layout unit inside one OHLC view.
 
@@ -103,7 +103,7 @@ Table views do not wrap an engine; they are first-party `egui` surfaces inside a
 | :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------- |
 | **Focus path**        | The single active branch `Session panel → Tab group → Tab → View → [Chart pane]`, stored in core/session state; the default target for commands without selectors and the structural focus shown in the status/command bar.                                          | Keyboard focus; a UI widget handle. |
 | **Keyboard focus**    | Transient ownership of keyboard input (chart canvas, table, command bar, picker/search field). It may move to a modal or command bar without changing the focus path.                                                                                                | The focus path.                     |
-| **Focus coordinates** | The compact `key=value` display of the focus path (`panel=`, `group=`, `view=`, optional `pane=`); derived targets (`dataset`, `series`, `axis`) are resolved inside the focused view, not focus levels. | Command path syntax. |
+| **Focus coordinates** | Compact display tokens of the focus path using one/two-letter keys and colon (`pl:<id>`, `g:<id>`, `v:<id>`, optional `p:<id>`); only necessary levels are shown, all values are numeric ids, and command selectors keep the full `key=value` form. Derived targets (`dataset`, `series`, `axis`) are resolved inside the focused view, not focus levels. | Command path syntax. |
 | **View id**           | A stable session-scoped numeric identifier assigned when a View is created (`1`, `2`, ...), persisted in the session, unaffected by reorder/move and never reused within the session. The View id is the value of the single `view=` selector. The display title is separate and may duplicate; no separate tab-level or generic target key is introduced. | Tab order/index; a file name; alternate addressing keys. |
 
 Focus is an explicit visible target with one authoritative path per session; a container remembers its active child so returning restores it. Hover and wheel scrolling never change the focus path. See [focus-model.ru.md](focus-model.ru.md) for the approved transitions, fallback, persistence and Zed findings.
@@ -134,8 +134,8 @@ Window
 └── View area
     ├── View 1 (own rectangle, own axes and time axis)
     │   └── OHLC chart (one Chart engine)
-    │       ├── Pane: price (main, right price scale)
-    │       └── Pane: volume (below, own right price scale)
+    │       ├── Pane 1 (primary, right price scale)
+    │       └── Pane 2 (secondary, below, own right price scale)
     ├── View 2 (own rectangle, own axes)
     │   └── Generic chart (one Plot engine)
     └── ...
@@ -172,7 +172,7 @@ An editor-style **split pane** is a tab-group split, not a chart pane. When disc
 
 ## 6. What can be opened where
 
-| Content                                | OHLC main pane                        | OHLC secondary pane | Generic view              | Separate view           |
+| Content                                | OHLC primary pane                     | OHLC secondary pane | Generic view              | Separate view           |
 | :------------------------------------- | :------------------------------------ | :------------------ | :------------------------ | :---------------------- |
 | Primary OHLC price series              | Yes; one now, several with 3.8        | No                  | Close projection only     | Yes, as an OHLC view    |
 | Primary value series from the table    | No in 0.1.0                           | No                  | Yes                       | Yes, as a generic view  |
@@ -194,17 +194,17 @@ Rules:
 
 ## 7. Axes and scales
 
-| Capability                 | OHLC main pane                                        | OHLC secondary pane             | Generic view     |
-| :------------------------- | :---------------------------------------------------- | :------------------------------ | :--------------- |
-| Time / X axis              | Shared by all panes                                   | Shared                          | Own per view     |
-| Left value axis            | Not available                                         | Not available                   | Yes              |
-| Right value axis           | Yes                                                   | Yes, its own scale              | Yes              |
-| Logarithmic value scale    | Right scale                                           | Its own right scale             | Per side         |
-| Percentage / indexed scale | 3.9 (vendor-native)                                   | Not applicable (volume)         | Planned 3.10     |
-| Manual X range             | Shared; panning any pane moves time                   | Shared                          | Per view/axis    |
-| Manual Y range             | Right scale                                           | Own right scale (command later) | Left/right       |
-| `fit`                      | X + right                                             | X + own right later             | Per axis         |
-| Core annotations           | `vline`/`zone` across panes; `hline` on the main pane | `vline`/`zone` only             | Rules and labels |
+| Capability                 | OHLC primary pane                                        | OHLC secondary pane             | Generic view     |
+| :------------------------- | :------------------------------------------------------- | :------------------------------ | :--------------- |
+| Time / X axis              | Shared by all panes                                      | Shared                          | Own per view     |
+| Left value axis            | Not available                                            | Not available                   | Yes              |
+| Right value axis           | Yes                                                      | Yes, its own scale              | Yes              |
+| Logarithmic value scale    | Right scale                                              | Its own right scale             | Per side         |
+| Percentage / indexed scale | 3.9 (vendor-native)                                      | Not applicable (volume)         | Planned 3.10     |
+| Manual X range             | Shared; panning any pane moves time                      | Shared                          | Per view/axis    |
+| Manual Y range             | Right scale                                              | Own right scale (command later) | Left/right       |
+| `fit`                      | X + right                                                | X + own right later             | Per axis         |
+| Core annotations           | `vline`/`zone` across panes; `hline` on the primary pane | `vline`/`zone` only             | Rules and labels |
 
 The market chart has only a right price scale. Multiple price series (3.8) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
 
@@ -216,7 +216,7 @@ Status values: **now** = implemented today; **0.1.0** = planned for the release 
 | :------------------------------------------- | :----------------------------------------------- | :------------------------------- | :------------------------------- |
 | Primary data                                 | One OHLC price series                            | One or more value series         | OHLC multiple series: post 3.8   |
 | Mark kinds                                   | Candles, OHLC bars, close line/area/scatter/bars | Line, area, scatter, bars        | Both now                         |
-| Volume                                       | Overlay in the main pane                         | Not applicable                   | Separate volume pane: 0.1.0      |
+| Volume                                       | Overlay in the primary pane                      | Not applicable                   | Separate volume pane: 0.1.0      |
 | Value axes                                   | Right only                                       | Left and right                   | OHLC left axis stays unavailable |
 | Multiple marks with independent Y            | No (one price series now)                        | Yes                              | OHLC multiple series: post 3.8   |
 | Chart panes                                  | None yet; volume pane in 0.1.0                   | No pane concept                  | Indicator panes later            |
@@ -287,4 +287,4 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 - Distinguish **primary**, **close projection**, **linked volume** and **derived** content. Do not call an indicator or a count a primary series.
 - **Synchronized views** means separate engine instances. Panes are structurally time-aligned, not synchronized.
 - **Engine** is the vendored `Chart`/`Plot`; **view** is the first-party `ChartView`/`PlotView`; **renderer** is `ChartRenderer` and its backend.
-- **Focus** means the structural **focus path** unless explicitly qualified as **keyboard focus**; say **focus coordinates** for its displayed `key=value` form.
+- **Focus** means the structural **focus path** unless explicitly qualified as **keyboard focus**; say **focus coordinates** for its displayed compact colon-token form (`v:1`, etc.).

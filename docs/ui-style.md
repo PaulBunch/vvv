@@ -159,10 +159,11 @@ Table data uses one extra inner-padding rule, mirroring the column menu: `6 px` 
 
 ### Status bar
 
-The status line reads left to right as dataset name → outcome, while the right cluster holds numbers. Order that cluster from the most to the least stable value, so live updates never shift the labels at the right edge:
+The status line reads left to right as dataset name → outcome, while the right cluster holds numbers and the focus coordinates. Order that cluster from the most to the least stable value, so live updates never shift the labels at the right edge. Focus coordinates are the most stable context and own the section nearest the right edge:
 
-`191/1000 rows · 1 ann · 1000 pts` — `pts` sits at the right edge.
+`191/1000 rows · 1 ann · 1000 pts · v:1` — `v:1` sits at the right edge.
 
+- Focus coordinates use compact `key:value` tokens with one- or two-letter keys (`pl`, `g`, `v`, `p`), colon instead of `=`, and numeric ids only; show only the levels necessary for addressing (`v:1` in 0.1.0, `p:2` only for a non-primary pane, `pl:`/`g:` only when the path needs them).
 - Counts are compact: no spaces around `/`; abbreviate only with tokens already used by the chart readouts (`pts`, `ann`).
 - A value that does not apply (no annotations, table closed) drops its label and its gap; the remaining labels keep their order.
 

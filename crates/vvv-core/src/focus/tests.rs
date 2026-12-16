@@ -32,7 +32,7 @@ fn open_creates_focuses_and_reuses_the_root_view() -> TestResult {
 
     open_series(&mut state)?;
     assert_eq!(state.focus_path().view, Some(ViewId(1)));
-    assert_eq!(state.focus_coordinates(), "view=1");
+    assert_eq!(state.focus_coordinates(), "v:1");
     assert_eq!(state.resolve_view(None)?, ViewId(1));
 
     // `open` replaces content of the focused view; focus and id stay.
@@ -46,18 +46,18 @@ fn open_creates_focuses_and_reuses_the_root_view() -> TestResult {
 }
 
 #[test]
-fn ohlc_open_sets_the_main_pane() -> TestResult {
+fn ohlc_open_sets_the_primary_pane() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!(
         "open {} ohlc=open,high,low,close volume=volume",
         quote(&fixture("ohlc.csv"))
     ))?;
-    assert_eq!(state.focus_coordinates(), "view=1 pane=main");
-    assert_eq!(state.focus_state().active_pane(), Some(MAIN_PANE));
+    assert_eq!(state.focus_coordinates(), "v:1");
+    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
 
     // Replacing with generic content clears the optional pane.
     open_series(&mut state)?;
-    assert_eq!(state.focus_coordinates(), "view=1");
+    assert_eq!(state.focus_coordinates(), "v:1");
     assert_eq!(state.focus_state().active_pane(), None);
     Ok(())
 }
@@ -117,9 +117,9 @@ fn activation_updates_mru_and_restores_the_remembered_pane() -> TestResult {
     let mut state = CoreState::new();
     let one = state.create_view();
     let two = state.create_view();
-    state.set_view_active_pane(one, Some("main"))?;
+    state.set_view_active_pane(one, Some(PaneId(2)))?;
     state.activate_view(one)?;
-    assert_eq!(state.focus_coordinates(), "view=1 pane=main");
+    assert_eq!(state.focus_coordinates(), "v:1 p:2");
     assert_eq!(state.focus_state().mru(), &[one, two]);
 
     state.activate_view(two)?;
@@ -128,7 +128,9 @@ fn activation_updates_mru_and_restores_the_remembered_pane() -> TestResult {
     assert_eq!(state.focus_state().mru(), &[two, one]);
 
     state.activate_view(one)?;
-    assert_eq!(state.focus_state().active_pane(), Some("main"));
+    assert_eq!(state.focus_state().active_pane(), Some(PaneId(2)));
+    state.set_view_active_pane(one, Some(PRIMARY_PANE))?;
+    assert_eq!(state.focus_coordinates(), "v:1");
     assert!(matches!(
         state.activate_view(ViewId(9)),
         Err(FocusError::UnknownView(ViewId(9)))
@@ -299,7 +301,7 @@ fn focus_snapshot_round_trips_through_json() -> TestResult {
     open_series(&mut state)?;
     let one = ViewId(1);
     let two = state.create_view();
-    state.set_view_active_pane(two, Some("main"))?;
+    state.set_view_active_pane(two, Some(PaneId(2)))?;
     state.activate_view(one)?;
 
     let json = serde_json::to_string(&state.focus_snapshot())?;
@@ -314,6 +316,8 @@ fn focus_snapshot_round_trips_through_json() -> TestResult {
     );
     assert_eq!(restored.focus_state().mru(), state.focus_state().mru());
     assert_eq!(restored.focus_state().next_view_id(), 3);
+    restored.activate_view(two)?;
+    assert_eq!(restored.focus_state().active_pane(), Some(PaneId(2)));
     assert_eq!(restored.create_view().get(), 3, "ids stay unique");
 
     // Transient state is not persisted.
@@ -333,7 +337,7 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
             },
             ViewFocusSnapshot {
                 id: ViewId(4),
-                active_pane: Some("main".to_string()),
+                active_pane: Some(PaneId(2)),
             },
         ],
         active: FocusPath {
@@ -344,7 +348,7 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
     };
     let restored = FocusState::from_snapshot(snapshot);
     assert_eq!(restored.focused_view(), Some(ViewId(4)), "MRU fallback");
-    assert_eq!(restored.active_pane(), Some("main"));
+    assert_eq!(restored.active_pane(), Some(PaneId(2)));
     assert_eq!(restored.next_view_id(), 5, "next id stays above max");
     assert_eq!(restored.mru(), &[ViewId(4)]);
 
@@ -384,12 +388,12 @@ fn restoring_drops_invalid_and_duplicate_records() -> TestResult {
         r#"{
             "next_view_id": 1,
             "views": [
-                {"id": 0, "active_pane": null},
-                {"id": 2, "active_pane": "  "},
-                {"id": 2, "active_pane": "main"},
-                {"id": 3, "active_pane": " price "}
+                {"id": 0, "active_pane": 1},
+                {"id": 2, "active_pane": 0},
+                {"id": 2, "active_pane": 1},
+                {"id": 3, "active_pane": 2}
             ],
-            "active": {"view": 2, "pane": "main"},
+            "active": {"view": 2, "pane": 1},
             "mru": [9, 3, 3, 0]
         }"#,
     )?;
@@ -399,32 +403,38 @@ fn restoring_drops_invalid_and_duplicate_records() -> TestResult {
         [ViewId(2), ViewId(3)]
     );
     assert_eq!(restored.focused_view(), Some(ViewId(2)));
-    assert_eq!(restored.active_pane(), Some("main"));
+    assert_eq!(restored.active_pane(), Some(PRIMARY_PANE));
     assert_eq!(restored.mru(), &[ViewId(2), ViewId(3)]);
     assert_eq!(restored.next_view_id(), 4);
     Ok(())
 }
 
 #[test]
-fn focus_coordinates_are_flat_key_value_pairs() {
+fn focus_coordinates_use_compact_colon_tokens() {
     let empty = FocusPath::default();
     assert_eq!(empty.coordinates(), "");
     let view_only = FocusPath {
         view: ViewId::new(2),
         pane: None,
     };
-    assert_eq!(view_only.coordinates(), "view=2");
-    let with_pane = FocusPath {
+    assert_eq!(view_only.coordinates(), "v:2");
+    let primary = FocusPath {
         view: ViewId::new(3),
-        pane: Some("main".to_string()),
+        pane: Some(PRIMARY_PANE),
     };
-    assert_eq!(with_pane.coordinates(), "view=3 pane=main");
-    assert!(!with_pane.coordinates().contains("panel="));
-    assert!(!with_pane.coordinates().contains("group="));
+    assert_eq!(primary.coordinates(), "v:3");
+    let secondary = FocusPath {
+        view: ViewId::new(3),
+        pane: Some(PaneId(2)),
+    };
+    assert_eq!(secondary.coordinates(), "v:3 p:2");
+    assert!(!secondary.coordinates().contains('='));
+    assert!(!secondary.coordinates().contains("panel"));
+    assert!(!secondary.coordinates().contains("group"));
 }
 
 #[test]
-fn view_id_parsing_and_formatting() {
+fn view_and_pane_id_parsing_and_formatting() {
     let id: ViewId = "12".parse().expect("valid id");
     assert_eq!(id.get(), 12);
     assert_eq!(id.to_string(), "12");
@@ -433,6 +443,16 @@ fn view_id_parsing_and_formatting() {
         assert!(matches!(
             ViewId::parse(bad),
             Err(FocusError::InvalidViewSelector(_))
+        ));
+    }
+    let pane: PaneId = "2".parse().expect("valid pane id");
+    assert_eq!(pane.get(), 2);
+    assert_eq!(pane.to_string(), "2");
+    assert!(PaneId::new(0).is_none());
+    for bad in ["0", "", "x", "-1", "+1"] {
+        assert!(matches!(
+            PaneId::parse(bad),
+            Err(FocusError::InvalidPaneSelector(_))
         ));
     }
 }

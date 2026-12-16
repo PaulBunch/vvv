@@ -27,8 +27,8 @@ pub use command::{
     catalog, find, parse,
 };
 pub use focus::{
-    FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, MAIN_PANE, ViewFocusSnapshot,
-    ViewId,
+    FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, PRIMARY_PANE, PaneId,
+    ViewFocusSnapshot, ViewId,
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{

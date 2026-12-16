@@ -83,7 +83,7 @@ Contract with the core: pass prepared columns once (avoid rebuilding mark data p
 
 **Presentation state.** `vvv-core` owns the view-level `ChartStyle` and each series' `Presentation`; core setters bump a monotonic `presentation_revision`. The chart layer compares `(data_revision, presentation_revision)` and, when either changed, re-applies axis and mark options once, rebuilding mark data only for a new `data_revision` (and replacing a mark at the same index when its kind switches). `ChartView` follows the same split: a new `data_revision` replaces the OHLC columns, while a presentation-only revision updates `SeriesOptions` (color, `visible`) and `Appearance` (`price_axis`, `time_axis`, `grid`). Pan/zoom still changes only the viewport and never re-enters the data path.
 
-Annotations are a first-party `LayerPlugin` overlay on the market `Chart` (the main pane) as well as plot rules on `Plot`; both read the core `Annotation` model in logical coordinates, so pan/zoom and prepends need no data rebuild.
+Annotations are a first-party `LayerPlugin` overlay on the market `Chart` (the primary pane) as well as plot rules on `Plot`; both read the core `Annotation` model in logical coordinates, so pan/zoom and prepends need no data rebuild.
 
 Host decision: the UI host is `egui`/`eframe`; `ferrochart-winit` is deliberately not vendored. Rationale and the `egui` vs `winit` comparison: [ferrochart-audit.ru.md](ferrochart-audit.ru.md) (RU).
 

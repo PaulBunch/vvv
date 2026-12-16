@@ -17,14 +17,14 @@ use crate::table::TableFilter;
 use super::support::{open_series_fixture, quote, test_app};
 
 #[test]
-fn focus_coordinates_are_compact_flat_key_values() {
+fn focus_coordinates_are_compact_colon_tokens() {
     let core = CoreState::new();
     assert_eq!(focus_coordinates(&core), "");
 
     let mut core = CoreState::new();
     let mut status = String::new();
     open_series_fixture(&mut core, &mut status);
-    assert_eq!(focus_coordinates(&core), "view=1");
+    assert_eq!(focus_coordinates(&core), "v:1");
 
     let mut ohlc = CoreState::new();
     let path = format!(
@@ -38,7 +38,7 @@ fn focus_coordinates_are_compact_flat_key_values() {
         ))
         .is_ok()
     );
-    assert_eq!(focus_coordinates(&ohlc), "view=1 pane=main");
+    assert_eq!(focus_coordinates(&ohlc), "v:1");
 }
 
 #[test]

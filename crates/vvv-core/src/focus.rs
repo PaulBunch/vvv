@@ -17,8 +17,57 @@ use serde::{Deserialize, Serialize};
 
 use crate::CoreState;
 
-/// Name of the implicit main chart pane of an OHLC view.
-pub const MAIN_PANE: &str = "main";
+/// Primary chart pane id (the first pane) of an OHLC view.
+pub const PRIMARY_PANE: PaneId = PaneId(1);
+
+/// Stable session-scoped numeric Chart pane id (`1`, `2`, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PaneId(u32);
+
+impl PaneId {
+    /// Builds a valid pane id; ids start at `1`.
+    #[must_use]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == 0 { None } else { Some(Self(raw)) }
+    }
+
+    /// Returns the numeric id.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Parses a bare positive decimal id.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::InvalidPaneSelector`] for empty, signed, non-digit,
+    /// overflowing or zero values.
+    pub fn parse(raw: &str) -> Result<Self, FocusError> {
+        if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(FocusError::InvalidPaneSelector(raw.to_string()));
+        }
+        let value = raw
+            .parse::<u32>()
+            .map_err(|_| FocusError::InvalidPaneSelector(raw.to_string()))?;
+        Self::new(value).ok_or_else(|| FocusError::InvalidPaneSelector(raw.to_string()))
+    }
+}
+
+impl fmt::Display for PaneId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl FromStr for PaneId {
+    type Err = FocusError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
 
 /// Stable session-scoped numeric View id (`1`, `2`, ...).
 ///
@@ -79,6 +128,8 @@ pub enum FocusError {
     NoFocusedView,
     /// The `view=` value is not a simple positive numeric id.
     InvalidViewSelector(String),
+    /// A pane reference is not a simple positive numeric id.
+    InvalidPaneSelector(String),
     /// The id does not name an existing view; there is no focused fallback.
     UnknownView(ViewId),
 }
@@ -90,6 +141,10 @@ impl fmt::Display for FocusError {
             Self::InvalidViewSelector(raw) => write!(
                 f,
                 "invalid view selector `{raw}`; expected a positive numeric view id"
+            ),
+            Self::InvalidPaneSelector(raw) => write!(
+                f,
+                "invalid pane selector `{raw}`; expected a positive numeric pane id"
             ),
             Self::UnknownView(id) => write!(f, "unknown view `{id}`"),
         }
@@ -105,23 +160,25 @@ pub struct FocusPath {
     /// Active view (the implicit tab in 0.1.0), if any.
     pub view: Option<ViewId>,
     /// Active chart pane inside an OHLC view; absent for generic/table views.
-    pub pane: Option<String>,
+    pub pane: Option<PaneId>,
 }
 
 impl FocusPath {
-    /// Formats compact focus coordinates as flat `key=value` pairs.
+    /// Formats compact focus display tokens as flat `key:value` pairs.
     ///
-    /// `panel=` and `group=` are reserved for Stage 4 and are not emitted in
-    /// 0.1.0. An empty path has no coordinates.
+    /// Display keys are one/two letters (`pl` panel, `g` group, `v` view, `p`
+    /// pane); command selectors keep their full `key=value` form. Only levels
+    /// necessary for addressing are emitted: in 0.1.0 that is `v:<id>`, plus
+    /// `p:<id>` for a non-primary pane. `pl:`/`g:` are reserved for Stage 4.
+    /// An empty path has no coordinates.
     #[must_use]
     pub fn coordinates(&self) -> String {
         let Some(view) = self.view else {
             return String::new();
         };
-        let mut out = format!("view={}", view.get());
-        if let Some(pane) = self.pane.as_deref() {
-            out.push_str(" pane=");
-            out.push_str(pane);
+        let mut out = format!("v:{}", view.get());
+        if let Some(pane) = self.pane.filter(|&pane| pane != PRIMARY_PANE) {
+            out.push_str(&format!(" p:{}", pane.get()));
         }
         out
     }
@@ -134,7 +191,7 @@ pub struct ViewFocusSnapshot {
     pub id: ViewId,
     /// Remembered active chart pane of the view.
     #[serde(default)]
-    pub active_pane: Option<String>,
+    pub active_pane: Option<PaneId>,
 }
 
 /// Serializable structural focus state for the future session format.
@@ -192,7 +249,7 @@ impl Default for FocusState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ViewFocus {
     id: ViewId,
-    active_pane: Option<String>,
+    active_pane: Option<PaneId>,
 }
 
 impl FocusState {
@@ -216,8 +273,8 @@ impl FocusState {
 
     /// The active chart pane of the focused view, if any.
     #[must_use]
-    pub fn active_pane(&self) -> Option<&str> {
-        self.path.pane.as_deref()
+    pub const fn active_pane(&self) -> Option<PaneId> {
+        self.path.pane
     }
 
     /// Existing views in layout order.
@@ -352,14 +409,14 @@ impl FocusState {
     pub fn set_view_active_pane(
         &mut self,
         id: ViewId,
-        pane: Option<&str>,
+        pane: Option<PaneId>,
     ) -> Result<(), FocusError> {
         let pane = normalize_pane(pane);
         let focused = self.path.view == Some(id);
         let Some(view) = self.views.iter_mut().find(|view| view.id == id) else {
             return Err(FocusError::UnknownView(id));
         };
-        view.active_pane = pane.clone();
+        view.active_pane = pane;
         if focused {
             self.path.pane = pane;
         }
@@ -391,7 +448,7 @@ impl FocusState {
         }
     }
 
-    /// Compact focus coordinates (`view=1` or `view=1 pane=main`).
+    /// Compact focus coordinates (`v:1`, plus `p:<id>` for a non-primary pane).
     #[must_use]
     pub fn coordinates(&self) -> String {
         self.path.coordinates()
@@ -407,7 +464,7 @@ impl FocusState {
                 .iter()
                 .map(|view| ViewFocusSnapshot {
                     id: view.id,
-                    active_pane: view.active_pane.clone(),
+                    active_pane: view.active_pane,
                 })
                 .collect(),
             active: self.path.clone(),
@@ -429,7 +486,7 @@ impl FocusState {
             }
             views.push(ViewFocus {
                 id: record.id,
-                active_pane: normalize_pane_owned(record.active_pane),
+                active_pane: normalize_pane(record.active_pane),
             });
         }
         let max_id = views.iter().map(|view| view.id.get()).max().unwrap_or(0);
@@ -455,7 +512,7 @@ impl FocusState {
         };
         if let Some(id) = target {
             let explicit_pane = if active_view == Some(id) {
-                normalize_pane_owned(snapshot.active.pane)
+                normalize_pane(snapshot.active.pane)
             } else {
                 None
             };
@@ -463,10 +520,10 @@ impl FocusState {
                 .views
                 .iter()
                 .find(|view| view.id == id)
-                .and_then(|view| view.active_pane.clone());
+                .and_then(|view| view.active_pane);
             let pane = explicit_pane.or(remembered);
             if let Some(view) = state.views.iter_mut().find(|view| view.id == id) {
-                view.active_pane = pane.clone();
+                view.active_pane = pane;
             }
             state.path = FocusPath {
                 view: Some(id),
@@ -481,12 +538,12 @@ impl FocusState {
     /// chart pane for OHLC content, or clears panes for generic content.
     pub(crate) fn open_view(&mut self, has_bars: bool) -> ViewId {
         let id = self.ensure_focused_view();
-        let pane = has_bars.then_some(MAIN_PANE);
+        let pane = has_bars.then_some(PRIMARY_PANE);
         if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
-            view.active_pane = pane.map(str::to_string);
+            view.active_pane = pane;
         }
         if self.path.view == Some(id) {
-            self.path.pane = pane.map(str::to_string);
+            self.path.pane = pane;
         }
         id
     }
@@ -496,7 +553,7 @@ impl FocusState {
             .views
             .iter()
             .find(|view| view.id == id)
-            .and_then(|view| view.active_pane.clone());
+            .and_then(|view| view.active_pane);
         self.path = FocusPath {
             view: Some(id),
             pane,
@@ -594,7 +651,7 @@ impl CoreState {
     pub fn set_view_active_pane(
         &mut self,
         id: ViewId,
-        pane: Option<&str>,
+        pane: Option<PaneId>,
     ) -> Result<(), FocusError> {
         self.focus.set_view_active_pane(id, pane)
     }
@@ -637,14 +694,8 @@ impl CoreState {
     }
 }
 
-fn normalize_pane(pane: Option<&str>) -> Option<String> {
-    pane.map(str::trim)
-        .filter(|pane| !pane.is_empty())
-        .map(str::to_string)
-}
-
-fn normalize_pane_owned(pane: Option<String>) -> Option<String> {
-    normalize_pane(pane.as_deref())
+fn normalize_pane(pane: Option<PaneId>) -> Option<PaneId> {
+    pane.filter(|pane| pane.get() != 0)
 }
 
 #[cfg(test)]

@@ -48,9 +48,9 @@ Parsing, catalog, execution, and structured outcomes remain the responsibility o
 
 - Bottom panel shows a compact status bar: `text.meta` (`12 px` monospace), `12 px` horizontal inset (the same inset as the Level-1 text), content vertically centered in the `30 px` fill (Zed measures its status bar at `30 px` of fill with `4 + 22 + 4` inside, plus its own `1 px` divider).
 - **Left side:** dataset **basename** (no full path; `no dataset` when empty), then a `24 px` gap and the last human-readable message from `CommandOutput` / `CommandError` (or blank). Path-carrying messages keep only the basename (`opened series.csv`). Errors use `danger`; other messages use `text.secondary`.
-- **Right side:** compact statistics only, monospace and right-aligned: total point count (`400 pts`) and annotation count when non-zero (`3 ann`). X/Y ranges stay on the axes; the full path, ranges and annotation list remain in the `Ctrl+C` clipboard text.
+- **Right side:** compact focus coordinates nearest the right edge (`v:1`; additional `pl:`, `g:`, `p:` only when needed for addressing, with numeric ids), then compact statistics, monospace and right-aligned: total point count (`400 pts`) and annotation count when non-zero (`3 ann`). X/Y ranges stay on the axes; the full selector path, ranges and annotation list remain in the `Ctrl+C` clipboard text.
 - Key-binding hints are **not** shown in the status bar. Users who want a reminder press `?` (or run `help`).
-- The message truncates before it can push the statistics away; the stats column never moves on hover or live updates.
+- The message truncates before it can push the statistics or focus coordinates away; the right cluster never moves on hover or live updates.
 - No completion UI is visible.
 - Chart has full focus for pan/zoom and other direct interaction.
 
@@ -65,7 +65,7 @@ Entered exclusively by pressing `:`.
 - Level-1 candidate popup appears immediately above the bottom panel, touching it with **zero gap** (initially showing the most relevant / frequent commands from the catalog).
 - The Level-2 card stays closed when the prompt opens; it appears only after `Tab` / `Shift+Tab` cycling or an exact typed command/alias (see §5).
 - Ghost text shows the untyped suffix of the best canonical-name candidate; it is display-only until accepted with `Right` (see §4.3).
-- The right-side chart context may stay visible or be temporarily replaced by the command line; the bottom panel height is stable.
+- The right-side focus coordinates stay visible at the right edge in the same compact token form while the command line uses the remaining width; the bottom panel height is stable.
 
 ### 3.3 Exit from active mode
 
