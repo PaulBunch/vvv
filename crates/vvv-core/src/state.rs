@@ -3,9 +3,11 @@
 
 //! Headless domain core state shared by the CLI, GUI, and future MCP.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::focus::{FocusState, KeyboardFocus};
+use crate::focus::{FocusState, KeyboardFocus, ViewId};
 use crate::profile::ParsingProfile;
 use crate::{
     Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, Presentation, Series,
@@ -15,21 +17,152 @@ use crate::{
 /// Default spaces between data-table columns.
 pub const DEFAULT_TABLE_PAD: usize = 2;
 
+/// Session-scoped dataset number (`1`, `2`, ...); never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DatasetId(pub(crate) u32);
+
+impl DatasetId {
+    /// Builds a valid dataset id; zero is not a valid id.
+    #[must_use]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == 0 { None } else { Some(Self(raw)) }
+    }
+
+    /// Returns the numeric id.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Parses a bare positive decimal id.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        raw.parse::<u32>().ok().and_then(Self::new)
+    }
+}
+
+impl fmt::Display for DatasetId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// View-scoped series number (`1`, `2`, ...); reused when a series leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeriesId(pub(crate) u32);
+
+impl SeriesId {
+    /// Builds a valid series id; zero is not a valid id.
+    #[must_use]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == 0 { None } else { Some(Self(raw)) }
+    }
+
+    /// Returns the numeric id.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Parses a bare positive decimal id.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        raw.parse::<u32>().ok().and_then(Self::new)
+    }
+}
+
+impl fmt::Display for SeriesId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// One registered session dataset and its parsed table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatasetEntry {
+    /// Session-scoped dataset number.
+    pub id: DatasetId,
+    /// Source file path.
+    pub path: PathBuf,
+    /// Stable hash of the file content.
+    pub fingerprint: String,
+    /// Parsing recipe recorded for this dataset.
+    pub profile: ParsingProfile,
+    /// Parsed series for the last applied mapping.
+    pub dataset: Dataset,
+    /// Raw table snapshot and mapped-column metadata.
+    pub table: TableData,
+}
+
+impl DatasetEntry {
+    /// Display name of the dataset (usually the file stem).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.dataset.name
+    }
+}
+
+/// One series resolved on a view, with its dataset source and presentation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewSeries {
+    /// View-scoped `Series id`.
+    pub id: SeriesId,
+    /// Source dataset id.
+    pub dataset: DatasetId,
+    /// Index of the series in the source dataset.
+    pub dataset_series: usize,
+    /// How the series is drawn on this view.
+    pub presentation: Presentation,
+}
+
+/// Public view of one session dataset for `status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetSummary {
+    /// Session-scoped dataset number.
+    pub id: DatasetId,
+    /// Display name.
+    pub name: String,
+    /// Source file path.
+    pub path: PathBuf,
+    /// Whether the dataset is displayed in the focused view or the open table.
+    pub displayed: bool,
+}
+
+/// Per-view content: resolved series, materialized data and view-only state.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ViewContent {
+    pub(crate) series: Vec<ViewSeries>,
+    pub(crate) data: Dataset,
+    pub(crate) chart_style: ChartStyle,
+    pub(crate) view: ViewState,
+    pub(crate) annotations: Vec<Annotation>,
+}
+
+static EMPTY_TABLE: TableData = TableData {
+    columns: Vec::new(),
+    rows: Vec::new(),
+    x: None,
+    series: Vec::new(),
+};
+
 /// Headless domain core state.
 #[derive(Debug)]
 pub struct CoreState {
-    pub(crate) dataset: Option<PathBuf>,
-    pub(crate) session_path: Option<PathBuf>,
     pub(crate) profile: Option<ParsingProfile>,
     pub(crate) profile_store: Option<PathBuf>,
-    pub(crate) data: Option<Dataset>,
-    pub(crate) chart_style: ChartStyle,
-    pub(crate) table: TableData,
+    pub(crate) datasets: Vec<DatasetEntry>,
+    pub(crate) next_dataset_id: u32,
+    pub(crate) table_dataset: Option<DatasetId>,
     pub(crate) columns: TableColumns,
-    pub(crate) view: ViewState,
-    pub(crate) annotations: Vec<Annotation>,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
+    pub(crate) table_revision: u64,
     pub(crate) presentation_revision: u64,
     pub(crate) viewport_revision: u64,
     pub(crate) annotations_generation: u64,
@@ -40,23 +173,21 @@ pub struct CoreState {
     pub(crate) focus: FocusState,
     pub(crate) keyboard_focus: KeyboardFocus,
     pub(crate) keyboard_focus_return: Vec<KeyboardFocus>,
+    pub(crate) views: BTreeMap<ViewId, ViewContent>,
 }
 
 impl Default for CoreState {
     fn default() -> Self {
         Self {
-            dataset: None,
-            session_path: None,
             profile: None,
             profile_store: None,
-            data: None,
-            chart_style: ChartStyle::default(),
-            table: TableData::default(),
+            datasets: Vec::new(),
+            next_dataset_id: 1,
+            table_dataset: None,
             columns: TableColumns::default(),
-            view: ViewState::default(),
-            annotations: Vec::new(),
             generation: 0,
             data_generation: 0,
+            table_revision: 0,
             presentation_revision: 0,
             viewport_revision: 0,
             annotations_generation: 0,
@@ -67,6 +198,7 @@ impl Default for CoreState {
             focus: FocusState::default(),
             keyboard_focus: KeyboardFocus::default(),
             keyboard_focus_return: Vec::new(),
+            views: BTreeMap::new(),
         }
     }
 }
@@ -78,22 +210,110 @@ impl CoreState {
         Self::default()
     }
 
-    /// Returns the number of loaded series.
+    /// Registered session datasets in creation order.
+    #[must_use]
+    pub fn datasets(&self) -> &[DatasetEntry] {
+        &self.datasets
+    }
+
+    /// Looks up a dataset by its session id.
+    #[must_use]
+    pub fn dataset(&self, id: DatasetId) -> Option<&DatasetEntry> {
+        self.datasets.iter().find(|entry| entry.id == id)
+    }
+
+    /// Series resolved on the focused view, in mapping order.
+    #[must_use]
+    pub fn view_series(&self) -> &[ViewSeries] {
+        self.focused_content()
+            .map_or(&[], |content| content.series.as_slice())
+    }
+
+    /// Series resolved on an explicit view.
+    #[must_use]
+    pub fn view_series_for(&self, view: ViewId) -> &[ViewSeries] {
+        self.views
+            .get(&view)
+            .map_or(&[], |content| content.series.as_slice())
+    }
+
+    /// Annotations of an explicit view.
+    #[must_use]
+    pub fn view_annotations_for(&self, view: ViewId) -> &[Annotation] {
+        self.views
+            .get(&view)
+            .map_or(&[], |content| content.annotations.as_slice())
+    }
+
+    /// Chart-level style of an explicit view.
+    #[must_use]
+    pub fn view_chart_style_for(&self, view: ViewId) -> ChartStyle {
+        self.views
+            .get(&view)
+            .map_or_else(ChartStyle::default, |content| content.chart_style)
+    }
+
+    /// Per-axis state of an explicit view.
+    #[must_use]
+    pub fn view_view_state_for(&self, view: ViewId) -> ViewState {
+        self.views
+            .get(&view)
+            .map_or_else(ViewState::default, |content| content.view)
+    }
+
+    /// Selected dataset shown by the data-table panel.
+    #[must_use]
+    pub fn table_dataset_id(&self) -> Option<DatasetId> {
+        self.table_dataset
+    }
+
+    /// Revision bumped when the table dataset or its displayed state changes.
+    #[must_use]
+    pub fn table_revision(&self) -> u64 {
+        self.table_revision
+    }
+
+    pub(crate) fn focused_content(&self) -> Option<&ViewContent> {
+        self.focus
+            .focused_view()
+            .and_then(|view| self.views.get(&view))
+    }
+
+    pub(crate) fn focused_content_mut(&mut self) -> Option<&mut ViewContent> {
+        let view = self.focus.focused_view()?;
+        self.views.get_mut(&view)
+    }
+
+    pub(crate) fn content(&self, view: ViewId) -> Option<&ViewContent> {
+        self.views.get(&view)
+    }
+
+    pub(crate) fn content_mut(&mut self, view: ViewId) -> Option<&mut ViewContent> {
+        self.views.get_mut(&view)
+    }
+
+    pub(crate) fn touch_table(&mut self) {
+        self.table_revision = self.table_revision.wrapping_add(1);
+    }
+
+    /// Returns the number of loaded series on the focused view.
     #[must_use]
     pub fn series_count(&self) -> usize {
-        self.data.as_ref().map_or(0, Dataset::len)
+        self.data().map_or(0, Dataset::len)
     }
 
-    /// The parsed dataset, if any.
+    /// The parsed dataset of the focused view, if any.
     #[must_use]
     pub fn data(&self) -> Option<&Dataset> {
-        self.data.as_ref()
+        self.focused_content().map(|content| &content.data)
     }
 
-    /// The raw tabular snapshot behind the dataset (empty before `open`).
+    /// The raw tabular snapshot of the selected table dataset (empty before `open`).
     #[must_use]
     pub fn table(&self) -> &TableData {
-        &self.table
+        self.table_dataset
+            .and_then(|id| self.dataset(id))
+            .map_or(&EMPTY_TABLE, |entry| &entry.table)
     }
 
     /// Per-column visibility for the data-table panel.
@@ -149,161 +369,141 @@ impl CoreState {
     /// the table).
     #[must_use]
     pub fn table_panel_parts(&mut self) -> (&TableData, &TableColumns, &mut String) {
-        (&self.table, &self.columns, &mut self.table_search)
+        let table = self
+            .table_dataset
+            .and_then(|id| self.datasets.iter().find(|entry| entry.id == id))
+            .map_or(&EMPTY_TABLE, |entry| &entry.table);
+        (table, &self.columns, &mut self.table_search)
     }
 
-    /// Path recorded by `open`, if any.
+    /// Path of the focused view's dataset, if it has series.
     #[must_use]
     pub fn dataset_path(&self) -> Option<&Path> {
-        self.dataset.as_deref()
+        let content = self.focused_content()?;
+        let dataset = content.series.first()?.dataset;
+        self.dataset(dataset).map(|entry| entry.path.as_path())
     }
 
-    /// Path recorded by `save` / `load-session`, if any.
-    #[must_use]
-    pub fn session_path(&self) -> Option<&Path> {
-        self.session_path.as_deref()
-    }
-
-    /// Number of points across all loaded series.
+    /// Number of points across all loaded series of the focused view.
     #[must_use]
     pub fn point_count(&self) -> usize {
-        self.data.as_ref().map_or(0, Dataset::point_count)
+        self.data().map_or(0, Dataset::point_count)
     }
 
-    /// The first loaded series, if any.
+    /// The first loaded series of the focused view, if any.
     #[must_use]
     pub fn series(&self) -> Option<&Series> {
-        self.data.as_ref().and_then(Dataset::first_series)
+        self.data().and_then(Dataset::first_series)
     }
 
-    /// Union of the loaded series bounds, if any.
+    /// Union of the loaded series bounds of the focused view, if any.
     #[must_use]
     pub fn data_range(&self) -> Option<Viewport> {
-        self.data.as_ref().and_then(Dataset::bounds)
+        self.data().and_then(Dataset::bounds)
     }
 
-    /// Axis kind of the loaded dataset, if any.
+    /// Axis kind of the focused view's dataset, if any.
     #[must_use]
     pub fn axis_kind(&self) -> Option<AxisKind> {
         self.series().map(Series::axis_kind)
     }
 
-    /// Horizontal domain-key type of the loaded dataset, if any.
+    /// Horizontal domain-key type of the focused view's dataset, if any.
     #[must_use]
     pub fn domain_key(&self) -> Option<KeyKind> {
         self.series().map(Series::domain_key)
     }
 
-    /// The current logical viewport (X plus the right value axis).
-    ///
-    /// This is the desired/persisted viewport. Interactive pan/zoom updates it
-    /// through [`record_engine_view_state`](Self::record_engine_view_state)
-    /// without bumping [`viewport_revision`](Self::viewport_revision).
+    /// The current logical viewport of the focused view.
     #[must_use]
     pub fn viewport(&self) -> Viewport {
-        self.view.viewport()
+        self.view_state().viewport()
     }
 
-    /// Per-axis modes and ranges for X, left and right.
+    /// Per-axis modes and ranges for X, left and right of the focused view.
     #[must_use]
     pub fn view_state(&self) -> ViewState {
-        self.view
+        self.focused_content()
+            .map_or_else(ViewState::default, |content| content.view)
     }
 
-    /// One axis' mode and range.
+    /// One axis' mode and range of the focused view.
     #[must_use]
     pub fn axis_view(&self, axis: ViewAxis) -> AxisView {
-        self.view.axis(axis)
+        self.view_state().axis(axis)
     }
 
     /// Monotonic counter bumped only when a command changes the desired
-    /// viewport (`open`, `range`, `zoom`, `pan`, `fit`, session load).
-    ///
-    /// The UI applies the core viewport to the plot once per revision; engine
-    /// pan/zoom does not bump it.
+    /// viewport (`open`, `range`, `zoom`, `pan`, `fit`, `pin`).
     #[must_use]
     pub fn viewport_revision(&self) -> u64 {
         self.viewport_revision
     }
 
-    /// Stores the live viewport reported by the chart engine.
-    ///
-    /// Only X and the right value axis are carried by a [`Viewport`]; the
-    /// modes are left untouched.
-    ///
-    /// Deliberately does not bump `viewport_revision` (no echo back into the
-    /// plot) or `generation` (the texture already shows this view).
+    /// Stores the live viewport reported by the chart engine on the focused view.
     pub fn record_engine_viewport(&mut self, viewport: Viewport) {
-        self.view.x.min = viewport.x_min;
-        self.view.x.max = viewport.x_max;
-        self.view.right.min = viewport.y_min;
-        self.view.right.max = viewport.y_max;
+        if let Some(content) = self.focused_content_mut() {
+            content.view.x.min = viewport.x_min;
+            content.view.x.max = viewport.x_max;
+            content.view.right.min = viewport.y_min;
+            content.view.right.max = viewport.y_max;
+        }
     }
 
-    /// Mirrors the chart engine's per-axis modes and ranges into the core.
-    ///
-    /// Deliberately does not bump `viewport_revision` (no echo back into the
-    /// plot) or `generation` (the texture already shows this view).
+    /// Mirrors the chart engine's per-axis modes and ranges on the focused view.
     pub fn record_engine_view_state(&mut self, view: ViewState) {
-        self.view = view;
+        if let Some(content) = self.focused_content_mut() {
+            content.view = view;
+        }
     }
 
     /// Monotonic counter bumped after every successfully executed command.
-    ///
-    /// Consumers that cache derived views (the chart texture) compare it to
-    /// know when the dataset or viewport changed.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Monotonic counter bumped only when the loaded dataset changes.
-    ///
-    /// Chart adapters compare it to rebuild mark data only on a new dataset,
-    /// not on viewport commands.
+    /// Monotonic counter bumped when the focused view's data changes.
     #[must_use]
     pub fn data_generation(&self) -> u64 {
         self.data_generation
     }
 
-    /// Chart-level axis chrome: ticks/labels, axis line and grid.
+    /// Chart-level axis chrome of the focused view.
     #[must_use]
     pub fn chart_style(&self) -> ChartStyle {
-        self.chart_style
+        self.focused_content()
+            .map_or_else(ChartStyle::default, |content| content.chart_style)
     }
 
-    /// Applies already-validated chart-level presentation.
-    ///
-    /// Bumps [`presentation_revision`](Self::presentation_revision) so the
-    /// chart layer re-applies axis options on the next frame.
+    /// Applies already-validated chart-level presentation to the focused view.
     pub fn set_chart_style(&mut self, style: ChartStyle) {
-        self.chart_style = style;
-        self.touch_presentation();
+        if let Some(content) = self.focused_content_mut() {
+            content.chart_style = style;
+            self.touch_presentation();
+        }
     }
 
     /// Monotonic counter bumped when chart or series presentation changes.
-    ///
-    /// `open` bumps it because it replaces the series; chart adapters compare
-    /// it together with [`data_generation`](Self::data_generation) to re-apply
-    /// axes and mark options without rebuilding on every frame.
     #[must_use]
     pub fn presentation_revision(&self) -> u64 {
         self.presentation_revision
     }
 
-    /// Applies an already-validated presentation to the series at `index`.
-    ///
-    /// Returns `false` and leaves the revision unchanged when no series exists
-    /// at `index`.
+    /// Applies an already-validated presentation to the series at `index` of
+    /// the focused view.
     pub fn set_series_presentation(&mut self, index: usize, presentation: Presentation) -> bool {
-        let Some(named) = self
-            .data
-            .as_mut()
-            .and_then(|data| data.series.get_mut(index))
-        else {
+        let Some(content) = self.focused_content_mut() else {
             return false;
         };
-        named.presentation = presentation;
+        let (Some(named), Some(series)) = (
+            content.data.series.get_mut(index),
+            content.series.get_mut(index),
+        ) else {
+            return false;
+        };
+        named.presentation = presentation.clone();
+        series.presentation = presentation;
         self.touch_presentation();
         true
     }
@@ -313,17 +513,15 @@ impl CoreState {
     }
 
     /// Monotonic counter bumped only when annotations change.
-    ///
-    /// Chart adapters compare it to rebuild rules and labels only on an
-    /// annotation change, not on viewport commands.
     #[must_use]
     pub fn annotations_generation(&self) -> u64 {
         self.annotations_generation
     }
 
-    /// Annotations in insertion order.
+    /// Annotations of the focused view in insertion order.
     #[must_use]
     pub fn annotations(&self) -> &[Annotation] {
-        &self.annotations
+        self.focused_content()
+            .map_or(&[], |content| content.annotations.as_slice())
     }
 }

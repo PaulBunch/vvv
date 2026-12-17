@@ -9,6 +9,7 @@ use crate::*;
 #[test]
 fn chart_command_sets_tristate_chart_keys() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     let output = state.execute("chart axis=false axis-line=auto grid=1")?;
     assert!(output.message.contains("axis off"));
     assert!(output.message.contains("grid on"));
@@ -182,30 +183,16 @@ fn chart_command_rejects_bad_series_references() -> TestResult {
         assert!(error.to_string().contains(expected), "`{line}`: {error}");
     }
 
+    let duplicate = temp_file("chart-dup-names", "csv");
+    std::fs::write(&duplicate, "x,dup,dup\n1,10,20\n2,20,30\n")?;
     let mut ambiguous = CoreState::new();
-    ambiguous.data = Some(Dataset::new(
-        "dup",
-        vec![
-            NamedSeries::new(
-                "dup",
-                Series::new(
-                    vec![Point { x: 1.0, y: 1.0 }],
-                    AxisKind::ContinuousNumeric,
-                    KeyKind::Number,
-                ),
-            ),
-            NamedSeries::new(
-                "dup",
-                Series::new(
-                    vec![Point { x: 1.0, y: 2.0 }],
-                    AxisKind::ContinuousNumeric,
-                    KeyKind::Number,
-                ),
-            ),
-        ],
-    ));
+    ambiguous.execute(&format!(
+        "open {} x=1 y=2,3",
+        quote(&duplicate.to_string_lossy())
+    ))?;
     let error = ambiguous.execute("chart series=dup mark=bars").unwrap_err();
     assert!(error.to_string().contains("ambiguous series"));
+    let _ = std::fs::remove_file(&duplicate);
     Ok(())
 }
 
@@ -222,6 +209,9 @@ fn chart_command_resolves_omitted_series() -> TestResult {
     assert!(message.contains("a, b"), "{message}");
 
     let mut empty = CoreState::new();
+    let error = empty.execute("chart mark=scatter").unwrap_err();
+    assert!(error.to_string().contains("no focused view"));
+    empty.create_view();
     let error = empty.execute("chart mark=scatter").unwrap_err();
     assert!(error.to_string().contains("no dataset"));
 
@@ -489,6 +479,7 @@ fn chart_command_combines_chart_and_series_keys() -> TestResult {
 #[test]
 fn chart_command_is_case_insensitive_and_has_alias() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("CHART GRID=FALSE AXIS-LINE=YES")?;
     assert_eq!(state.chart_style().x.grid, Some(false));
     assert_eq!(state.chart_style().left.grid, Some(false));
@@ -505,6 +496,7 @@ fn chart_command_is_case_insensitive_and_has_alias() -> TestResult {
 #[test]
 fn chart_command_axes_selector_targets_axis_keys() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
 
     // x targets only the horizontal axis.
     state.execute("chart axes=x axis=false axis-line=true")?;
@@ -533,12 +525,14 @@ fn chart_command_axes_selector_targets_axis_keys() -> TestResult {
 
     // y targets both Y sides, all targets every axis.
     let mut both = CoreState::new();
+    both.create_view();
     both.execute("chart axes=y axis-line=true")?;
     assert_eq!(both.chart_style().x, AxisStyle::default());
     assert_eq!(both.chart_style().left.line_visible, Some(true));
     assert_eq!(both.chart_style().right.line_visible, Some(true));
 
     let mut all = CoreState::new();
+    all.create_view();
     all.execute("chart axes=all axis=false")?;
     assert_eq!(all.chart_style(), all_axes(Some(false), None, None));
     Ok(())
@@ -547,8 +541,10 @@ fn chart_command_axes_selector_targets_axis_keys() -> TestResult {
 #[test]
 fn chart_command_default_axes_selector_is_all() -> TestResult {
     let mut explicit = CoreState::new();
+    explicit.create_view();
     explicit.execute("chart axes=all grid=false")?;
     let mut omitted = CoreState::new();
+    omitted.create_view();
     omitted.execute("chart grid=false")?;
     assert_eq!(omitted.chart_style(), explicit.chart_style());
     assert_eq!(omitted.chart_style(), all_axes(None, None, Some(false)));
@@ -558,13 +554,22 @@ fn chart_command_default_axes_selector_is_all() -> TestResult {
 #[test]
 fn chart_command_grid_y_selector_drives_both_y_axes() -> TestResult {
     let mut x_only = CoreState::new();
+    x_only.create_view();
     x_only.execute("chart axes=x grid=false")?;
     assert_eq!(x_only.chart_style().x.grid, Some(false));
     assert_eq!(x_only.chart_style().left.grid, None);
     assert_eq!(x_only.chart_style().right.grid, None);
 
-    for selector in ["y", "left", "right"] {
+    for selector in ["y", "left", "right", "bottom"] {
         let mut state = CoreState::new();
+        state.create_view();
+        if selector == "bottom" {
+            state.execute("chart axes=bottom grid=false")?;
+            assert_eq!(state.chart_style().x.grid, Some(false));
+            assert_eq!(state.chart_style().left.grid, None);
+            assert_eq!(state.chart_style().right.grid, None);
+            continue;
+        }
         state.execute(&format!("chart axes={selector} grid=false"))?;
         let style = state.chart_style();
         assert_eq!(style.x.grid, None, "axes={selector} touched X");
@@ -582,8 +587,9 @@ fn chart_command_rejects_bad_axes_usage() -> TestResult {
 
     let error = state.execute("chart axes=top grid=false").unwrap_err();
     let message = error.to_string();
-    assert!(message.contains("unknown axes"), "{message}");
-    assert!(message.contains("all, x, left, right or y"), "{message}");
+    assert!(message.contains("no axis on the top side"), "{message}");
+    let error = state.execute("chart axes=left2 grid=false").unwrap_err();
+    assert!(error.to_string().contains("unknown axis"), "{error}");
 
     // axes without a chart key is rejected, including series-only usage.
     let error = state.execute("chart axes=x").unwrap_err();
@@ -630,6 +636,7 @@ fn chart_command_combines_axes_chart_and_series_keys() -> TestResult {
 #[test]
 fn chart_command_axes_list_targets_each_listed_axis() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("chart axes=x,right grid=false axis-line=true")?;
     let style = state.chart_style();
     // Any Y selector drives both Y sides for the shared horizontal grid.

@@ -49,7 +49,7 @@ fn load_reads_points_and_bounds() -> Result<(), Box<dyn std::error::Error>> {
 fn open_updates_state_and_status() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("simple.csv");
     let mut state = CoreState::new();
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
 
     assert_eq!(state.dataset_path(), Some(path.as_path()));
     assert_eq!(state.series_count(), 1);
@@ -85,7 +85,7 @@ fn load_classifies_axis_from_the_x_column() -> Result<(), Box<dyn std::error::Er
 fn failed_open_leaves_state_unchanged() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("simple.csv");
     let mut state = CoreState::new();
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
     let before = state.viewport();
 
     for name in ["missing.csv", "empty.csv", "invalid.csv"] {
@@ -117,7 +117,7 @@ fn empty_file_is_reported_as_no_data() {
 fn open_retains_a_tabular_snapshot() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("simple.csv");
     let mut state = CoreState::new();
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
 
     assert_eq!(state.table().columns, vec!["x", "y"]);
     assert_eq!(

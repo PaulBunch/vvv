@@ -4,7 +4,7 @@
 //! Column layout: Stage 1 axis classification and profile-driven x/y/ohlc mapping.
 
 use crate::datetime::{self, Zone};
-use crate::profile::{DateTimeOptions, ParsingProfile};
+use crate::profile::{DateTimeOptions, ParsingOptions, SeriesMapping};
 use crate::{AxisKind, KeyKind, Point};
 
 use super::error::{CsvError, RowError, parse_error, truncate_value};
@@ -103,7 +103,8 @@ pub(super) struct Column {
 
 impl Layout {
     pub(super) fn resolve(
-        profile: &ParsingProfile,
+        mapping: &SeriesMapping,
+        parsing: &ParsingOptions,
         headers: Option<&[String]>,
         ncols: usize,
         first: Option<&Record>,
@@ -112,58 +113,58 @@ impl Layout {
             return Err(CsvError::Empty);
         }
 
-        let datetime_mode = profile.datetime.column.is_some()
-            || profile.datetime.format.is_some()
-            || profile.datetime.epoch.is_some()
-            || profile.x.kind == Some(AxisKind::ContinuousDateTime);
+        let datetime_mode = mapping.datetime_column.is_some()
+            || parsing.datetime.format.is_some()
+            || parsing.datetime.epoch.is_some()
+            || mapping.x.kind == Some(AxisKind::ContinuousDateTime);
 
-        let x_ref = profile
+        let x_ref = mapping
             .x
             .column
             .as_deref()
-            .or(profile.datetime.column.as_deref());
+            .or(mapping.datetime_column.as_deref());
 
         let mut x = match x_ref {
             Some(reference) => Some(resolve_column(reference, headers, ncols)?),
-            None if ncols <= 1 && profile.y.is_empty() => None,
+            None if ncols <= 1 && mapping.y.is_empty() => None,
             None => Some(0),
         };
-        if profile.x.kind == Some(AxisKind::DiscreteIndexed) {
+        if mapping.x.kind == Some(AxisKind::DiscreteIndexed) {
             x = None;
         }
 
-        if !profile.ohlc.is_empty() && profile.ohlc.len() != 4 {
+        if !mapping.ohlc.is_empty() && mapping.ohlc.len() != 4 {
             return Err(CsvError::Profile(
                 "ohlc needs exactly four columns (open,high,low,close)".to_string(),
             ));
         }
-        if profile.volume.is_some() && profile.ohlc.is_empty() {
+        if mapping.volume.is_some() && mapping.ohlc.is_empty() {
             return Err(CsvError::Profile(
                 "volume requires four ohlc columns".to_string(),
             ));
         }
-        if !profile.ohlc.is_empty() && !profile.y.is_empty() {
+        if !mapping.ohlc.is_empty() && !mapping.y.is_empty() {
             return Err(CsvError::Profile(
                 "ohlc and y cannot be combined".to_string(),
             ));
         }
 
-        let ohlc = resolve_ohlc(profile, headers, ncols, x)?;
-        let volume = resolve_volume(profile, headers, ncols, x, ohlc.as_ref())?;
+        let ohlc = resolve_ohlc(mapping, headers, ncols, x)?;
+        let volume = resolve_volume(mapping, headers, ncols, x, ohlc.as_ref())?;
         let y = if ohlc.is_some() {
             Vec::new()
         } else {
-            resolve_y(profile, headers, ncols, x)?
+            resolve_y(mapping, headers, ncols, x)?
         };
 
         let first_x = x
             .and_then(|index| first.and_then(|record| record.fields.get(index)))
             .map(String::as_str);
-        let axis_kind = match profile.x.kind {
+        let axis_kind = match mapping.x.kind {
             Some(kind) => kind,
             None if x.is_none() => AxisKind::DiscreteIndexed,
             None if datetime_mode => AxisKind::ContinuousDateTime,
-            None => infer_kind(first_x, &profile.datetime),
+            None => infer_kind(first_x, &parsing.datetime),
         };
         if ohlc.is_some() && axis_kind != AxisKind::ContinuousDateTime {
             return Err(CsvError::Profile(
@@ -194,7 +195,7 @@ impl Layout {
     pub(super) fn parse_row(
         &self,
         record: &Record,
-        profile: &ParsingProfile,
+        parsing: &ParsingOptions,
         position: usize,
         category_position: usize,
     ) -> Result<(f64, Vec<f64>, Option<String>), RowError> {
@@ -212,10 +213,10 @@ impl Layout {
                         category_position as f64
                     }
                     AxisKind::ContinuousDateTime => {
-                        parse_datetime(raw, profile, record.line, index)?
+                        parse_datetime(raw, &parsing.datetime, record.line, index)?
                     }
                     AxisKind::ContinuousNumeric | AxisKind::DiscreteIndexed | AxisKind::Xy => {
-                        parse_number_at(raw, profile.number_locale.as_deref(), record.line, index)?
+                        parse_number_at(raw, parsing.number_locale.as_deref(), record.line, index)?
                     }
                 }
             }
@@ -226,7 +227,7 @@ impl Layout {
             let raw = field(record, column.index)?;
             values.push(parse_number_at(
                 raw,
-                profile.number_locale.as_deref(),
+                parsing.number_locale.as_deref(),
                 record.line,
                 column.index,
             )?);
@@ -237,7 +238,7 @@ impl Layout {
     pub(super) fn parse_bar(
         &self,
         record: &Record,
-        profile: &ParsingProfile,
+        parsing: &ParsingOptions,
     ) -> Result<(f64, [f64; 4], Option<f64>), RowError> {
         let Some(ohlc) = &self.ohlc else {
             return Err(row_error(record.line, 0, "", "ohlc mapping missing"));
@@ -245,7 +246,7 @@ impl Layout {
         let Some(index) = self.x else {
             return Err(row_error(record.line, 0, "", "ohlc requires an x column"));
         };
-        let time = parse_datetime(field(record, index)?, profile, record.line, index)?;
+        let time = parse_datetime(field(record, index)?, &parsing.datetime, record.line, index)?;
 
         let mut raws = [""; 4];
         let mut values = [0.0; 4];
@@ -254,7 +255,7 @@ impl Layout {
             *raw = value;
             *slot = parse_number_at(
                 value,
-                profile.number_locale.as_deref(),
+                parsing.number_locale.as_deref(),
                 record.line,
                 column.index,
             )?;
@@ -281,7 +282,7 @@ impl Layout {
         let volume = match &self.volume {
             Some(column) => Some(parse_number_at(
                 field(record, column.index)?,
-                profile.number_locale.as_deref(),
+                parsing.number_locale.as_deref(),
                 record.line,
                 column.index,
             )?),
@@ -356,16 +357,16 @@ fn resolve_column(
 }
 
 fn resolve_ohlc(
-    profile: &ParsingProfile,
+    mapping: &SeriesMapping,
     headers: Option<&[String]>,
     ncols: usize,
     x: Option<usize>,
 ) -> Result<Option<[Column; 4]>, CsvError> {
-    if profile.ohlc.is_empty() {
+    if mapping.ohlc.is_empty() {
         return Ok(None);
     }
     let mut columns: Vec<Column> = Vec::with_capacity(4);
-    for reference in &profile.ohlc {
+    for reference in &mapping.ohlc {
         let index = resolve_column(reference, headers, ncols)?;
         if Some(index) == x {
             return Err(CsvError::Profile(format!(
@@ -389,13 +390,13 @@ fn resolve_ohlc(
 }
 
 fn resolve_volume(
-    profile: &ParsingProfile,
+    mapping: &SeriesMapping,
     headers: Option<&[String]>,
     ncols: usize,
     x: Option<usize>,
     ohlc: Option<&[Column; 4]>,
 ) -> Result<Option<Column>, CsvError> {
-    let Some(reference) = &profile.volume else {
+    let Some(reference) = &mapping.volume else {
         return Ok(None);
     };
     let index = resolve_column(reference, headers, ncols)?;
@@ -416,21 +417,21 @@ fn resolve_volume(
 }
 
 fn resolve_y(
-    profile: &ParsingProfile,
+    mapping: &SeriesMapping,
     headers: Option<&[String]>,
     ncols: usize,
     x: Option<usize>,
 ) -> Result<Vec<Column>, CsvError> {
-    if profile.y.is_empty() {
-        let index = auto_y(profile, headers, ncols, x)?;
+    if mapping.y.is_empty() {
+        let index = auto_y(mapping, headers, ncols, x)?;
         return Ok(vec![Column {
             index,
             name: column_name(index, headers, None),
         }]);
     }
 
-    let mut columns: Vec<Column> = Vec::with_capacity(profile.y.len());
-    for reference in &profile.y {
+    let mut columns: Vec<Column> = Vec::with_capacity(mapping.y.len());
+    for reference in &mapping.y {
         let index = resolve_column(reference, headers, ncols)?;
         if Some(index) == x {
             return Err(CsvError::Profile(format!(
@@ -484,12 +485,12 @@ pub(super) fn padded_row<S: AsRef<str>>(fields: &[S], ncols: usize) -> Vec<Strin
 }
 
 fn auto_y(
-    profile: &ParsingProfile,
+    mapping: &SeriesMapping,
     headers: Option<&[String]>,
     ncols: usize,
     x: Option<usize>,
 ) -> Result<usize, CsvError> {
-    let excluded: Vec<usize> = profile
+    let excluded: Vec<usize> = mapping
         .exclude
         .iter()
         .filter_map(|reference| resolve_column(reference, headers, ncols).ok())

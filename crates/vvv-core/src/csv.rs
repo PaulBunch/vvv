@@ -25,6 +25,10 @@ mod values;
 
 pub use self::error::{CsvError, MAX_DETAILED_ERRORS, ParseSummary, ProfileParse, RowError};
 pub use self::layout::resolve_column_ref;
+pub(crate) use self::load::{
+    apply_mapping_to_raw, apply_mapping_to_table, detect_auto_mapping, parse_table_only,
+    raw_from_table, raw_table_data, validate_raw,
+};
 pub use self::load::{
     load, load_with_profile, load_with_table, parse, parse_with_profile, parse_with_table,
 };

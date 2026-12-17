@@ -6,9 +6,9 @@
 use crate::profile::FormatOptions;
 
 /// One physical CSV record.
-pub(super) struct Record {
-    pub(super) line: usize,
-    pub(super) fields: Vec<String>,
+pub(crate) struct Record {
+    pub(crate) line: usize,
+    pub(crate) fields: Vec<String>,
 }
 
 pub(super) fn split_fields(line: &str) -> Vec<&str> {

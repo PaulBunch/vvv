@@ -7,55 +7,64 @@ use std::collections::BTreeMap;
 
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
-use crate::{AxisKind, AxisStyle, ChartStyle, Color, Dataset, Presentation, ViewAxis};
+use crate::{AxisKind, ChartStyle, Color, Dataset, Presentation, ViewAxis};
 
 use super::syntax::{Command, CommandError};
 
+/// Reserved selector keys; a command that does not list one rejects it clearly.
+const RESERVED_SELECTORS: &[&str] = &[
+    "view", "pane", "axis", "axes", "series", "dataset", "group", "panel",
+];
+
+/// Parses inline parsing/mapping options into a profile recipe.
 pub(super) fn profile_from_options(
     options: &BTreeMap<String, String>,
 ) -> Result<ParsingProfile, CommandError> {
     let mut profile = ParsingProfile::default();
     for (key, value) in options {
         match key.as_str() {
-            "delimiter" => profile.format.delimiter = Some(value.clone()),
-            "header" => profile.format.header = parse_option_bool("open", "header", value)?,
-            "comment" => profile.format.comment = parse_option_char("comment", value)?,
-            "trim" => profile.format.trim = parse_option_bool("open", "trim", value)?,
-            "datetime-column" => profile.datetime.column = Some(value.clone()),
-            "datetime-format" => profile.datetime.format = Some(value.clone()),
+            "delimiter" => profile.parsing.format.delimiter = Some(value.clone()),
+            "header" => {
+                profile.parsing.format.header = parse_option_bool("open", "header", value)?;
+            }
+            "comment" => profile.parsing.format.comment = parse_option_char("comment", value)?,
+            "trim" => profile.parsing.format.trim = parse_option_bool("open", "trim", value)?,
+            "datetime-column" => profile.mapping.datetime_column = Some(value.clone()),
+            "datetime-format" => profile.parsing.datetime.format = Some(value.clone()),
             "zone" => {
-                profile.datetime.zone = Zone::from_token(value).ok_or_else(|| {
+                profile.parsing.datetime.zone = Zone::from_token(value).ok_or_else(|| {
                     CommandError::execution(format!("open: unknown zone `{value}`"))
                 })?;
             }
             "epoch" => {
-                profile.datetime.epoch = Some(EpochUnit::from_token(value).ok_or_else(|| {
-                    CommandError::execution(format!("open: unknown epoch unit `{value}`"))
-                })?);
+                profile.parsing.datetime.epoch =
+                    Some(EpochUnit::from_token(value).ok_or_else(|| {
+                        CommandError::execution(format!("open: unknown epoch unit `{value}`"))
+                    })?);
             }
-            "x" => profile.x.column = Some(value.clone()),
+            "x" => profile.mapping.x.column = Some(value.clone()),
             "x-kind" => {
-                profile.x.kind = Some(AxisKind::from_token(value).ok_or_else(|| {
+                profile.mapping.x.kind = Some(AxisKind::from_token(value).ok_or_else(|| {
                     CommandError::execution(format!("open: unknown axis kind `{value}`"))
                 })?);
             }
-            "y" => profile.y = split_list(value),
+            "y" => profile.mapping.y = split_strict_list("open", "y", value)?,
             "ohlc" => {
-                let columns = split_list(value);
+                let columns = split_strict_list("open", "ohlc", value)?;
                 if columns.len() != 4 {
                     return Err(CommandError::execution(
                         "open: ohlc= needs exactly four columns (open,high,low,close)",
                     ));
                 }
-                profile.ohlc = columns;
+                profile.mapping.ohlc = columns;
             }
-            "volume" => profile.volume = (!value.is_empty()).then(|| value.clone()),
-            "exclude" => profile.exclude = split_list(value),
+            "volume" => profile.mapping.volume = (!value.is_empty()).then(|| value.clone()),
+            "exclude" => profile.mapping.exclude = split_strict_list("open", "exclude", value)?,
             "number-locale" => {
-                profile.number_locale = (!value.is_empty()).then(|| value.clone());
+                profile.parsing.number_locale = (!value.is_empty()).then(|| value.clone());
             }
             "on-error" => {
-                profile.on_error = OnError::from_token(value).ok_or_else(|| {
+                profile.parsing.on_error = OnError::from_token(value).ok_or_else(|| {
                     CommandError::execution(format!("open: unknown on-error mode `{value}`"))
                 })?;
             }
@@ -66,12 +75,12 @@ pub(super) fn profile_from_options(
             }
         }
     }
-    if profile.volume.is_some() && profile.ohlc.is_empty() {
+    if profile.mapping.volume.is_some() && profile.mapping.ohlc.is_empty() {
         return Err(CommandError::execution(
             "open: volume= requires ohlc= with four columns",
         ));
     }
-    if !profile.ohlc.is_empty() && !profile.y.is_empty() {
+    if !profile.mapping.ohlc.is_empty() && !profile.mapping.y.is_empty() {
         return Err(CommandError::execution(
             "open: ohlc= cannot be combined with y=",
         ));
@@ -79,26 +88,48 @@ pub(super) fn profile_from_options(
     Ok(profile)
 }
 
-pub(super) fn split_list(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
+/// Comma-separated list; an empty value or empty item is rejected.
+pub(super) fn split_strict_list(
+    command: &str,
+    key: &str,
+    value: &str,
+) -> Result<Vec<String>, CommandError> {
+    if value.trim().is_empty() {
+        return Err(CommandError::execution(format!(
+            "{command}: {key}= needs at least one item"
+        )));
+    }
+    let mut items = Vec::new();
+    for raw in value.split(',') {
+        let item = raw.trim();
+        if item.is_empty() {
+            return Err(CommandError::execution(format!(
+                "{command}: {key}= has an empty list item"
+            )));
+        }
+        items.push(item.to_string());
+    }
+    Ok(items)
 }
 
 /// Data-table `hide=` value: exact column names or 1-based column numbers.
+///
+/// An empty value means "show all columns".
 pub(super) fn resolve_hidden_columns(
     columns: &[String],
     value: &str,
 ) -> Result<Vec<usize>, CommandError> {
+    if value.trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let mut hidden = Vec::new();
-    for token in value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-    {
+    for raw in value.split(',') {
+        let token = raw.trim();
+        if token.is_empty() {
+            return Err(CommandError::execution(
+                "table: hide= has an empty column item".to_string(),
+            ));
+        }
         let index = crate::csv::resolve_column_ref(token, Some(columns), columns.len())
             .map_err(|message| CommandError::execution(format!("table: {message}")))?;
         hidden.push(index);
@@ -213,142 +244,196 @@ pub(super) fn tri_state_label(value: Option<bool>) -> &'static str {
     }
 }
 
-/// Axis selector for the `axes=` chart option.
+/// One axis token in the symmetric naming model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AxesSelector {
-    /// All axes (`x`, `left`, `right`).
-    All,
-    /// Horizontal X axis.
-    X,
-    /// Left value axis.
+enum AxisToken {
+    Bottom,
+    Top,
     Left,
-    /// Right value axis.
     Right,
-    /// Both value axes.
+    X,
     Y,
+    All,
 }
 
-impl AxesSelector {
-    pub(super) fn from_token(token: &str) -> Option<Self> {
+impl AxisToken {
+    fn from_token(token: &str) -> Option<Self> {
         match token.to_ascii_lowercase().as_str() {
-            "all" => Some(Self::All),
-            "x" => Some(Self::X),
+            "bottom" => Some(Self::Bottom),
+            "top" => Some(Self::Top),
             "left" => Some(Self::Left),
             "right" => Some(Self::Right),
+            "x" => Some(Self::X),
             "y" => Some(Self::Y),
+            "all" => Some(Self::All),
             _ => None,
         }
     }
+}
 
-    pub(super) const fn token(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::X => "x",
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Y => "y",
-        }
+fn parse_axis_token(command: &str, value: &str) -> Result<AxisToken, CommandError> {
+    if value.contains(',') {
+        return Err(CommandError::execution(format!(
+            "{command}: axis= takes exactly one axis, got `{value}`"
+        )));
     }
+    let token = value.trim();
+    AxisToken::from_token(token).ok_or_else(|| {
+        CommandError::execution(format!(
+            "{command}: unknown axis `{token}`; expected bottom, top, left, right, x, y or all"
+        ))
+    })
+}
 
-    /// Axes that a `fit` selector targets.
-    pub(super) fn view_axes(self) -> Vec<ViewAxis> {
-        match self {
-            Self::X => vec![ViewAxis::X],
-            Self::Left => vec![ViewAxis::Left],
-            Self::Right => vec![ViewAxis::Right],
-            Self::Y => vec![ViewAxis::Left, ViewAxis::Right],
-            Self::All => vec![ViewAxis::X, ViewAxis::Left, ViewAxis::Right],
+fn expand_axis_token(
+    command: &str,
+    token: AxisToken,
+    on_ohlc: bool,
+    axes_left_error: bool,
+) -> Result<Vec<ViewAxis>, CommandError> {
+    let left_error = if axes_left_error {
+        CommandError::execution(format!(
+            "{command}: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right"
+        ))
+    } else {
+        ohlc_left_axis_error(command)
+    };
+    match token {
+        AxisToken::Bottom | AxisToken::X => Ok(vec![ViewAxis::X]),
+        AxisToken::Top => Err(CommandError::execution(format!(
+            "{command}: no axis on the top side"
+        ))),
+        AxisToken::Left => {
+            if on_ohlc {
+                Err(left_error)
+            } else {
+                Ok(vec![ViewAxis::Left])
+            }
         }
-    }
-
-    /// Axes that `axis` and `axis-line` apply to.
-    pub(super) fn axis_styles(self, style: &mut ChartStyle) -> Vec<&mut AxisStyle> {
-        match self {
-            Self::X => vec![&mut style.x],
-            Self::Left => vec![&mut style.left],
-            Self::Right => vec![&mut style.right],
-            Self::Y => vec![&mut style.left, &mut style.right],
-            Self::All => vec![&mut style.x, &mut style.left, &mut style.right],
+        AxisToken::Right => Ok(vec![ViewAxis::Right]),
+        AxisToken::Y => {
+            if on_ohlc {
+                Ok(vec![ViewAxis::Right])
+            } else {
+                Ok(vec![ViewAxis::Left, ViewAxis::Right])
+            }
         }
-    }
-
-    /// Axes that `grid` applies to.
-    ///
-    /// The vendor draws one horizontal grid per plane from a single Y axis, so
-    /// any Y selector drives both Y sides; `x` touches only the vertical grid.
-    pub(super) fn grid_styles(self, style: &mut ChartStyle) -> Vec<&mut AxisStyle> {
-        match self {
-            Self::X => vec![&mut style.x],
-            Self::Left | Self::Right | Self::Y => vec![&mut style.left, &mut style.right],
-            Self::All => vec![&mut style.x, &mut style.left, &mut style.right],
+        AxisToken::All => {
+            if on_ohlc {
+                Ok(vec![ViewAxis::X, ViewAxis::Right])
+            } else {
+                Ok(vec![ViewAxis::X, ViewAxis::Left, ViewAxis::Right])
+            }
         }
     }
 }
 
-/// Parses a comma-separated `axes=` value into selectors.
-///
-/// Each item is `all`, `x`, `left`, `right` or `y`; duplicates are allowed
-/// because applying the same value twice is idempotent.
-pub(super) fn parse_axes_targets(
+/// Resolves `axis=` to exactly one existing axis of the target view.
+pub(super) fn parse_single_axis(
     command: &str,
     value: &str,
-) -> Result<Vec<AxesSelector>, CommandError> {
-    let tokens = split_list(value);
-    if tokens.is_empty() {
-        return Err(CommandError::execution(format!(
-            "{command}: axes= needs at least one of all, x, left, right or y"
-        )));
+    on_ohlc: bool,
+) -> Result<ViewAxis, CommandError> {
+    let token = parse_axis_token(command, value)?;
+    let axes = expand_axis_token(command, token, on_ohlc, false)?;
+    match axes.as_slice() {
+        [axis] => Ok(*axis),
+        _ => Err(CommandError::execution(format!(
+            "{command}: axis={value} matches multiple axes; use a concrete side or axes="
+        ))),
     }
-    tokens
-        .iter()
-        .map(|token| {
-            AxesSelector::from_token(token).ok_or_else(|| {
-                CommandError::execution(format!(
-                    "{command}: unknown axes `{token}`; expected all, x, left, right or y"
-                ))
-            })
-        })
-        .collect()
 }
 
-/// Series target: an exact unique name wins, otherwise a 1-based series number.
-pub(super) fn resolve_series_ref(
-    dataset: &Dataset,
-    reference: &str,
-) -> Result<usize, CommandError> {
-    let mut matches = dataset
-        .series
-        .iter()
-        .enumerate()
-        .filter(|(_, named)| named.name == reference);
-    match (matches.next(), matches.next()) {
-        (Some((index, _)), None) => return Ok(index),
-        (Some(_), Some(_)) => {
-            return Err(CommandError::execution(format!(
-                "chart: ambiguous series `{reference}`; use a 1-based series number"
-            )));
+/// Parses the optional `axis=` option for one-axis viewport commands.
+pub(super) fn axis_option_for(
+    command: &Command,
+    on_ohlc: bool,
+) -> Result<Option<ViewAxis>, CommandError> {
+    command
+        .options
+        .get("axis")
+        .map(|value| parse_single_axis(&command.name, value, on_ohlc))
+        .transpose()
+}
+
+/// Resolves `axes=` (a comma list of sides and groups) to existing axes,
+/// deduplicated in first-occurrence order.
+pub(super) fn parse_axes_list(
+    command: &str,
+    value: &str,
+    on_ohlc: bool,
+) -> Result<Vec<ViewAxis>, CommandError> {
+    let tokens = split_strict_list(command, "axes", value)?;
+    let mut axes = Vec::new();
+    for token in tokens {
+        let parsed = AxisToken::from_token(&token).ok_or_else(|| {
+            CommandError::execution(format!(
+                "{command}: unknown axis `{token}`; expected bottom, top, left, right, x, y or all"
+            ))
+        })?;
+        for axis in expand_axis_token(command, parsed, on_ohlc, true)? {
+            if !axes.contains(&axis) {
+                axes.push(axis);
+            }
         }
-        (None, _) => {}
     }
-    if let Ok(number) = reference.parse::<usize>() {
-        if (1..=dataset.series.len()).contains(&number) {
-            return Ok(number - 1);
+    Ok(axes)
+}
+
+/// Horizontal axis for `vline`/`zone`: only `x` or `bottom`.
+pub(super) fn horizontal_axis_option(command: &Command) -> Result<ViewAxis, CommandError> {
+    let Some(value) = command.options.get("axis") else {
+        return Ok(ViewAxis::X);
+    };
+    let token = parse_axis_token(&command.name, value)?;
+    match token {
+        AxisToken::Bottom | AxisToken::X => Ok(ViewAxis::X),
+        _ => Err(CommandError::execution(format!(
+            "{}: axis must be x or bottom; {} marks the horizontal axis",
+            command.name, command.name
+        ))),
+    }
+}
+
+/// Value axis for `hline`: `left`, `right` or a single-axis `y` group.
+pub(super) fn value_axis_option(
+    command: &Command,
+    on_ohlc: bool,
+) -> Result<crate::YAxis, CommandError> {
+    let Some(value) = command.options.get("axis") else {
+        return Ok(crate::YAxis::Right);
+    };
+    let token = parse_axis_token(&command.name, value)?;
+    match token {
+        AxisToken::Left => {
+            if on_ohlc {
+                Err(ohlc_left_axis_error(&command.name))
+            } else {
+                Ok(crate::YAxis::Left)
+            }
         }
-        return Err(CommandError::execution(format!(
-            "chart: series number `{reference}` is out of range 1..={}",
-            dataset.series.len()
-        )));
+        AxisToken::Right => Ok(crate::YAxis::Right),
+        AxisToken::Y => {
+            if on_ohlc {
+                Ok(crate::YAxis::Right)
+            } else {
+                Err(CommandError::execution(format!(
+                    "{}: axis=y matches multiple axes; use axis=left or axis=right",
+                    command.name
+                )))
+            }
+        }
+        AxisToken::Bottom | AxisToken::X | AxisToken::Top | AxisToken::All => {
+            Err(CommandError::execution(format!(
+                "{}: axis must be left or right; {} marks a value axis",
+                command.name, command.name
+            )))
+        }
     }
-    Err(CommandError::execution(format!(
-        "chart: unknown series `{reference}`; use a name or a 1-based series number"
-    )))
 }
 
 /// Rejects a log axis whose visible series on the prospective side have
 /// non-positive values, naming the first offending series.
-///
-/// `updates` is the set of pending presentations, so multi-target commands
-/// validate the final axis against every series that will share it.
 pub(super) fn validate_log_conflicts(
     dataset: &Dataset,
     updates: &[(usize, Presentation, String)],
@@ -368,8 +453,6 @@ pub(super) fn validate_log_conflicts(
                 continue;
             }
             if let Some(bars) = named.series.bars() {
-                // OHLC prices span low..high, so every low and high must be
-                // positive for a log price axis.
                 if bars.low.iter().any(|&low| low <= 0.0)
                     || bars.high.iter().any(|&high| high <= 0.0)
                 {
@@ -438,9 +521,7 @@ pub(super) fn parse_color_option(
 }
 
 /// Parses `[+-]<segment>...` where each segment is `<number><unit>` with
-/// unit `s`, `m`, `h`, `d` or `w`, into seconds. Segments may be fractional
-/// and combined (`1d5h32m`, `-2h30m`, `1.5h`). A bare number is not a
-/// duration so callers can fall back to seconds.
+/// unit `s`, `m`, `h`, `d` or `w`, into seconds.
 pub(super) fn parse_duration(raw: &str) -> Option<f64> {
     let (sign, body) = match raw.as_bytes().first().copied()? {
         b'+' => (1.0, &raw[1..]),
@@ -520,10 +601,28 @@ pub(super) fn label_option(command: &Command) -> Option<String> {
     command.options.get("label").cloned()
 }
 
+/// Rejects unexpected positional arguments beyond `max`.
+pub(super) fn ensure_max_positional(command: &Command, max: usize) -> Result<(), CommandError> {
+    if command.positional.len() > max {
+        return Err(CommandError::execution(format!(
+            "{}: unexpected argument(s) `{}`",
+            command.name,
+            command.positional[max..].join(" ")
+        )));
+    }
+    Ok(())
+}
+
 /// Rejects any option key not in `allowed`.
 pub(super) fn ensure_options(command: &Command, allowed: &[&str]) -> Result<(), CommandError> {
     for key in command.options.keys() {
         if !allowed.contains(&key.as_str()) {
+            if RESERVED_SELECTORS.contains(&key.as_str()) {
+                return Err(CommandError::execution(format!(
+                    "{}: selector `{key}=` is not supported by this command",
+                    command.name
+                )));
+            }
             return Err(CommandError::execution(format!(
                 "{}: unknown option `{key}`",
                 command.name
@@ -533,15 +632,6 @@ pub(super) fn ensure_options(command: &Command, allowed: &[&str]) -> Result<(), 
     Ok(())
 }
 
-/// Parses the optional `axis=` option into exactly one axis.
-pub(super) fn axis_option(command: &Command) -> Result<Option<ViewAxis>, CommandError> {
-    command
-        .options
-        .get("axis")
-        .map(|value| parse_single_axis(&command.name, value))
-        .transpose()
-}
-
 /// Left value axis is not rendered on OHLC datasets, so it cannot be targeted.
 pub(super) fn ohlc_left_axis_error(command: &str) -> CommandError {
     CommandError::execution(format!(
@@ -549,16 +639,43 @@ pub(super) fn ohlc_left_axis_error(command: &str) -> CommandError {
     ))
 }
 
-/// One axis id: `x`, `left` or `right`; a comma list is rejected.
-pub(super) fn parse_single_axis(command: &str, value: &str) -> Result<ViewAxis, CommandError> {
-    if value.contains(',') {
-        return Err(CommandError::execution(format!(
-            "{command}: axis= takes exactly one axis, got `{value}`"
-        )));
+/// Applies one axis key to a chart-style axis set.
+pub(super) fn apply_chart_axis_style(
+    style: &mut ChartStyle,
+    axes: &[ViewAxis],
+    key: ChartKey,
+    value: Option<bool>,
+) {
+    for axis in axes {
+        match key {
+            ChartKey::Visible | ChartKey::Line => {
+                let slot = match axis {
+                    ViewAxis::X => &mut style.x,
+                    ViewAxis::Left => &mut style.left,
+                    ViewAxis::Right => &mut style.right,
+                };
+                if key == ChartKey::Visible {
+                    slot.visible = value;
+                } else {
+                    slot.line_visible = value;
+                }
+            }
+            ChartKey::Grid => match axis {
+                ViewAxis::X => style.x.grid = value,
+                // The vendor draws one horizontal grid per plane from a single
+                // Y axis, so any Y side drives both stored Y slots.
+                ViewAxis::Left | ViewAxis::Right => {
+                    style.left.grid = value;
+                    style.right.grid = value;
+                }
+            },
+        }
     }
-    ViewAxis::from_token(value).ok_or_else(|| {
-        CommandError::execution(format!(
-            "{command}: unknown axis `{value}`; expected x, left or right"
-        ))
-    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChartKey {
+    Visible,
+    Line,
+    Grid,
 }

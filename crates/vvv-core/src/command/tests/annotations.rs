@@ -9,6 +9,7 @@ use crate::*;
 #[test]
 fn annotation_axis_selects_the_value_axis() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("hline 2")?;
     state.execute("hline 3 axis=left")?;
     state.execute("vline 1 axis=x")?;
@@ -40,12 +41,16 @@ fn annotation_axis_selects_the_value_axis() -> TestResult {
     assert!(state.execute("hline 1 axis=x").is_err());
     assert!(state.execute("vline 1 axis=left").is_err());
     assert!(state.execute("zone 1 2 axis=right").is_err());
+    assert!(state.execute("hline 1 axis=y").is_err());
+    assert!(state.execute("vline 1 axis=bottom").is_ok());
+    assert!(state.execute("hline 1 axis=right").is_ok());
     Ok(())
 }
 
 #[test]
 fn annotations_add_and_clear() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("vline 1 label=\"a\"")?;
     state.execute("hline 2")?;
     state.execute("zone 3 4 label=\"b\"")?;
@@ -106,7 +111,10 @@ fn timestamp_axis_uses_timestamp_anchors() -> TestResult {
 #[test]
 fn category_axis_anchors_store_the_key() -> TestResult {
     let mut state = CoreState::new();
-    state.execute(&open_command(&fixture("categories.csv")))?;
+    state.execute(&format!(
+        "{} x=name y=value",
+        open_command(&fixture("categories.csv"))
+    ))?;
     state.execute("vline 1")?;
     assert_eq!(
         state.annotations(),
@@ -121,7 +129,7 @@ fn category_axis_anchors_store_the_key() -> TestResult {
 #[test]
 fn annotations_generation_tracks_annotation_changes() -> TestResult {
     let mut state = CoreState::new();
-    state.execute(&open_command(&fixture("simple.csv")))?;
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let opened = state.annotations_generation();
 
     state.execute("vline 1")?;

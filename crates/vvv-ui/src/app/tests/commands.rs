@@ -3,7 +3,7 @@
 
 //! Command-line execution tests: outcomes, errors and `;` sequences.
 
-use vvv_core::CoreState;
+use vvv_core::{CoreState, KeyboardFocus};
 
 use crate::app::input::apply_line;
 
@@ -18,7 +18,7 @@ fn apply_line_reports_success_and_quit() {
     assert!(!apply_line(
         &mut core,
         &mut status,
-        &format!("open {}", quote(&path))
+        &format!("open {} x=x y=y", quote(&path))
     ));
     assert_eq!(status, format!("opened {path}"));
     assert_eq!(core.point_count(), 3);
@@ -39,6 +39,7 @@ fn apply_line_reports_errors() {
 #[test]
 fn apply_line_runs_semicolon_sequences_and_stops_at_quit() {
     let mut core = CoreState::new();
+    core.create_view();
     let mut status = String::new();
 
     assert!(!apply_line(
@@ -54,4 +55,35 @@ fn apply_line_runs_semicolon_sequences_and_stops_at_quit() {
     assert!(apply_line(&mut core, &mut status, "vline 3; quit; vline 4"));
     assert_eq!(core.annotations().len(), 3);
     assert_eq!(status, "vertical line at 3; quit");
+}
+
+#[test]
+fn apply_line_reports_dataset_only_open() {
+    let mut core = CoreState::new();
+    let mut status = String::new();
+    let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+
+    assert!(!apply_line(
+        &mut core,
+        &mut status,
+        &format!("open {}", quote(&path))
+    ));
+    assert_eq!(
+        status,
+        format!("opened {path}: dataset 1 added; no view created")
+    );
+    assert_eq!(core.point_count(), 0);
+    assert!(core.show_table());
+    assert_eq!(core.keyboard_focus(), KeyboardFocus::Table);
+    assert_eq!(core.focus_coordinates(), "");
+
+    assert!(!apply_line(
+        &mut core,
+        &mut status,
+        &format!("open {}", quote(&path))
+    ));
+    assert_eq!(
+        status,
+        format!("opened {path}: dataset 1 reused; no view created")
+    );
 }

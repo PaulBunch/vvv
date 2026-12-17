@@ -126,7 +126,7 @@ fn usage() -> &'static str {
      COMMAND HELP:\n    \
          vvv help [command]     List DSL commands or show one command in detail\n\n\
      To open a dataset in the GUI run `vvv` and use `:open <path>`.\n\
-     A `--stdin` file is a command script, not a saved session.\n\n\
+     A `--stdin` stream is a command script, run line by line.\n\n\
      EXAMPLES (headless unless bare `vvv`):\n    \
          vvv\n    \
          vvv open data/btcusd.csv\n    \
@@ -310,7 +310,6 @@ mod tests {
             parse_args(args(&["vvv", "open", "data.csv"])),
             Ok(CliAction::Execute(vec!["open data.csv".to_string()]))
         );
-        assert!(parse_args(args(&["vvv", "load-session", "sessions/a.vvv"])).is_ok());
     }
 
     #[test]
@@ -369,7 +368,7 @@ mod tests {
     #[test]
     fn exec_runs_commands_in_order() {
         let path = fixture("series.csv");
-        let open = format!("open {}", quote_arg(&path));
+        let open = format!("open {} x=x y=y", quote_arg(&path));
         let (code, stdout, stderr) =
             run_with(&["vvv", "exec", open.as_str(), "status"], &mut &b""[..]);
         assert_eq!(code, ExitCode::SUCCESS);
@@ -393,7 +392,7 @@ mod tests {
     fn stdin_script_skips_comments_and_quits() {
         let path = fixture("series.csv");
         let script = format!(
-            "# session\nopen {}\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
+            "# session\nopen {} x=x y=y\nvline 42 label=\"Breakout\"\nquit\nstatus\n",
             quote_arg(&path)
         );
         let mut input = script.as_bytes();

@@ -6,6 +6,7 @@
 mod annotations;
 mod chart;
 mod data;
+mod model;
 mod ohlc;
 mod parse;
 mod query;

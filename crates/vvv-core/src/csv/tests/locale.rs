@@ -5,20 +5,18 @@
 
 use crate::Point;
 use crate::csv::{CsvError, parse_with_profile};
-use crate::profile::{FormatOptions, ParsingProfile};
+use crate::profile::FormatOptions;
 
 use super::support::{TestResult, first_series, locale_profile, numeric_profile};
 
 #[test]
 fn profile_number_locale_accepts_decimal_comma() -> TestResult {
-    let profile = ParsingProfile {
-        format: FormatOptions {
-            delimiter: Some(";".to_string()),
-            ..FormatOptions::default()
-        },
-        number_locale: Some("ru-RU".to_string()),
-        ..numeric_profile("x", "y")
+    let mut profile = numeric_profile("x", "y");
+    profile.parsing.format = FormatOptions {
+        delimiter: Some(";".to_string()),
+        ..FormatOptions::default()
     };
+    profile.parsing.number_locale = Some("ru-RU".to_string());
     let result = parse_with_profile("x;y\n1,5;2,5\n", &profile)?;
     assert_eq!(first_series(&result).points(), [Point { x: 1.5, y: 2.5 }]);
     Ok(())
@@ -50,12 +48,10 @@ fn profile_number_locale_comma_decimal_handles_thousands_dot() -> TestResult {
 
 #[test]
 fn profile_without_number_locale_keeps_strict_dot_decimal() {
-    let profile = ParsingProfile {
-        format: FormatOptions {
-            delimiter: Some(";".to_string()),
-            ..FormatOptions::default()
-        },
-        ..numeric_profile("x", "y")
+    let mut profile = numeric_profile("x", "y");
+    profile.parsing.format = FormatOptions {
+        delimiter: Some(";".to_string()),
+        ..FormatOptions::default()
     };
     let error = parse_with_profile("x;y\n1,234.56;2\n", &profile).err();
     assert!(matches!(

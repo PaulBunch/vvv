@@ -291,7 +291,7 @@ impl VvvApp {
     }
 
     pub(super) fn table_panel(&mut self, ui: &mut egui::Ui) {
-        let generation = self.core.data_generation();
+        let generation = self.core.table_revision();
         let numbers = self.core.row_numbers();
         let pad = self.core.table_pad();
         let (table, columns, query) = self.core.table_panel_parts();
@@ -409,9 +409,19 @@ pub(super) fn focus_coordinates(core: &CoreState) -> String {
     core.focus_coordinates()
 }
 
+/// Focused view dataset, falling back to the dataset selected for the table
+/// when no view is focused (dataset-only sessions).
+fn display_dataset_path(core: &CoreState) -> Option<&std::path::Path> {
+    core.dataset_path().or_else(|| {
+        core.table_dataset_id()
+            .and_then(|id| core.dataset(id))
+            .map(|entry| entry.path.as_path())
+    })
+}
+
 /// Dataset basename for the status bar; the full path stays in the clipboard.
 pub(super) fn dataset_name(core: &CoreState) -> String {
-    core.dataset_path()
+    display_dataset_path(core)
         .and_then(|path| path.file_name())
         .map_or_else(
             || "no dataset".to_string(),
@@ -422,11 +432,11 @@ pub(super) fn dataset_name(core: &CoreState) -> String {
 /// Short one-line outcome; path-carrying messages keep only the basename.
 pub(super) fn display_status(status: &str) -> String {
     let line = status.lines().next().unwrap_or("");
-    if let Some(path) = line.strip_prefix("opened ") {
-        return format!("opened {}", file_name(path));
-    }
-    if let Some(path) = line.strip_prefix("loaded session ") {
-        return format!("loaded {}", file_name(path));
+    if let Some(rest) = line.strip_prefix("opened ") {
+        if let Some((path, detail)) = rest.split_once(": dataset ") {
+            return format!("opened {}: dataset {detail}", file_name(path));
+        }
+        return format!("opened {}", file_name(rest));
     }
     line.to_string()
 }
@@ -458,7 +468,7 @@ pub(super) fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<S
         core.table_search(),
         table,
         core.table_columns(),
-        core.data_generation(),
+        core.table_revision(),
     );
     Some(format!(
         "{}/{} rows",
@@ -469,8 +479,7 @@ pub(super) fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<S
 
 /// Full context for the `Ctrl+C` clipboard text.
 pub(super) fn context_text(core: &CoreState) -> String {
-    let dataset = core
-        .dataset_path()
+    let dataset = display_dataset_path(core)
         .map_or_else(|| "<none>".to_string(), |path| path.display().to_string());
     let viewport = core.viewport();
     let mut text = format!(

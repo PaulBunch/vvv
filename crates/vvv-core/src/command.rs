@@ -19,7 +19,10 @@ mod viewport;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::{CATALOG, Category, CommandSpec, catalog, find};
+pub use catalog::{
+    Availability, CATALOG, Category, CommandSpec, OptionSpec, PositionalSpec, SelectorSpec,
+    TargetClass, ValueKind, catalog, find,
+};
 pub use syntax::{
     Command, CommandError, CommandOutput, Effects, HelpReport, Payload, StatusReport, parse,
     split_sequence,

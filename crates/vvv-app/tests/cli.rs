@@ -82,7 +82,7 @@ fn file_path_positional_reports_the_gui_hint() -> Result<(), Box<dyn std::error:
 #[test]
 fn exec_runs_commands_in_order() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("series.csv");
-    let open = open_command(&path);
+    let open = format!("{} x=x y=y", open_command(&path));
     let output = vvv()
         .args(["exec", open.as_str(), "vline 42", "status"])
         .output()?;
@@ -117,7 +117,7 @@ fn exec_opens_ohlc_dataset_and_reports_bars() -> Result<(), Box<dyn std::error::
 fn stdin_batch_skips_comments_and_stops_at_quit() -> Result<(), Box<dyn std::error::Error>> {
     let path = fixture("series.csv");
     let script = format!(
-        "# session\n\n{}\nzone 10 20 label=\"Entry zone\"\nquit\nstatus\n",
+        "# session\n\n{} x=x y=y\nzone 10 20 label=\"Entry zone\"\nquit\nstatus\n",
         open_command(&path)
     );
     let mut child = vvv()
@@ -181,5 +181,60 @@ fn open_reports_a_missing_file() -> Result<(), Box<dyn std::error::Error>> {
     assert!(stdout.is_empty());
     assert!(stderr.contains("open:"));
     assert!(stderr.contains("cannot read"));
+    Ok(())
+}
+
+#[test]
+fn dataset_only_open_reports_dataset_and_status_lists_datasets()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = fixture("series.csv");
+    let open = open_command(&path);
+    let output = vvv().args(["exec", open.as_str(), "status"]).output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains(&format!(
+        "opened {}: dataset 1 added; no view created",
+        path.display()
+    )));
+    assert!(stdout.contains("dataset: <none>"));
+    assert!(stdout.contains(&format!("datasets: 1=series {}", path.display())));
+    assert!(stdout.contains("focus: <none>"));
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn table_dataset_selector_switches_the_shown_dataset() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let ohlc = fixture("ohlc.csv");
+    let open_series = open_command(&series);
+    let open_ohlc = open_command(&ohlc);
+    let output = vvv()
+        .args([
+            "exec",
+            open_series.as_str(),
+            open_ohlc.as_str(),
+            "table dataset=2 hide=time",
+            "table dataset=1 hide=y",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("dataset 2, hidden time"), "{stdout}");
+    assert!(stdout.contains("dataset 1, hidden y"), "{stdout}");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn removed_commands_are_unknown() -> Result<(), Box<dyn std::error::Error>> {
+    for command in ["save", "load-session", "range-mode axis=x mode=manual"] {
+        let output = vvv().args(["exec", command]).output()?;
+        assert!(!output.status.success(), "{command} must fail");
+        let stdout = String::from_utf8(output.stdout)?;
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stdout.is_empty(), "{command}: {stdout}");
+        assert!(stderr.contains("unknown command"), "{command}: {stderr}");
+    }
     Ok(())
 }

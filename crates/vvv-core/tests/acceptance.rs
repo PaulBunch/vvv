@@ -4,12 +4,12 @@
 //! Stage 1 minimal acceptance scenario at the domain-core level.
 //!
 //! Rendering and smooth pan/zoom are covered by the `vvv-chart` render tests;
-//! this test ties the command surface, CSV parsing, logical annotations and the
-//! session round-trip together.
+//! this test ties the command surface, CSV parsing, logical annotations, the
+//! dataset registry and focus state together.
 
 use std::path::{Path, PathBuf};
 
-use vvv_core::{AxisKind, CoreState, Viewport};
+use vvv_core::{AxisKind, CoreState, KeyboardFocus, Viewport};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,46 +33,48 @@ fn open_command(path: &Path) -> String {
     format!("open {}", quote(&path.to_string_lossy()))
 }
 
-fn temp_session(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "vvv-acceptance-{}-{name}.session.vvv",
-        std::process::id()
-    ))
-}
-
 #[test]
 fn minimal_acceptance_scenario() -> Result<(), Box<dyn std::error::Error>> {
-    let path = fixture("simple.csv");
+    let path = fixture("timestamp.csv");
     let mut state = CoreState::new();
     state.execute(&open_command(&path))?;
-    assert_eq!(state.point_count(), 3);
-    assert_eq!(state.axis_kind(), Some(AxisKind::ContinuousNumeric));
+    assert_eq!(state.point_count(), 2);
+    assert_eq!(state.axis_kind(), Some(AxisKind::ContinuousDateTime));
 
     // Pan and zoom the logical viewport, then annotate in domain coordinates.
     state.execute("zoom 2")?;
-    state.execute("pan 0.25")?;
-    state.execute("vline 0.5 label=\"entry\"")?;
-    state.execute("zone 1 1.5 label=\"band\"")?;
+    state.execute("pan 1h")?;
+    state.execute("vline 2024-01-02 label=\"entry\"")?;
+    state.execute("zone 2024-01-02 2024-01-03 label=\"band\"")?;
     let viewport = state.viewport();
     assert_ne!(viewport, Viewport::default());
     let annotations = state.annotations().to_vec();
+    let focus_path = state.focus_snapshot();
 
-    let session = temp_session("roundtrip");
-    state.execute(&format!("save {}", quote(&session.to_string_lossy())))?;
+    // Opening an ambiguous two-numeric-column file adds only a dataset,
+    // switches the table panel and moves keyboard focus to the table.
+    let ambiguous = fixture("simple.csv");
+    let output = state.execute(&open_command(&ambiguous))?;
+    assert!(output.message.contains("no view created"));
+    assert_eq!(state.datasets().len(), 2);
+    assert_eq!(state.focus_snapshot(), focus_path);
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
+    assert!(state.show_table());
+    assert_eq!(state.annotations(), annotations.as_slice());
+    assert_eq!(state.viewport(), viewport);
 
-    // Reopening the series starts a clean session; loading the saved one
-    // restores the annotations and the viewport.
+    let status = state.execute("status")?;
+    assert!(status.message.contains("datasets:"));
+    assert!(
+        status
+            .message
+            .contains(&format!("dataset: {}", path.display()))
+    );
+
+    // Focus snapshot round-trips independently of the removed session commands.
     let mut restored = CoreState::new();
-    restored.execute(&open_command(&path))?;
-    assert!(restored.annotations().is_empty());
-    restored.execute(&format!(
-        "load-session {}",
-        quote(&session.to_string_lossy())
-    ))?;
-    let _ = std::fs::remove_file(&session);
-
-    assert_eq!(restored.point_count(), 3);
-    assert_eq!(restored.annotations(), annotations.as_slice());
-    assert_eq!(restored.viewport(), viewport);
+    restored.restore_focus_snapshot(focus_path);
+    assert_eq!(restored.focus_path(), state.focus_path());
+    assert_eq!(restored.focus_coordinates(), "v:1");
     Ok(())
 }

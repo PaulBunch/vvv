@@ -6,7 +6,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::profile::{OnError, ParsingProfile};
+use crate::profile::OnError;
 use crate::{Dataset, TableData};
 
 /// Maximum number of full malformed-row errors kept in a [`ParseSummary`].
@@ -156,7 +156,7 @@ pub struct ProfileParse {
 /// Applies the profile's `on-error` policy to one malformed row.
 pub(super) fn record_row_error(
     error: RowError,
-    profile: &ParsingProfile,
+    on_error: OnError,
     summary: &mut ParseSummary,
 ) -> Result<(), CsvError> {
     summary.error_count += 1;
@@ -164,7 +164,7 @@ pub(super) fn record_row_error(
     if summary.errors.len() < MAX_DETAILED_ERRORS {
         summary.errors.push(error.clone());
     }
-    if profile.on_error == OnError::Abort {
+    if on_error == OnError::Abort {
         return Err(error.into_csv_error());
     }
     Ok(())

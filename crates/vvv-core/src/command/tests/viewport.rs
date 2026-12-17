@@ -10,6 +10,7 @@ use crate::*;
 #[test]
 fn viewport_commands_update_bounds() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     let output = state.execute("range 10 20")?;
     assert!(output.effects.viewport_dirty);
     assert_eq!(state.viewport().x_min, 10.0);
@@ -100,6 +101,7 @@ fn fit_axes_selector_marks_only_listed_axes_auto() -> TestResult {
 #[test]
 fn range_zoom_and_pan_switch_only_the_target_axis_to_manual() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("range 0 10 axis=right")?;
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
     assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
@@ -119,27 +121,35 @@ fn range_zoom_and_pan_switch_only_the_target_axis_to_manual() -> TestResult {
 }
 
 #[test]
-fn range_mode_switches_one_mode_without_changing_the_range() -> TestResult {
+fn pin_freezes_the_current_range_as_manual() -> TestResult {
     let mut state = CoreState::new();
-    state.execute("range 2 8")?;
-    let output = state.execute("range-mode axis=x mode=auto")?;
-    assert!(output.effects.viewport_dirty);
-    let view = state.axis_view(ViewAxis::X);
-    assert_eq!(view.mode, ViewMode::Auto);
-    assert_eq!((view.min, view.max), (2.0, 8.0));
+    state.create_view();
+    state.execute("zoom 2")?;
+    let before = state.axis_view(ViewAxis::X);
+    assert_eq!(before.mode, ViewMode::Manual);
+    state.execute("fit")?;
+    assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Auto);
+    let auto = state.axis_view(ViewAxis::X);
 
-    state.execute("range-mode axis=x mode=manual")?;
-    let view = state.axis_view(ViewAxis::X);
-    assert_eq!(view.mode, ViewMode::Manual);
-    assert_eq!((view.min, view.max), (2.0, 8.0));
-    assert!(state.execute("range-mode axis=x").is_err());
-    assert!(state.execute("range-mode axis=x mode=sideways").is_err());
+    let output = state.execute("pin")?;
+    assert!(output.effects.viewport_dirty);
+    let after = state.axis_view(ViewAxis::X);
+    assert_eq!(after.mode, ViewMode::Manual);
+    assert_eq!((after.min, after.max), (auto.min, auto.max));
+
+    state.execute("range 2 8")?;
+    state.execute("pin axis=right")?;
+    assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
+    assert!(state.execute("pin extra").is_err());
+    assert!(state.execute("pin mode=auto").is_err());
+    assert!(state.execute("range-mode axis=x mode=auto").is_err());
     Ok(())
 }
 
 #[test]
 fn pan_x_does_not_change_a_y_mode() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("pan 5")?;
     assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
     assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
@@ -155,22 +165,37 @@ fn pan_x_does_not_change_a_y_mode() -> TestResult {
 fn axis_selectors_validate_arity_and_names() -> TestResult {
     let mut state = open_chart_dataset("axis-arity", "x,a\n0,1\n1,2\n", "a")?;
     assert!(state.execute("fit axes=left,right").is_ok());
+    assert!(state.execute("fit axes=bottom,right").is_ok());
+    assert!(state.execute("fit axes=x,y").is_ok());
+    assert!(state.execute("fit axes=all").is_ok());
     assert!(state.execute("range 0 10 axis=right").is_ok());
+    assert!(state.execute("range 0 10 axis=bottom").is_ok());
+    assert!(state.execute("range 0 10 axis=x").is_ok());
     assert!(state.execute("zoom 2 axis=left").is_ok());
     assert!(state.execute("pan 1 2 axis=left").is_ok());
+    assert!(
+        state.execute("pin axis=y").is_err(),
+        "generic y has two axes"
+    );
+    assert!(state.execute("range 0 10 axis=y").is_err());
+    assert!(state.execute("range 0 10 axis=all").is_err());
 
-    // Either `axis=` or `axes=`, never both.
+    // Either `axis=` or `axes=`, never both, and unknown options fail.
     assert!(state.execute("fit axis=x axes=left").is_err());
     assert!(state.execute("range 0 1 axis=x axes=left").is_err());
-    // Unknown axes are rejected by every selector.
+    assert!(state.execute("range 0 1 mode=auto").is_err());
+    // Unavailable/unknown axes are rejected by every selector.
     assert!(state.execute("range 0 1 axis=top").is_err());
     assert!(state.execute("fit axes=top").is_err());
-    assert!(state.execute("range-mode axis=bottom mode=auto").is_err());
+    assert!(state.execute("range 0 1 axis=left2").is_err());
+    assert!(state.execute("fit axes=left2").is_err());
+    assert!(state.execute("fit axes=x,,right").is_err());
     // `axis=` is a single id, never a comma list.
     assert!(state.execute("zoom 2 axis=left,right").is_err());
     // A pan with `axis=` needs a `dy`.
     assert!(state.execute("pan 1 axis=right").is_err());
     assert!(state.execute("pan 1 2 axis=x").is_err());
+    assert!(state.execute("pan 1 2 axis=bottom").is_err());
     Ok(())
 }
 
@@ -285,20 +310,20 @@ fn pan_rejects_a_duration_on_a_numeric_axis() -> TestResult {
 fn range_on_y_still_requires_numbers() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("timestamp.csv")))?;
-    let before = state.view;
+    let before = state.view_state();
 
     let error = state
         .execute("range 2024-01-02 2024-01-03 axis=right")
         .unwrap_err();
     assert!(error.to_string().contains("invalid <min>"), "{}", error);
-    assert_eq!(state.view, before);
+    assert_eq!(state.view_state(), before);
     Ok(())
 }
 
 #[test]
 fn data_generation_changes_only_on_a_new_dataset() -> TestResult {
     let mut state = CoreState::new();
-    state.execute(&open_command(&fixture("simple.csv")))?;
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let opened = state.data_generation();
     assert_eq!(opened, 1);
 
@@ -317,7 +342,7 @@ fn viewport_revision_tracks_desired_viewport_only() -> TestResult {
     let mut state = CoreState::new();
     assert_eq!(state.viewport_revision(), 0);
 
-    state.execute(&open_command(&fixture("simple.csv")))?;
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     assert_eq!(state.viewport_revision(), 1);
 
     state.execute("vline 1")?;
@@ -350,7 +375,10 @@ fn viewport_revision_tracks_desired_viewport_only() -> TestResult {
 #[test]
 fn categorical_viewport_covers_the_last_slot() -> TestResult {
     let mut state = CoreState::new();
-    state.execute(&open_command(&fixture("categories.csv")))?;
+    state.execute(&format!(
+        "{} x=name y=value",
+        open_command(&fixture("categories.csv"))
+    ))?;
     assert_eq!(
         state.data_range(),
         Some(Viewport {

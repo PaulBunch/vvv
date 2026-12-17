@@ -4,7 +4,7 @@
 //! OHLC bars: bar mapping, bounds validation and the retained table columns.
 
 use crate::csv::{CsvError, parse_with_profile};
-use crate::profile::{ColumnRef, OnError, ParsingProfile};
+use crate::profile::{ColumnRef, OnError, ParsingProfile, SeriesMapping};
 use crate::{AxisKind, KeyKind, OhlcBars, Point, Viewport};
 
 use super::support::{TestResult, first_series, ohlc_profile};
@@ -57,11 +57,14 @@ fn parses_ohlc_and_volume() -> TestResult {
 #[test]
 fn ohlc_requires_datetime_x() {
     let profile = ParsingProfile {
-        x: ColumnRef {
-            column: Some("t".to_string()),
-            kind: Some(AxisKind::ContinuousNumeric),
+        mapping: SeriesMapping {
+            x: ColumnRef {
+                column: Some("t".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            ohlc: ohlc_profile().mapping.ohlc,
+            ..SeriesMapping::default()
         },
-        ohlc: ohlc_profile().ohlc,
         ..ParsingProfile::default()
     };
     let error = parse_with_profile("t,open,high,low,close\n1,100,110,95,105\n", &profile);
@@ -75,16 +78,16 @@ fn ohlc_requires_datetime_x() {
 fn ohlc_rejects_y_and_duplicate_columns() {
     let text = "time,open,high,low,close\n2024-01-02T00:00:00Z,100,110,95,105\n";
     let mut profile = ohlc_profile();
-    profile.volume = None;
+    profile.mapping.volume = None;
 
-    profile.y = vec!["close".to_string()];
+    profile.mapping.y = vec!["close".to_string()];
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Profile(message)) if message.contains("ohlc and y")
     ));
 
-    profile.y.clear();
-    profile.ohlc = vec![
+    profile.mapping.y.clear();
+    profile.mapping.ohlc = vec![
         "open".to_string(),
         "open".to_string(),
         "low".to_string(),
@@ -95,22 +98,22 @@ fn ohlc_rejects_y_and_duplicate_columns() {
         Err(CsvError::Profile(message)) if message.contains("duplicate ohlc column")
     ));
 
-    profile.ohlc = ohlc_profile().ohlc;
-    profile.x.column = Some("open".to_string());
+    profile.mapping.ohlc = ohlc_profile().mapping.ohlc;
+    profile.mapping.x.column = Some("open".to_string());
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Profile(message)) if message.contains("x and ohlc")
     ));
 
-    profile.x.column = Some("time".to_string());
-    profile.volume = Some("close".to_string());
+    profile.mapping.x.column = Some("time".to_string());
+    profile.mapping.volume = Some("close".to_string());
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Profile(message)) if message.contains("duplicate volume column")
     ));
 
-    profile.volume = Some("volume".to_string());
-    profile.ohlc.clear();
+    profile.mapping.volume = Some("volume".to_string());
+    profile.mapping.ohlc.clear();
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Profile(message)) if message.contains("volume requires four ohlc")
@@ -121,13 +124,13 @@ fn ohlc_rejects_y_and_duplicate_columns() {
 fn ohlc_rejects_invalid_bounds() -> TestResult {
     let text = "time,open,high,low,close\n2024-01-02T00:00:00Z,100,90,95,105\n2024-01-02T01:00:00Z,105,112,100,108\n";
     let mut profile = ohlc_profile();
-    profile.volume = None;
+    profile.mapping.volume = None;
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Parse { message, .. }) if message.contains("high is below")
     ));
 
-    profile.on_error = OnError::Ignore;
+    profile.parsing.on_error = OnError::Ignore;
     let result = parse_with_profile(text, &profile)?;
     assert_eq!(result.summary.parsed, 1);
     assert_eq!(result.summary.skipped, 1);
@@ -139,13 +142,13 @@ fn ohlc_rejects_invalid_bounds() -> TestResult {
 fn ohlc_rejects_non_increasing_time() -> TestResult {
     let text = "time,open,high,low,close\n2024-01-02T01:00:00Z,100,110,95,105\n2024-01-02T00:00:00Z,105,112,100,108\n";
     let mut profile = ohlc_profile();
-    profile.volume = None;
+    profile.mapping.volume = None;
     assert!(matches!(
         parse_with_profile(text, &profile),
         Err(CsvError::Parse { message, .. }) if message.contains("timestamp must increase")
     ));
 
-    profile.on_error = OnError::Ignore;
+    profile.parsing.on_error = OnError::Ignore;
     let result = parse_with_profile(text, &profile)?;
     assert_eq!(result.summary.parsed, 1);
     assert_eq!(result.summary.skipped, 1);
@@ -171,7 +174,7 @@ fn table_maps_ohlc_columns() -> TestResult {
 #[test]
 fn ohlc_without_volume() -> TestResult {
     let mut profile = ohlc_profile();
-    profile.volume = None;
+    profile.mapping.volume = None;
     let result = parse_with_profile(
         "time,open,high,low,close,volume\n2024-01-02T00:00:00Z,100,110,95,105,1000\n",
         &profile,

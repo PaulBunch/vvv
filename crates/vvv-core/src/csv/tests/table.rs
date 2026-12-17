@@ -5,7 +5,7 @@
 
 use crate::AxisKind;
 use crate::csv::{parse_with_profile, parse_with_table};
-use crate::profile::{ColumnRef, FormatOptions, ParsingProfile};
+use crate::profile::{ColumnRef, FormatOptions, ParsingProfile, SeriesMapping};
 
 use super::support::{TestResult, numeric_profile};
 
@@ -42,12 +42,10 @@ fn table_has_no_x_column_for_a_single_column_file() -> TestResult {
 
 #[test]
 fn profile_table_synthesizes_names_without_a_header() -> TestResult {
-    let profile = ParsingProfile {
-        format: FormatOptions {
-            header: false,
-            ..FormatOptions::default()
-        },
-        ..numeric_profile("1", "2")
+    let mut profile = numeric_profile("1", "2");
+    profile.parsing.format = FormatOptions {
+        header: false,
+        ..FormatOptions::default()
     };
     let result = parse_with_profile("0,1\n1,3\n", &profile)?;
     assert_eq!(result.table.columns, vec!["column_1", "column_2"]);
@@ -58,12 +56,15 @@ fn profile_table_synthesizes_names_without_a_header() -> TestResult {
 #[test]
 fn table_keeps_excluded_columns_out_of_the_series() -> TestResult {
     let profile = ParsingProfile {
-        exclude: vec!["skip".to_string()],
-        x: ColumnRef {
-            column: Some("x".to_string()),
-            kind: Some(AxisKind::ContinuousNumeric),
+        mapping: SeriesMapping {
+            exclude: vec!["skip".to_string()],
+            x: ColumnRef {
+                column: Some("x".to_string()),
+                kind: Some(AxisKind::ContinuousNumeric),
+            },
+            y: Vec::new(),
+            ..SeriesMapping::default()
         },
-        y: Vec::new(),
         ..ParsingProfile::default()
     };
     let result = parse_with_profile("x,skip,y\n1,0,2\n", &profile)?;

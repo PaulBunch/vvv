@@ -3,12 +3,15 @@
 
 //! Chart-level and per-series presentation command.
 
-use crate::{CoreState, Dataset, LineStyle, MarkKind, Presentation, YAxis};
+use crate::state::ViewContent;
+use crate::{
+    CoreState, DatasetEntry, DatasetId, LineStyle, MarkKind, Presentation, SeriesId, YAxis,
+};
 
 use super::options::{
-    AxesSelector, ColorUpdate, parse_axes_targets, parse_band, parse_color_option,
+    ChartKey, ColorUpdate, apply_chart_axis_style, parse_axes_list, parse_band, parse_color_option,
     parse_fill_alpha, parse_finite_number, parse_line_width, parse_marker_size, parse_option_bool,
-    parse_option_tristate, resolve_series_ref, split_list, tri_state_label, validate_log_conflicts,
+    parse_option_tristate, split_strict_list, tri_state_label, validate_log_conflicts,
 };
 use super::syntax::{Command, CommandError, CommandOutput};
 
@@ -24,8 +27,30 @@ impl CoreState {
         const HINT: &str =
             "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
         const SERIES_KEYS: &str = "mark, color, line-width, marker-size, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
-        // Keys that stay unavailable on OHLC datasets regardless of the mark.
         const OHLC_BLOCKED_KEYS: &[&str] = &["y-axis", "stack", "band"];
+        const ALLOWED: &[&str] = &[
+            "axes",
+            "axis",
+            "axis-line",
+            "grid",
+            "volume",
+            "view",
+            "series",
+            "dataset",
+            "mark",
+            "color",
+            "line-width",
+            "marker-size",
+            "line-style",
+            "fill-alpha",
+            "base",
+            "step",
+            "y-axis",
+            "log",
+            "stack",
+            "visible",
+            "band",
+        ];
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "chart: unexpected argument(s) `{}`; {HINT}",
@@ -37,13 +62,17 @@ impl CoreState {
                 "chart: expected at least one option; {HINT}"
             )));
         }
+        super::options::ensure_options(command, ALLOWED)?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
 
-        let mut axes: Option<Vec<AxesSelector>> = None;
+        let mut axes_value: Option<String> = None;
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
         let mut volume: Option<bool> = None;
         let mut series_ref: Option<Vec<String>> = None;
+        let mut dataset_ref: Option<String> = None;
         let mut mark: Option<MarkKind> = None;
         let mut color: Option<(ColorUpdate, ColorUpdate)> = None;
         let mut line_width: Option<f32> = None;
@@ -60,7 +89,7 @@ impl CoreState {
 
         for (key, value) in &command.options {
             match key.as_str() {
-                "axes" => axes = Some(parse_axes_targets("chart", value)?),
+                "axes" => axes_value = Some(value.clone()),
                 "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
                 "axis-line" => {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
@@ -68,14 +97,22 @@ impl CoreState {
                 "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
                 "volume" => volume = Some(parse_option_bool("chart", "volume", value)?),
                 "series" => {
-                    let refs = split_list(value);
-                    if refs.is_empty() {
+                    if value.trim().is_empty() {
                         return Err(CommandError::execution(
                             "chart: series= needs a name or a 1-based series number",
                         ));
                     }
-                    series_ref = Some(refs);
+                    series_ref = Some(split_strict_list("chart", "series", value)?);
                 }
+                "dataset" => {
+                    if value.trim().is_empty() {
+                        return Err(CommandError::execution(
+                            "chart: dataset= needs a dataset id or name",
+                        ));
+                    }
+                    dataset_ref = Some(value.clone());
+                }
+                "view" => {}
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
@@ -115,7 +152,12 @@ impl CoreState {
             }
         }
 
-        if self.is_ohlc() {
+        let parsed_axes = match &axes_value {
+            Some(value) => Some(parse_axes_list("chart", value, on_ohlc)?),
+            None => None,
+        };
+
+        if on_ohlc {
             let blocked: Vec<&str> = OHLC_BLOCKED_KEYS
                 .iter()
                 .copied()
@@ -128,17 +170,11 @@ impl CoreState {
                     blocked.join(", ")
                 )));
             }
-            // The close-projection-only keys are valid only for the marks the
-            // vendor engine actually applies them to. An OHLC dataset has a
-            // single series, so the effective mark is the requested one or the
-            // current presentation's.
             let current = self
-                .data
-                .as_ref()
-                .and_then(Dataset::first)
+                .content(view)
+                .and_then(|content| content.data.first())
                 .map_or(MarkKind::Candles, |named| named.presentation.mark);
             let effective = mark.unwrap_or(current);
-            // Scatter dots are sized by `marker-size`, not `line-width`.
             if effective == MarkKind::Scatter && line_width.is_some() {
                 return Err(CommandError::execution(
                     "chart: line-width is not applicable to scatter marks; use marker-size",
@@ -168,14 +204,6 @@ impl CoreState {
                     )));
                 }
             }
-            if axes
-                .as_ref()
-                .is_some_and(|selectors| selectors.contains(&AxesSelector::Left))
-            {
-                return Err(CommandError::execution(
-                    "chart: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
-                ));
-            }
         } else if volume.is_some() {
             return Err(CommandError::execution(
                 "chart: volume is only available for OHLC datasets",
@@ -189,8 +217,6 @@ impl CoreState {
             )));
         }
 
-        // `volume` is chart-level but not axis-scoped: it never satisfies an
-        // `axes=` selector on its own.
         let has_axis_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
         let has_chart_keys = has_axis_chart_keys || volume.is_some();
         let has_series_keys = mark.is_some()
@@ -212,48 +238,42 @@ impl CoreState {
                 "chart: series= needs at least one series option ({SERIES_KEYS})"
             )));
         }
-        if axes.is_some() && !has_axis_chart_keys {
+        if dataset_ref.is_some() && !has_series_keys {
+            return Err(CommandError::execution(format!(
+                "chart: dataset= needs at least one series option ({SERIES_KEYS})"
+            )));
+        }
+        if axes_value.is_some() && !has_axis_chart_keys {
             return Err(CommandError::execution(
                 "chart: axes= needs at least one chart option (axis, axis-line, grid)",
             ));
         }
-
-        let mut selectors = axes.clone().unwrap_or_else(|| vec![AxesSelector::All]);
-        if self.is_ohlc() {
-            for selector in &mut selectors {
-                if *selector == AxesSelector::Y {
-                    *selector = AxesSelector::Right;
-                }
-            }
+        if !has_chart_keys && !has_series_keys {
+            return Err(CommandError::execution(format!(
+                "chart: expected at least one option; {HINT}"
+            )));
         }
-        let mut style = self.chart_style;
+
+        let axes = match parsed_axes {
+            Some(axes) => axes,
+            None => parse_axes_list("chart", "all", on_ohlc)?,
+        };
+        let mut style = self.view_chart_style_for(view);
         let mut chart_items = Vec::new();
-        if axes.is_some() {
-            let tokens: Vec<&str> = selectors.iter().map(|selector| selector.token()).collect();
+        if axes_value.is_some() {
+            let tokens: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
             chart_items.push(format!("axes {}", tokens.join(",")));
         }
         if let Some(value) = axis {
-            for selector in &selectors {
-                for axis_style in (*selector).axis_styles(&mut style) {
-                    axis_style.visible = value;
-                }
-            }
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Visible, value);
             chart_items.push(format!("axis {}", tri_state_label(value)));
         }
         if let Some(value) = axis_line {
-            for selector in &selectors {
-                for axis_style in (*selector).axis_styles(&mut style) {
-                    axis_style.line_visible = value;
-                }
-            }
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Line, value);
             chart_items.push(format!("axis-line {}", tri_state_label(value)));
         }
         if let Some(value) = grid {
-            for selector in &selectors {
-                for axis_style in (*selector).grid_styles(&mut style) {
-                    axis_style.grid = value;
-                }
-            }
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Grid, value);
             chart_items.push(format!("grid {}", tri_state_label(value)));
         }
         if let Some(value) = volume {
@@ -263,52 +283,74 @@ impl CoreState {
 
         let mut series_apply: Vec<(usize, Presentation, String)> = Vec::new();
         if has_series_keys {
-            let dataset = self
-                .data
-                .as_ref()
-                .ok_or_else(|| CommandError::execution("chart: no dataset; open a file first"))?;
-            let mut targets = match &series_ref {
+            let content = self.content(view).ok_or_else(|| {
+                CommandError::execution("chart: no dataset on the target view; open a file first")
+            })?;
+            if content.data.series.is_empty() || content.series.is_empty() {
+                return Err(CommandError::execution(
+                    "chart: no dataset on the target view; open a file first",
+                ));
+            }
+            let dataset_filter = match &dataset_ref {
+                Some(reference) => {
+                    Some(resolve_dataset_in_view(content, &self.datasets, reference)?)
+                }
+                None => None,
+            };
+            let targets = match &series_ref {
                 Some(refs) => {
                     let mut indices = Vec::with_capacity(refs.len());
                     for reference in refs {
-                        let index = resolve_series_ref(dataset, reference)?;
+                        let index = resolve_series_in_view(content, reference, dataset_filter)?;
                         if !indices.contains(&index) {
                             indices.push(index);
                         }
                     }
                     indices
                 }
-                None if dataset.series.len() == 1 => vec![0],
                 None => {
-                    let names: Vec<&str> = dataset
+                    let candidates: Vec<usize> = content
                         .series
                         .iter()
-                        .map(|named| named.name.as_str())
+                        .enumerate()
+                        .filter(|(_, series)| dataset_filter.is_none_or(|id| series.dataset == id))
+                        .map(|(index, _)| index)
                         .collect();
-                    return Err(CommandError::execution(format!(
-                        "chart: dataset has {} series; add series=<name|number> ({})",
-                        dataset.series.len(),
-                        names.join(", ")
-                    )));
+                    if candidates.len() == 1 {
+                        candidates
+                    } else if candidates.is_empty() {
+                        let suffix = dataset_filter
+                            .map(|id| format!(" in dataset {id}"))
+                            .unwrap_or_default();
+                        return Err(CommandError::execution(format!(
+                            "chart: no series{suffix} on the target view"
+                        )));
+                    } else {
+                        let names: Vec<&str> = candidates
+                            .iter()
+                            .filter_map(|&index| content.data.series.get(index))
+                            .map(|named| named.name.as_str())
+                            .collect();
+                        return Err(CommandError::execution(format!(
+                            "chart: dataset has {} series; add series=<name|number> ({})",
+                            candidates.len(),
+                            names.join(", ")
+                        )));
+                    }
                 }
             };
-            targets.sort_unstable();
 
-            // A comma-separated `series=` applies the same series keys to each
-            // listed target. `stack` is the only non-Copy value; own it once.
             let stack_set = stack.is_some();
             let stack_value = stack.flatten();
 
             let mut updates = Vec::with_capacity(targets.len());
             for target in targets {
-                let mut presentation = dataset.series[target].presentation.clone();
+                let mut presentation = content.series[target].presentation.clone();
                 let mut series_items = Vec::new();
                 if let Some(value) = mark {
                     presentation.mark = value;
                     series_items.push(format!("mark {}", presentation.mark));
                 }
-                // Scatter sizing is its own key; reject a mixed key before any
-                // target is mutated, so a multi-series command stays atomic.
                 if line_width.is_some() && presentation.mark == MarkKind::Scatter {
                     return Err(CommandError::execution(
                         "chart: line-width is not applicable to scatter marks; use marker-size",
@@ -400,9 +442,6 @@ impl CoreState {
                     series_items.push(format!("band {value}"));
                 }
 
-                // Stacked bars/areas always grow from 0, so a non-zero base is
-                // silently ineffective; say so only when this command touches
-                // `base` or `stack`, and only for marks that actually stack.
                 let stacking_mark = matches!(presentation.mark, MarkKind::Bars | MarkKind::Area);
                 if (base.is_some() || stack_set)
                     && stacking_mark
@@ -415,7 +454,7 @@ impl CoreState {
                     ));
                 }
 
-                let name = dataset.series[target].name.clone();
+                let name = content.data.series[target].name.clone();
                 updates.push((
                     target,
                     presentation,
@@ -423,7 +462,7 @@ impl CoreState {
                 ));
             }
 
-            validate_log_conflicts(dataset, &updates)?;
+            validate_log_conflicts(&content.data, &updates)?;
             series_apply = updates;
         }
 
@@ -431,17 +470,125 @@ impl CoreState {
         if has_chart_keys {
             parts.push(format!("chart {}", chart_items.join(", ")));
         }
-        for (target, presentation, message) in series_apply {
-            if !self.set_series_presentation(target, presentation) {
-                return Err(CommandError::execution(
-                    "chart: series disappeared before it could be updated",
-                ));
-            }
-            parts.push(message);
+        for (_, _, message) in &series_apply {
+            parts.push(message.clone());
         }
-        if has_chart_keys {
-            self.set_chart_style(style);
+        let mut changed = false;
+        if let Some(content) = self.content_mut(view) {
+            for (target, presentation, _) in &series_apply {
+                if let (Some(series), Some(named)) = (
+                    content.series.get_mut(*target),
+                    content.data.series.get_mut(*target),
+                ) {
+                    series.presentation = presentation.clone();
+                    named.presentation = presentation.clone();
+                    changed = true;
+                }
+            }
+            if has_chart_keys {
+                content.chart_style = style;
+                changed = true;
+            }
+        }
+        if changed {
+            self.touch_presentation();
         }
         Ok(CommandOutput::new(parts.join("; ")))
+    }
+}
+
+fn resolve_dataset_in_view(
+    content: &ViewContent,
+    datasets: &[DatasetEntry],
+    reference: &str,
+) -> Result<DatasetId, CommandError> {
+    let participating: Vec<DatasetId> =
+        content
+            .series
+            .iter()
+            .map(|series| series.dataset)
+            .fold(Vec::new(), |mut ids, id| {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                ids
+            });
+    if let Some(id) = DatasetId::parse(reference) {
+        if participating.contains(&id) {
+            return Ok(id);
+        }
+        return Err(CommandError::execution(format!(
+            "chart: dataset `{reference}` is not used by the target view"
+        )));
+    }
+    let mut matches: Vec<DatasetId> = Vec::new();
+    for id in participating {
+        if let Some(entry) = datasets.iter().find(|entry| entry.id == id)
+            && entry.name() == reference
+            && !matches.contains(&id)
+        {
+            matches.push(id);
+        }
+    }
+    match matches.as_slice() {
+        [id] => Ok(*id),
+        [] => Err(CommandError::execution(format!(
+            "chart: unknown dataset `{reference}`"
+        ))),
+        _ => Err(CommandError::execution(format!(
+            "chart: ambiguous dataset `{reference}`; use a Dataset id"
+        ))),
+    }
+}
+
+fn resolve_series_in_view(
+    content: &ViewContent,
+    reference: &str,
+    dataset_filter: Option<DatasetId>,
+) -> Result<usize, CommandError> {
+    if let Some(id) = SeriesId::parse(reference) {
+        if let Some(index) = content.series.iter().position(|series| series.id == id) {
+            if let Some(filter) = dataset_filter
+                && content.series[index].dataset != filter
+            {
+                return Err(CommandError::execution(format!(
+                    "chart: series `{reference}` does not belong to dataset `{filter}`"
+                )));
+            }
+            return Ok(index);
+        }
+        let max_id = content
+            .series
+            .iter()
+            .map(|series| series.id.get())
+            .max()
+            .unwrap_or(0);
+        return Err(CommandError::execution(format!(
+            "chart: series number `{reference}` is out of range 1..={max_id}"
+        )));
+    }
+    let mut matches = content
+        .data
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(index, named)| {
+            named.name == reference
+                && dataset_filter.is_none_or(|filter| {
+                    content
+                        .series
+                        .get(*index)
+                        .is_some_and(|series| series.dataset == filter)
+                })
+        })
+        .map(|(index, _)| index);
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Ok(index),
+        (Some(_), Some(_)) => Err(CommandError::execution(format!(
+            "chart: ambiguous series `{reference}`; use a Series id or dataset="
+        ))),
+        (None, _) => Err(CommandError::execution(format!(
+            "chart: unknown series `{reference}`; use a name or a Series id"
+        ))),
     }
 }

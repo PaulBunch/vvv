@@ -11,7 +11,6 @@ pub mod ohlc;
 pub mod presentation;
 pub mod profile;
 pub mod profile_store;
-pub mod session;
 pub mod table;
 
 mod annotation;
@@ -23,7 +22,8 @@ mod state;
 pub use annotation::{Anchor, Annotation};
 pub use axis::{AxisKind, AxisView, KeyKind, ViewAxis, ViewMode, ViewState, Viewport};
 pub use command::{
-    Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport, Payload, StatusReport,
+    Availability, Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport,
+    OptionSpec, Payload, PositionalSpec, SelectorSpec, StatusReport, TargetClass, ValueKind,
     catalog, find, parse,
 };
 pub use focus::{
@@ -35,7 +35,9 @@ pub use presentation::{
     AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
 };
 pub use series::{Dataset, NamedSeries, Point, Series};
-pub use state::{CoreState, DEFAULT_TABLE_PAD};
+pub use state::{
+    CoreState, DEFAULT_TABLE_PAD, DatasetEntry, DatasetId, DatasetSummary, SeriesId, ViewSeries,
+};
 pub use table::{TableColumns, TableData};
 
 #[cfg(test)]

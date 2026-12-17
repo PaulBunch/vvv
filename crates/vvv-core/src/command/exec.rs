@@ -6,6 +6,7 @@
 use crate::CoreState;
 
 use super::catalog::{CommandSpec, find};
+use super::options::{ensure_max_positional, ensure_options};
 use super::syntax::{Command, CommandError, CommandOutput, Effects, parse, split_sequence};
 
 impl CoreState {
@@ -75,37 +76,38 @@ impl CoreState {
         match spec.name {
             "open" => self.command_open(command),
             "profile-save" => self.command_profile_save(command),
-            "profile-list" => self.command_profile_list(),
+            "profile-list" => self.command_profile_list(command),
             "profile-delete" => self.command_profile_delete(command),
-            "save" => self.command_save(command),
-            "load-session" => self.command_load_session(command),
             "range" => self.command_range(command),
             "zoom" => self.command_zoom(command),
             "pan" => self.command_pan(command),
             "fit" => self.command_fit(command),
-            "range-mode" => self.command_range_mode(command),
+            "pin" => self.command_pin(command),
             "vline" => self.command_vline(command),
             "hline" => self.command_hline(command),
             "zone" => self.command_zone(command),
-            "clear-annotations" => self.command_clear_annotations(),
+            "clear-annotations" => self.command_clear_annotations(command),
             "chart" => self.command_chart(command),
-            "status" => Ok(self.command_status()),
+            "status" => self.command_status(command),
             "table" => self.command_table(command),
             "help" => self.command_help(command),
-            "quit" => Ok(CommandOutput::with_effects(
-                "quit".to_string(),
-                Effects {
-                    quit: true,
-                    ..Effects::default()
-                },
-            )),
-            other => Err(CommandError::execution(format!(
-                "command `{other}` is not implemented"
-            ))),
+            "quit" => {
+                ensure_options(command, &[])?;
+                ensure_max_positional(command, 0)?;
+                Ok(CommandOutput::with_effects(
+                    "quit".to_string(),
+                    Effects {
+                        quit: true,
+                        ..Effects::default()
+                    },
+                ))
+            }
+            other => Err(CommandError::execution(format!("unknown command: {other}"))),
         }
     }
+
     pub(super) fn is_ohlc(&self) -> bool {
-        self.data.as_ref().is_some_and(crate::Dataset::has_bars)
+        self.data().is_some_and(crate::Dataset::has_bars)
     }
 
     pub(super) fn touch_viewport(&mut self) {

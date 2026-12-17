@@ -143,7 +143,7 @@ fn chart_series_command_reaches_mark_options() -> Result<(), String> {
 }
 
 #[test]
-fn range_mode_command_reaches_the_renderer() -> Result<(), String> {
+fn pin_command_reaches_the_renderer() -> Result<(), String> {
     let mut core = CoreState::new();
     let mut status = String::new();
     open_series_fixture(&mut core, &mut status);
@@ -151,16 +151,22 @@ fn range_mode_command_reaches_the_renderer() -> Result<(), String> {
     render_core(&core, &mut renderer)?;
     assert!(renderer.y_auto(), "open leaves the right axis automatic");
 
-    apply_line(&mut core, &mut status, "range-mode axis=right mode=manual");
-    assert_eq!(
-        core.axis_view(vvv_core::ViewAxis::Right).mode,
-        vvv_core::ViewMode::Manual
-    );
+    let before = core.axis_view(vvv_core::ViewAxis::Right);
+    apply_line(&mut core, &mut status, "pin axis=right");
+    let after = core.axis_view(vvv_core::ViewAxis::Right);
+    assert_eq!(after.mode, vvv_core::ViewMode::Manual);
+    assert_eq!((after.min, after.max), (before.min, before.max));
 
     // Manual mode keeps the current range, so the pixels may match the
     // auto fit; the plot's mode flag is the observable that changed.
     render_core(&core, &mut renderer)?;
     assert!(!renderer.y_auto(), "manual right axis must reach the plot");
+
+    let mut removed = CoreState::new();
+    let error = removed
+        .execute("range-mode axis=right mode=manual")
+        .expect_err("range-mode is removed");
+    assert!(error.to_string().contains("unknown command"), "{error}");
     Ok(())
 }
 
@@ -192,7 +198,8 @@ fn gpu_path_paints_through_callback() -> Result<(), Box<dyn std::error::Error>> 
     };
 
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
-    app.core.execute(&format!("open {}", quote(&path)))?;
+    app.core
+        .execute(&format!("open {} x=x y=y", quote(&path)))?;
 
     let ctx = egui::Context::default();
     let raw = egui::RawInput {
@@ -253,7 +260,10 @@ fn generation_changes_on_open_and_viewport() {
     let initial = core.generation();
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
 
-    assert!(core.execute(&format!("open {}", quote(&path))).is_ok());
+    assert!(
+        core.execute(&format!("open {} x=x y=y", quote(&path)))
+            .is_ok()
+    );
     let opened = core.generation();
     assert!(opened > initial);
 
@@ -300,7 +310,11 @@ fn chart_panel_redraws_after_open() {
 
     // `:open` in the command bar, then the next frame must show the series.
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
-    assert!(app.core.execute(&format!("open {}", quote(&path))).is_ok());
+    assert!(
+        app.core
+            .execute(&format!("open {} x=x y=y", quote(&path)))
+            .is_ok()
+    );
     let mut second = ctx.run_ui(raw_input(), |ui| {
         let ctx = ui.ctx().clone();
         app.handle_chart_input(&ctx);

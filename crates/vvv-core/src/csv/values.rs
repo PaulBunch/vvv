@@ -4,7 +4,7 @@
 //! Cell value parsing: numbers with an optional numeric locale, and datetimes.
 
 use crate::datetime;
-use crate::profile::ParsingProfile;
+use crate::profile::DateTimeOptions;
 
 use super::error::{CsvError, RowError, parse_error, truncate_value};
 use super::layout::row_error;
@@ -39,17 +39,12 @@ pub(super) fn parse_number(
 
 pub(super) fn parse_datetime(
     raw: &str,
-    profile: &ParsingProfile,
+    options: &DateTimeOptions,
     line: usize,
     index: usize,
 ) -> Result<f64, RowError> {
-    datetime::parse(
-        raw,
-        profile.datetime.format.as_deref(),
-        profile.datetime.zone,
-        profile.datetime.epoch,
-    )
-    .ok_or_else(|| row_error(line, index, raw, "invalid timestamp"))
+    datetime::parse(raw, options.format.as_deref(), options.zone, options.epoch)
+        .ok_or_else(|| row_error(line, index, raw, "invalid timestamp"))
 }
 
 pub(super) fn parse_number_at(

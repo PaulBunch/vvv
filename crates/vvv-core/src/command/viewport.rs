@@ -3,30 +3,55 @@
 
 //! Viewport navigation commands and logical X-coordinate helpers.
 
+use crate::focus::ViewId;
 use crate::{Anchor, AxisView, CoreState, KeyKind, ViewAxis, ViewMode, Viewport, YAxis};
 
 use super::options::{
-    AxesSelector, axis_option, ensure_options, number_arg, ohlc_left_axis_error,
-    parse_axes_targets, parse_duration, parse_single_axis, required_arg,
+    axis_option_for, ensure_max_positional, ensure_options, number_arg, parse_axes_list,
+    parse_duration, required_arg,
 };
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
 
 impl CoreState {
+    /// Resolves the target view from `view=` or the focused view.
+    pub(super) fn target_view(&self, command: &Command) -> Result<ViewId, CommandError> {
+        self.resolve_view(command.options.get("view").map(String::as_str))
+            .map_err(|error| CommandError::execution(format!("{}: {error}", command.name)))
+    }
+
+    /// Whether the target view holds OHLC bars.
+    pub(super) fn view_is_ohlc(&self, view: ViewId) -> bool {
+        self.content(view)
+            .is_some_and(|content| content.data.has_bars())
+    }
+
+    /// Horizontal domain-key type of the target view.
+    pub(super) fn domain_key_for(&self, view: ViewId) -> Option<KeyKind> {
+        self.content(view)
+            .and_then(|content| content.data.first_series())
+            .map(crate::Series::domain_key)
+    }
+
     pub(super) fn command_range(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis"])?;
-        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
-        if self.is_ohlc() && axis == ViewAxis::Left {
-            return Err(ohlc_left_axis_error("range"));
+        ensure_options(command, &["axis", "view"])?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
+        let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
+        if command.positional.len() > 2 {
+            return Err(CommandError::execution(format!(
+                "range: unexpected argument(s) `{}`",
+                command.positional[2..].join(" ")
+            )));
         }
         let min_raw = required_arg(command, 0, "<min>")?;
         let max_raw = required_arg(command, 1, "<max>")?;
         let (min, max) = if axis == ViewAxis::X {
             (
-                self.parse_x_coordinate("range", min_raw, "<min>")?,
-                self.parse_x_coordinate("range", max_raw, "<max>")?,
+                self.parse_x_coordinate_on(view, "range", min_raw, "<min>")?,
+                self.parse_x_coordinate_on(view, "range", max_raw, "<max>")?,
             )
         } else {
             (
@@ -39,10 +64,16 @@ impl CoreState {
                 "range: <min> must be less than <max>",
             ));
         }
-        *self.view.axis_mut(axis) = AxisView::manual(min, max);
+        if let Some(content) = self.content_mut(view) {
+            *content.view.axis_mut(axis) = AxisView::manual(min, max);
+        }
         self.touch_viewport();
         let range = if axis == ViewAxis::X {
-            format!("[{}, {}]", self.format_x(min), self.format_x(max))
+            format!(
+                "[{}, {}]",
+                self.format_x_on(view, min),
+                self.format_x_on(view, max)
+            )
         } else {
             format!("[{min}, {max}]")
         };
@@ -59,25 +90,33 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis"])?;
+        ensure_options(command, &["axis", "view"])?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
+        ensure_max_positional(command, 1)?;
         let factor = number_arg(command, 0, "<factor>")?;
         if factor <= 0.0 {
             return Err(CommandError::execution(
                 "zoom: <factor> must be greater than 0",
             ));
         }
-        let axis = axis_option(command)?.unwrap_or(ViewAxis::X);
-        if self.is_ohlc() && axis == ViewAxis::Left {
-            return Err(ohlc_left_axis_error("zoom"));
-        }
-        let current = self.view.axis(axis);
+        let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
+        let current = self
+            .content(view)
+            .map_or_else(AxisView::auto, |content| content.view.axis(axis));
         let center = (current.min + current.max) / 2.0;
         let half_span = (current.max - current.min) / factor / 2.0;
         let (min, max) = (center - half_span, center + half_span);
-        *self.view.axis_mut(axis) = AxisView::manual(min, max);
+        if let Some(content) = self.content_mut(view) {
+            *content.view.axis_mut(axis) = AxisView::manual(min, max);
+        }
         self.touch_viewport();
         let range = if axis == ViewAxis::X {
-            format!("[{}, {}]", self.format_x(min), self.format_x(max))
+            format!(
+                "[{}, {}]",
+                self.format_x_on(view, min),
+                self.format_x_on(view, max)
+            )
         } else {
             format!("[{min}, {max}]")
         };
@@ -91,50 +130,55 @@ impl CoreState {
     }
 
     pub(super) fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis"])?;
+        ensure_options(command, &["axis", "view"])?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
+        ensure_max_positional(command, 2)?;
         let dx_raw = required_arg(command, 0, "<dx>")?;
-        let dx = self.parse_x_delta("pan", dx_raw, "<dx>")?;
+        let dx = self.parse_x_delta_on(view, "pan", dx_raw, "<dx>")?;
         let dy = if command.positional.len() > 1 {
             Some(number_arg(command, 1, "[dy]")?)
         } else {
             None
         };
-        let y_axis = match axis_option(command)? {
-            Some(ViewAxis::Left) => Some(YAxis::Left),
-            Some(ViewAxis::Right) => Some(YAxis::Right),
-            Some(ViewAxis::X) => {
+        let axis = axis_option_for(command, on_ohlc)?;
+        if axis.is_some() && dy.is_none() {
+            return Err(CommandError::execution("pan: axis= requires a dy argument"));
+        }
+        let target = match (axis, dy) {
+            (Some(ViewAxis::X), Some(_)) => {
                 return Err(CommandError::execution(
                     "pan: axis=x cannot take dy; use axis=left or axis=right",
                 ));
             }
-            None => None,
+            (Some(ViewAxis::X), None) => None,
+            (Some(ViewAxis::Left), Some(_)) => Some(YAxis::Left),
+            (Some(ViewAxis::Right), Some(_)) => Some(YAxis::Right),
+            (None, Some(_)) => Some(YAxis::Right),
+            (None, None) => None,
+            (Some(ViewAxis::Left | ViewAxis::Right), None) => None,
         };
-        if self.is_ohlc() && y_axis == Some(YAxis::Left) {
-            return Err(ohlc_left_axis_error("pan"));
-        }
-        if command.options.contains_key("axis") && dy.is_none() {
-            return Err(CommandError::execution("pan: axis= requires a dy argument"));
-        }
-        let target = y_axis.or(dy.map(|_| YAxis::Right));
-        if dx != 0.0 {
-            let view = self.view.x;
-            self.view.x = AxisView::manual(view.min + dx, view.max + dx);
-        }
-        if let (Some(dy), Some(target)) = (dy, target)
-            && dy != 0.0
-        {
-            let axis = match target {
-                YAxis::Left => ViewAxis::Left,
-                YAxis::Right => ViewAxis::Right,
-            };
-            let view = self.view.axis(axis);
-            *self.view.axis_mut(axis) = AxisView::manual(view.min + dy, view.max + dy);
+        if let Some(content) = self.content_mut(view) {
+            if dx != 0.0 {
+                let x = content.view.x;
+                content.view.x = AxisView::manual(x.min + dx, x.max + dx);
+            }
+            if let (Some(dy), Some(target)) = (dy, target)
+                && dy != 0.0
+            {
+                let axis = match target {
+                    YAxis::Left => ViewAxis::Left,
+                    YAxis::Right => ViewAxis::Right,
+                };
+                let current = content.view.axis(axis);
+                *content.view.axis_mut(axis) = AxisView::manual(current.min + dy, current.max + dy);
+            }
         }
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!(
                 "panned by dx={} dy={}",
-                self.format_x_delta(dx),
+                self.format_x_delta_on(view, dx),
                 dy.unwrap_or(0.0)
             ),
             Effects {
@@ -145,54 +189,42 @@ impl CoreState {
     }
 
     pub(super) fn command_fit(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axes"])?;
+        ensure_options(command, &["axes", "view"])?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "fit: unexpected argument(s) `{}`; options are key=value",
                 command.positional.join(" ")
             )));
         }
-        let selectors = match command.options.get("axes") {
-            Some(value) => parse_axes_targets("fit", value)?,
-            None => vec![AxesSelector::All],
+        let axes = match command.options.get("axes") {
+            Some(value) => parse_axes_list("fit", value, on_ohlc)?,
+            None => parse_axes_list("fit", "all", on_ohlc)?,
         };
-        if self.is_ohlc() && selectors.contains(&AxesSelector::Left) {
-            return Err(CommandError::execution(
-                "fit: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
-            ));
-        }
-        let mut axes: Vec<ViewAxis> = Vec::new();
-        for selector in &selectors {
-            for axis in selector.view_axes() {
-                if !axes.contains(&axis) {
-                    axes.push(axis);
-                }
-            }
-        }
-        if self.is_ohlc() {
-            axes.retain(|axis| *axis != ViewAxis::Left);
-        }
 
-        let display = self.data.as_ref().map(|dataset| {
+        let display = self.content(view).map(|content| {
             (
-                dataset.display_x_bounds(),
-                dataset.display_y_bounds(YAxis::Left),
-                dataset.display_y_bounds(YAxis::Right),
+                content.data.display_x_bounds(),
+                content.data.display_y_bounds(YAxis::Left),
+                content.data.display_y_bounds(YAxis::Right),
             )
         });
-        for axis in &axes {
-            let range = match (axis, &display) {
-                (_, None) => None,
-                (ViewAxis::X, Some((x, _, _))) => *x,
-                (ViewAxis::Left, Some((_, left, _))) => *left,
-                (ViewAxis::Right, Some((_, _, right))) => *right,
-            };
-            let (min, max) = range.map_or((0.0, 1.0), fit_range);
-            *self.view.axis_mut(*axis) = AxisView {
-                mode: ViewMode::Auto,
-                min,
-                max,
-            };
+        if let Some(content) = self.content_mut(view) {
+            for axis in &axes {
+                let range = match (axis, &display) {
+                    (_, None) => None,
+                    (ViewAxis::X, Some((x, _, _))) => *x,
+                    (ViewAxis::Left, Some((_, left, _))) => *left,
+                    (ViewAxis::Right, Some((_, _, right))) => *right,
+                };
+                let (min, max) = range.map_or((0.0, 1.0), fit_range);
+                *content.view.axis_mut(*axis) = AxisView {
+                    mode: ViewMode::Auto,
+                    min,
+                    max,
+                };
+            }
         }
         self.touch_viewport();
         let names: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
@@ -205,52 +237,42 @@ impl CoreState {
         ))
     }
 
-    pub(super) fn command_range_mode(
-        &mut self,
-        command: &Command,
-    ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis", "mode"])?;
-        if !command.positional.is_empty() {
-            return Err(CommandError::execution(
-                "range-mode: takes no positional arguments; use axis=<id> mode=<auto|manual>",
-            ));
+    pub(super) fn command_pin(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &["axis", "view"])?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
+        ensure_max_positional(command, 0)?;
+        let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
+        let current = self
+            .content(view)
+            .map_or_else(AxisView::auto, |content| content.view.axis(axis));
+        if let Some(content) = self.content_mut(view) {
+            *content.view.axis_mut(axis) = AxisView {
+                mode: ViewMode::Manual,
+                min: current.min,
+                max: current.max,
+            };
         }
-        let axis_raw = command
-            .options
-            .get("axis")
-            .ok_or_else(|| CommandError::execution("range-mode: missing axis=<x|left|right>"))?;
-        let axis = parse_single_axis("range-mode", axis_raw)?;
-        if self.is_ohlc() && axis == ViewAxis::Left {
-            return Err(ohlc_left_axis_error("range-mode"));
-        }
-        let mode_raw = command
-            .options
-            .get("mode")
-            .ok_or_else(|| CommandError::execution("range-mode: missing mode=<auto|manual>"))?;
-        let mode = ViewMode::from_token(mode_raw).ok_or_else(|| {
-            CommandError::execution(format!(
-                "range-mode: unknown mode `{mode_raw}`; expected auto or manual"
-            ))
-        })?;
-        self.view.axis_mut(axis).mode = mode;
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
-            format!("range-mode {axis} {mode}"),
+            format!("pinned {axis} [{}, {}]", current.min, current.max),
             Effects {
                 viewport_dirty: true,
                 ..Effects::default()
             },
         ))
     }
+
     /// Parses an X coordinate as Unix seconds or, on a timestamp domain, an
     /// ISO-8601 datetime.
-    pub(super) fn parse_x_coordinate(
+    pub(super) fn parse_x_coordinate_on(
         &self,
+        view: ViewId,
         command: &str,
         raw: &str,
         what: &str,
     ) -> Result<f64, CommandError> {
-        let timestamp = self.domain_key() == Some(KeyKind::Timestamp);
+        let timestamp = self.domain_key_for(view) == Some(KeyKind::Timestamp);
         if timestamp && let Some(seconds) = crate::datetime::parse_iso8601(raw) {
             return Ok(seconds);
         }
@@ -269,10 +291,14 @@ impl CoreState {
             })
     }
 
-    /// Parses a horizontal pan delta as seconds or, on a timestamp domain, a
-    /// duration such as `30m`, `2h`, `1d5h32m` or `-2h30m`.
-    fn parse_x_delta(&self, command: &str, raw: &str, what: &str) -> Result<f64, CommandError> {
-        let timestamp = self.domain_key() == Some(KeyKind::Timestamp);
+    fn parse_x_delta_on(
+        &self,
+        view: ViewId,
+        command: &str,
+        raw: &str,
+        what: &str,
+    ) -> Result<f64, CommandError> {
+        let timestamp = self.domain_key_for(view) == Some(KeyKind::Timestamp);
         if timestamp && let Some(seconds) = parse_duration(raw) {
             return Ok(seconds);
         }
@@ -293,18 +319,16 @@ impl CoreState {
 
     /// Formats an X coordinate as UTC ISO-8601 on a timestamp domain, else as
     /// a plain number.
-    pub(super) fn format_x(&self, value: f64) -> String {
-        if self.domain_key() == Some(KeyKind::Timestamp) {
+    pub(super) fn format_x_on(&self, view: ViewId, value: f64) -> String {
+        if self.domain_key_for(view) == Some(KeyKind::Timestamp) {
             crate::datetime::format_iso8601(value)
         } else {
             format!("{value}")
         }
     }
 
-    /// Formats an X delta (a pan distance) as a duration on a timestamp
-    /// domain; a delta must not be printed as an absolute date.
-    fn format_x_delta(&self, seconds: f64) -> String {
-        if self.domain_key() != Some(KeyKind::Timestamp) {
+    fn format_x_delta_on(&self, view: ViewId, seconds: f64) -> String {
+        if self.domain_key_for(view) != Some(KeyKind::Timestamp) {
             return format!("{seconds}");
         }
         let sign = if seconds < 0.0 { "-" } else { "" };
@@ -334,12 +358,14 @@ impl CoreState {
         format!("{sign}{out}")
     }
 
-    pub(super) fn anchor_x(&self, x: f64) -> Anchor {
-        match self.domain_key() {
+    /// Builds a logical X anchor for the target view.
+    pub(super) fn anchor_x_on(&self, view: ViewId, x: f64) -> Anchor {
+        match self.domain_key_for(view) {
             Some(KeyKind::Timestamp) => Anchor::Timestamp(x as i64),
             Some(KeyKind::Category) => {
                 let key = if x >= 0.0 {
-                    self.series()
+                    self.content(view)
+                        .and_then(|content| content.data.first_series())
                         .and_then(|series| series.categories().get(x as usize))
                         .cloned()
                 } else {
@@ -348,6 +374,15 @@ impl CoreState {
                 key.map_or_else(|| Anchor::Category(format!("{x}")), Anchor::Category)
             }
             Some(KeyKind::Number) | None => Anchor::Continuous(x),
+        }
+    }
+
+    /// Focused-view X formatting.
+    pub(super) fn format_x(&self, value: f64) -> String {
+        if self.domain_key() == Some(KeyKind::Timestamp) {
+            crate::datetime::format_iso8601(value)
+        } else {
+            format!("{value}")
         }
     }
 }

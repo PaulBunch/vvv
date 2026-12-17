@@ -51,24 +51,24 @@ fn candidate_window_scrolls_one_column_at_the_edge() {
 #[test]
 fn level_2_area_id_changes_with_content_inputs() {
     let status = vvv_core::command::find("status").expect("status");
-    let save = vvv_core::command::find("save").expect("save");
-    let reason = Some("No dataset loaded");
+    let table = vvv_core::command::find("table").expect("table");
+    let reason = Some("No annotations to clear");
 
     assert_ne!(
         level2_area_id(status, 400.0, None),
-        level2_area_id(save, 400.0, None)
+        level2_area_id(table, 400.0, None)
     );
     assert_ne!(
-        level2_area_id(save, 400.0, None),
-        level2_area_id(save, 400.0, reason)
+        level2_area_id(table, 400.0, None),
+        level2_area_id(table, 400.0, reason)
     );
     assert_ne!(
-        level2_area_id(save, 400.0, reason),
-        level2_area_id(save, 500.0, reason)
+        level2_area_id(table, 400.0, reason),
+        level2_area_id(table, 500.0, reason)
     );
     assert_eq!(
-        level2_area_id(save, 400.0, reason),
-        level2_area_id(save, 400.0, reason)
+        level2_area_id(table, 400.0, reason),
+        level2_area_id(table, 400.0, reason)
     );
 }
 
@@ -100,29 +100,26 @@ fn level_2_card_grows_after_a_shorter_card() {
         rect.expect("level 2 card")
     };
 
-    let open = render("open");
-    let save = render("save");
+    let short = render("status");
+    let long = render("open");
     assert!(
-        save.height() > open.height(),
-        "open: {}, save: {}",
-        open.height(),
-        save.height()
-    );
-    let expected = 5.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
-    assert!(
-        (save.height() - expected).abs() < 0.5,
-        "save height: {}",
-        save.height()
+        long.height() > short.height(),
+        "status: {}, open: {}",
+        short.height(),
+        long.height()
     );
 }
 
 #[test]
 fn level_2_arguments_strip_the_command_name() {
     let vline = vvv_core::command::find("vline").expect("vline");
-    assert_eq!(arguments_text(vline), Some("<x> [label=<text>] [axis=x]"));
+    assert_eq!(
+        arguments_text(vline),
+        Some("<x> [label=<text>] [axis=<id>] [view=<id>]")
+    );
 
     let fit = vvv_core::command::find("fit").expect("fit");
-    assert_eq!(arguments_text(fit), Some("[axes=<id>[,<id>...]]"));
+    assert_eq!(arguments_text(fit), Some("[axes=<list>] [view=<id>]"));
 }
 
 #[test]
@@ -157,11 +154,11 @@ fn normal_level_2_cards_stay_under_the_scroll_cap() {
 }
 
 #[test]
-fn save_card_uses_the_shared_line_height() {
+fn status_card_uses_the_shared_line_height() {
     let app = test_app();
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
-    let save = vvv_core::command::find("save").expect("save");
+    let status = vvv_core::command::find("status").expect("status");
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -172,11 +169,11 @@ fn save_card_uses_the_shared_line_height() {
     let mut rect = egui::Rect::NOTHING;
     let mut output = ctx.run_ui(raw, |ui| {
         ui.set_width(1000.0);
-        rect = app.level2_card(ui, save, 1000.0);
+        rect = app.level2_card(ui, status, 1000.0);
     });
     output.textures_delta.clear();
 
-    let expected = 4.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
+    let expected = 2.0 * theme::LINE_UI + 2.0 * theme::LEVEL2_PADDING;
     assert!(
         (rect.height() - expected).abs() < 0.5,
         "height {} expected {expected}",
@@ -192,11 +189,17 @@ fn level_2_wraps_and_caps_a_long_summary() {
 
     let summary: &'static str = Box::leak("word ".repeat(200).into_boxed_str());
     let spec = CommandSpec {
-        name: "save",
+        name: "long",
         aliases: &[],
-        syntax: "save [path]",
+        syntax: "long [path]",
         summary,
         category: vvv_core::command::Category::DataSession,
+        positionals: &[],
+        options: &[],
+        selectors: &[],
+        target: vvv_core::command::TargetClass::Global,
+        availability: vvv_core::command::Availability::Always,
+        examples: &[],
     };
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(

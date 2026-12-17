@@ -30,7 +30,7 @@ fn ohlc_accepts_right_value_axis_and_x_navigation() -> TestResult {
     state.execute("pan 1 2 axis=right")?;
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
 
-    state.execute("range-mode axis=right mode=manual")?;
+    state.execute("pin axis=right")?;
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
 
     state.execute("range 1704153600 1704171600")?;
@@ -55,7 +55,7 @@ fn ohlc_accepts_right_value_axis_and_x_navigation() -> TestResult {
 #[test]
 fn ohlc_rejects_left_value_axis() -> TestResult {
     let mut state = open_ohlc_fixture()?;
-    let before = state.view;
+    let before = state.view_state();
 
     for (command, expected) in [
         (
@@ -67,8 +67,8 @@ fn ohlc_rejects_left_value_axis() -> TestResult {
             "zoom: the left value axis is not available on OHLC datasets; use axis=right",
         ),
         (
-            "range-mode axis=left mode=manual",
-            "range-mode: the left value axis is not available on OHLC datasets; use axis=right",
+            "pin axis=left",
+            "pin: the left value axis is not available on OHLC datasets; use axis=right",
         ),
         (
             "pan 1 1 axis=left",
@@ -78,12 +78,16 @@ fn ohlc_rejects_left_value_axis() -> TestResult {
             "fit axes=left",
             "fit: the left value axis is not available on OHLC datasets; use axes=all, axes=x or axes=right",
         ),
+        (
+            "hline 100 axis=left",
+            "hline: the left value axis is not available on OHLC datasets; use axis=right",
+        ),
     ] {
         assert!(
             matches!(state.execute(command), Err(CommandError::Execution(message)) if message == expected),
             "accepted {command}"
         );
-        assert_eq!(state.view, before, "view changed after `{command}`");
+        assert_eq!(state.view_state(), before, "view changed after `{command}`");
     }
     Ok(())
 }
@@ -415,15 +419,17 @@ fn ohlc_annotations_are_accepted() -> TestResult {
     state.execute("hline 100")?;
     state.execute("zone 1704153600 1704171600")?;
     assert_eq!(state.annotations().len(), 3);
+    assert!(state.execute("hline 100 axis=y").is_ok());
+    assert_eq!(state.annotations().len(), 4);
 
     assert!(matches!(
         state.execute("hline 100 axis=left"),
         Err(CommandError::Execution(message))
             if message == "hline: the left value axis is not available on OHLC datasets; use axis=right"
     ));
-    assert_eq!(state.annotations().len(), 3);
+    assert_eq!(state.annotations().len(), 4);
 
-    assert!(state.execute("status")?.message.contains("annotations: 3"));
+    assert!(state.execute("status")?.message.contains("annotations: 4"));
     Ok(())
 }
 

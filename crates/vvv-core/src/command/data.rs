@@ -1,97 +1,117 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Data loading, sessions, and parsing-profile commands.
+//! Data loading and parsing-profile commands.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::csv::{ParseSummary, ProfileParse};
+use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
-use crate::{CoreState, Dataset, MarkKind, NamedSeries, TableColumns, ViewState};
+use crate::state::{DatasetEntry, DatasetId, ViewContent, ViewSeries};
+use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewState};
 
-use super::options::{profile_from_options, required_arg};
+use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
 use super::viewport::fitted;
+
+enum Prepared {
+    Visualize {
+        existing: Option<DatasetId>,
+        new_entry: Option<DatasetEntry>,
+        dataset: Dataset,
+        table: crate::TableData,
+        summary: ParseSummary,
+    },
+    DatasetOnly {
+        existing: Option<DatasetId>,
+        new_entry: Option<DatasetEntry>,
+        summary: ParseSummary,
+    },
+}
 
 impl CoreState {
     pub(super) fn command_open(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        let raw = required_arg(command, 0, "<path>")?;
-        let path = PathBuf::from(raw);
-        let profile = self.resolve_open_profile(&command.options)?;
+        let raw_path = required_arg(command, 0, "<path>")?;
+        ensure_max_positional(command, 1)?;
+        let path = PathBuf::from(raw_path);
 
-        let (mut dataset, summary, table) = match &profile {
-            Some(profile) => {
-                let parsed = crate::csv::load_with_profile(&path, profile)
-                    .map_err(|error| CommandError::execution(format!("open: {error}")))?;
-                (parsed.dataset, Some(parsed.summary), parsed.table)
+        let mut place = None;
+        let mut split = None;
+        let mut view_selector = None;
+        let mut profile_name = None;
+        let mut inline = BTreeMap::new();
+        for (key, value) in &command.options {
+            match key.as_str() {
+                "place" => place = Some(value.as_str()),
+                "split" => split = Some(value.as_str()),
+                "view" => view_selector = Some(value.as_str()),
+                "profile" => profile_name = Some(value.as_str()),
+                "delimiter" | "comment" | "trim" | "header" | "datetime-format" | "zone"
+                | "epoch" | "number-locale" | "on-error" | "x" | "x-kind" | "y" | "ohlc"
+                | "volume" | "exclude" | "datetime-column" => {
+                    inline.insert(key.clone(), value.clone());
+                }
+                other => {
+                    if matches!(
+                        other,
+                        "pane" | "axis" | "axes" | "series" | "dataset" | "group" | "panel"
+                    ) {
+                        return Err(CommandError::execution(format!(
+                            "open: selector `{other}=` is not supported by this command"
+                        )));
+                    }
+                    return Err(CommandError::execution(format!(
+                        "open: unknown option `{other}`"
+                    )));
+                }
             }
-            None => {
-                let (series, table) = crate::csv::load_with_table(&path)
-                    .map_err(|error| CommandError::execution(format!("open: {error}")))?;
-                (
-                    Dataset::new(String::new(), vec![NamedSeries::new("values", series)]),
-                    None,
-                    table,
-                )
+        }
+
+        if let Some(value) = place {
+            match value.to_ascii_lowercase().as_str() {
+                "replace" => {}
+                "new" => {
+                    return Err(CommandError::execution(
+                        "open: place=new is not supported until 2.12",
+                    ));
+                }
+                _ => {
+                    return Err(CommandError::execution(format!(
+                        "open: unknown place `{value}`; expected replace"
+                    )));
+                }
             }
-        };
-        dataset.name = dataset_name(&path);
-        if dataset.has_bars()
-            && let Some(named) = dataset
-                .series
-                .iter_mut()
-                .find(|named| named.series.is_ohlc())
-        {
-            named.presentation.mark = MarkKind::Candles;
         }
-        let range = dataset.bounds().ok_or_else(|| {
-            CommandError::execution(format!("open: {}: no data rows", path.display()))
-        })?;
-
-        self.dataset = Some(path.clone());
-        self.session_path = None;
-        self.data = Some(dataset);
-        self.table = table;
-        self.columns = TableColumns::all_visible(self.table.columns.len());
-        self.table_search.clear();
-        self.profile = profile;
-        self.data_generation = self.data_generation.wrapping_add(1);
-        self.touch_presentation();
-        self.view = ViewState::auto_from_viewport(fitted(range));
-        self.touch_viewport();
-        self.annotations.clear();
-        self.touch_annotations();
-        let has_bars = self.is_ohlc();
-        self.focus.open_view(has_bars);
-
-        let mut message = format!("opened {}", path.display());
-        if let Some(summary) = summary
-            && summary.skipped > 0
-        {
-            message.push_str(&format!("\n{summary}"));
+        if let Some(value) = split {
+            match value.to_ascii_lowercase().as_str() {
+                "left" | "right" | "top" | "bottom" => {
+                    return Err(CommandError::execution(
+                        "open: split= is not supported until 2.12",
+                    ));
+                }
+                _ => {
+                    return Err(CommandError::execution(format!(
+                        "open: unknown split `{value}`; expected left, right, top or bottom"
+                    )));
+                }
+            }
         }
-        Ok(CommandOutput::with_effects(
-            message,
-            Effects {
-                viewport_dirty: true,
-                annotations_dirty: true,
-                quit: false,
-            },
-        ))
-    }
 
-    fn resolve_open_profile(
-        &self,
-        options: &BTreeMap<String, String>,
-    ) -> Result<Option<ParsingProfile>, CommandError> {
-        if options.is_empty() {
-            return Ok(None);
-        }
-        if let Some(name) = options.get("profile") {
-            if options.len() > 1 {
+        let resolved_view = view_selector
+            .map(|raw| {
+                self.resolve_view(Some(raw))
+                    .map_err(|error| CommandError::execution(format!("open: {error}")))
+            })
+            .transpose()?;
+
+        let (recipe, explicit_mapping, active_profile) = if let Some(name) = profile_name {
+            if !inline.is_empty() {
                 return Err(CommandError::execution(
                     "open: profile=<name> cannot be combined with inline options",
                 ));
@@ -101,9 +121,272 @@ impl CoreState {
                 .ok_or_else(|| {
                     CommandError::execution(format!("open: unknown profile `{name}`"))
                 })?;
-            return Ok(Some(profile));
+            let explicit = !profile.mapping.is_empty();
+            (profile.clone(), explicit, Some(profile))
+        } else if !inline.is_empty() {
+            let profile = profile_from_options(&inline)?;
+            let explicit = inline.keys().any(|key| {
+                matches!(
+                    key.as_str(),
+                    "x" | "x-kind" | "y" | "ohlc" | "volume" | "exclude" | "datetime-column"
+                )
+            });
+            (profile.clone(), explicit, Some(profile))
+        } else {
+            (ParsingProfile::default(), false, None)
+        };
+        if explicit_mapping && recipe.mapping.ohlc.is_empty() && recipe.mapping.y.is_empty() {
+            return Err(CommandError::execution(
+                "open: explicit mapping needs y=<columns> or ohlc=<four columns>",
+            ));
         }
-        profile_from_options(options).map(Some)
+
+        let text = fs::read_to_string(&path).map_err(|error| {
+            CommandError::execution(format!("open: cannot read {}: {error}", path.display()))
+        })?;
+        let fingerprint = content_fingerprint(&text);
+        let parsing = recipe.parsing.clone();
+        let existing_index = self.datasets.iter().position(|entry| {
+            entry.path == path
+                && entry.fingerprint == fingerprint
+                && entry.profile.parsing == parsing
+        });
+
+        let prepared = if let Some(index) = existing_index {
+            let id = self.datasets[index].id;
+            if explicit_mapping {
+                let parsed = crate::csv::apply_mapping_to_table(
+                    &self.datasets[index].table,
+                    &parsing,
+                    &recipe.mapping,
+                )
+                .map_err(open_csv_error)?;
+                Prepared::Visualize {
+                    existing: Some(id),
+                    new_entry: None,
+                    dataset: parsed.dataset,
+                    table: parsed.table,
+                    summary: parsed.summary,
+                }
+            } else {
+                let raw = crate::csv::raw_from_table(&self.datasets[index].table, &parsing);
+                let validation =
+                    crate::csv::validate_raw(&raw, &parsing).map_err(open_csv_error)?;
+                match crate::csv::detect_auto_mapping(&raw, &parsing) {
+                    Some(mapping) => {
+                        let parsed = crate::csv::apply_mapping_to_raw(&raw, &parsing, &mapping)
+                            .map_err(open_csv_error)?;
+                        Prepared::Visualize {
+                            existing: Some(id),
+                            new_entry: None,
+                            dataset: parsed.dataset,
+                            table: parsed.table,
+                            summary: parsed.summary,
+                        }
+                    }
+                    None => Prepared::DatasetOnly {
+                        existing: Some(id),
+                        new_entry: None,
+                        summary: validation,
+                    },
+                }
+            }
+        } else {
+            let raw = crate::csv::parse_table_only(&text, &parsing).map_err(open_csv_error)?;
+            if explicit_mapping {
+                let parsed = crate::csv::apply_mapping_to_raw(&raw, &parsing, &recipe.mapping)
+                    .map_err(open_csv_error)?;
+                let new_entry =
+                    new_dataset_entry(self.next_dataset_id, &path, &fingerprint, &recipe, &parsed);
+                Prepared::Visualize {
+                    existing: None,
+                    new_entry: Some(new_entry),
+                    dataset: parsed.dataset,
+                    table: parsed.table,
+                    summary: parsed.summary,
+                }
+            } else {
+                let validation =
+                    crate::csv::validate_raw(&raw, &parsing).map_err(open_csv_error)?;
+                match crate::csv::detect_auto_mapping(&raw, &parsing) {
+                    Some(mapping) => {
+                        let parsed = crate::csv::apply_mapping_to_raw(&raw, &parsing, &mapping)
+                            .map_err(open_csv_error)?;
+                        let new_entry = new_dataset_entry(
+                            self.next_dataset_id,
+                            &path,
+                            &fingerprint,
+                            &recipe,
+                            &parsed,
+                        );
+                        Prepared::Visualize {
+                            existing: None,
+                            new_entry: Some(new_entry),
+                            dataset: parsed.dataset,
+                            table: parsed.table,
+                            summary: parsed.summary,
+                        }
+                    }
+                    None => {
+                        let table = crate::csv::raw_table_data(&raw);
+                        let id = DatasetId(self.next_dataset_id.max(1));
+                        let new_entry = DatasetEntry {
+                            id,
+                            path: path.clone(),
+                            fingerprint: fingerprint.clone(),
+                            profile: recipe.clone(),
+                            dataset: Dataset::new(dataset_name(&path), Vec::new()),
+                            table,
+                        };
+                        Prepared::DatasetOnly {
+                            existing: None,
+                            new_entry: Some(new_entry),
+                            summary: validation,
+                        }
+                    }
+                }
+            }
+        };
+
+        match prepared {
+            Prepared::DatasetOnly {
+                existing,
+                new_entry,
+                summary,
+            } => {
+                if resolved_view.is_some() {
+                    return Err(CommandError::execution(
+                        "open: dataset-only open cannot target a view; pass explicit mapping",
+                    ));
+                }
+                let (dataset_id, added) = if let Some(id) = existing {
+                    (id, false)
+                } else {
+                    let Some(entry) = new_entry else {
+                        return Err(CommandError::execution("open: missing dataset entry"));
+                    };
+                    let id = entry.id;
+                    self.datasets.push(entry);
+                    self.next_dataset_id = self.next_dataset_id.max(id.get().saturating_add(1));
+                    (id, true)
+                };
+                let table_len = self
+                    .dataset(dataset_id)
+                    .map_or(0, |entry| entry.table.columns.len());
+                self.table_dataset = Some(dataset_id);
+                self.columns = TableColumns::all_visible(table_len);
+                self.table_search.clear();
+                self.show_table = true;
+                self.touch_table();
+                self.set_keyboard_focus(KeyboardFocus::Table);
+                self.profile = active_profile;
+                let mut message = format!(
+                    "opened {}: dataset {dataset_id} {}; no view created",
+                    path.display(),
+                    if added { "added" } else { "reused" }
+                );
+                if summary.skipped > 0 {
+                    message.push_str(&format!("\n{summary}"));
+                }
+                Ok(CommandOutput::new(message))
+            }
+            Prepared::Visualize {
+                existing,
+                new_entry,
+                mut dataset,
+                table,
+                summary,
+            } => {
+                dataset.name = dataset_name(&path);
+                for named in &mut dataset.series {
+                    if named.series.is_ohlc() {
+                        named.presentation.mark = MarkKind::Candles;
+                    }
+                }
+                let range = dataset.bounds().ok_or_else(|| {
+                    CommandError::execution(format!("open: {}: no data rows", path.display()))
+                })?;
+                let has_bars = dataset.has_bars();
+                let dataset_id = existing
+                    .or_else(|| new_entry.as_ref().map(|entry| entry.id))
+                    .ok_or_else(|| CommandError::execution("open: missing dataset id"))?;
+                let target_existing = resolved_view.or_else(|| self.focus.focused_view());
+                let chart_style = target_existing
+                    .and_then(|view| self.content(view))
+                    .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
+                let series: Vec<ViewSeries> = dataset
+                    .series
+                    .iter()
+                    .enumerate()
+                    .map(|(index, named)| ViewSeries {
+                        id: SeriesId(u32::try_from(index + 1).unwrap_or(u32::MAX)),
+                        dataset: dataset_id,
+                        dataset_series: index,
+                        presentation: named.presentation.clone(),
+                    })
+                    .collect();
+
+                let (dataset_id, added) = if let Some(id) = existing {
+                    if let Some(entry) = self.datasets.iter_mut().find(|entry| entry.id == id) {
+                        entry.profile = recipe.clone();
+                        entry.dataset = dataset.clone();
+                        entry.table = table.clone();
+                    }
+                    (id, false)
+                } else {
+                    let Some(mut entry) = new_entry else {
+                        return Err(CommandError::execution("open: missing dataset entry"));
+                    };
+                    entry.profile = recipe.clone();
+                    entry.dataset = dataset.clone();
+                    entry.table = table.clone();
+                    let id = entry.id;
+                    self.datasets.push(entry);
+                    self.next_dataset_id = self.next_dataset_id.max(id.get().saturating_add(1));
+                    (id, true)
+                };
+                let _ = added;
+
+                let view = match target_existing {
+                    Some(id) => id,
+                    None => self.create_view(),
+                };
+                let content = ViewContent {
+                    series,
+                    data: dataset,
+                    chart_style,
+                    view: ViewState::auto_from_viewport(fitted(range)),
+                    annotations: Vec::new(),
+                };
+                self.views.insert(view, content);
+                let _ = self
+                    .focus
+                    .set_view_active_pane(view, has_bars.then_some(PRIMARY_PANE));
+                let table_len = table.columns.len();
+                self.table_dataset = Some(dataset_id);
+                self.columns = TableColumns::all_visible(table_len);
+                self.table_search.clear();
+                self.touch_table();
+                self.profile = active_profile;
+                self.data_generation = self.data_generation.wrapping_add(1);
+                self.touch_presentation();
+                self.touch_viewport();
+                self.touch_annotations();
+
+                let mut message = format!("opened {}", path.display());
+                if summary.skipped > 0 {
+                    message.push_str(&format!("\n{summary}"));
+                }
+                Ok(CommandOutput::with_effects(
+                    message,
+                    Effects {
+                        viewport_dirty: true,
+                        annotations_dirty: true,
+                        quit: false,
+                    },
+                ))
+            }
+        }
     }
 
     fn profile_store_path(&self) -> PathBuf {
@@ -116,6 +399,8 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &[])?;
+        ensure_max_positional(command, 1)?;
         let name = required_arg(command, 0, "<name>")?.to_string();
         let mut profile = self.profile.clone().ok_or_else(|| {
             CommandError::execution(
@@ -132,7 +417,12 @@ impl CoreState {
         Ok(CommandOutput::new(format!("saved profile `{name}`")))
     }
 
-    pub(super) fn command_profile_list(&self) -> Result<CommandOutput, CommandError> {
+    pub(super) fn command_profile_list(
+        &self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &[])?;
+        ensure_max_positional(command, 0)?;
         let profiles = crate::profile_store::load_from(&self.profile_store_path())
             .map_err(|error| CommandError::execution(format!("profile-list: {error}")))?;
         let message = if profiles.is_empty() {
@@ -151,6 +441,8 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &[])?;
+        ensure_max_positional(command, 1)?;
         let name = required_arg(command, 0, "<name>")?;
         let removed = crate::profile_store::delete_at(&self.profile_store_path(), name)
             .map_err(|error| CommandError::execution(format!("profile-delete: {error}")))?;
@@ -168,44 +460,38 @@ impl CoreState {
         }
         Ok(CommandOutput::new(format!("deleted profile `{name}`")))
     }
+}
 
-    pub(super) fn command_save(
-        &mut self,
-        command: &Command,
-    ) -> Result<CommandOutput, CommandError> {
-        let path = match command.positional.first() {
-            Some(raw) if !raw.is_empty() => PathBuf::from(raw),
-            _ => self
-                .dataset
-                .as_ref()
-                .map(|dataset| dataset.with_extension("session.vvv"))
-                .ok_or_else(|| {
-                    CommandError::execution("save: no dataset open; pass a session path")
-                })?,
-        };
-        crate::session::save(self, &path)
-            .map_err(|error| CommandError::execution(format!("save: {error}")))?;
-        self.session_path = Some(path.clone());
-        Ok(CommandOutput::new(format!("saved {}", path.display())))
+fn new_dataset_entry(
+    next_id: u32,
+    path: &Path,
+    fingerprint: &str,
+    recipe: &ParsingProfile,
+    parsed: &ProfileParse,
+) -> DatasetEntry {
+    let mut dataset = parsed.dataset.clone();
+    dataset.name = dataset_name(path);
+    DatasetEntry {
+        id: DatasetId(next_id.max(1)),
+        path: path.to_path_buf(),
+        fingerprint: fingerprint.to_string(),
+        profile: recipe.clone(),
+        dataset,
+        table: parsed.table.clone(),
     }
+}
 
-    pub(super) fn command_load_session(
-        &mut self,
-        command: &Command,
-    ) -> Result<CommandOutput, CommandError> {
-        let path = PathBuf::from(required_arg(command, 0, "<path>")?);
-        crate::session::load(self, &path)
-            .map_err(|error| CommandError::execution(format!("load-session: {error}")))?;
-        self.session_path = Some(path.clone());
-        Ok(CommandOutput::with_effects(
-            format!("loaded session {}", path.display()),
-            Effects {
-                viewport_dirty: true,
-                annotations_dirty: true,
-                ..Effects::default()
-            },
-        ))
+fn open_csv_error(error: crate::csv::CsvError) -> CommandError {
+    CommandError::execution(format!("open: {error}"))
+}
+
+fn content_fingerprint(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    format!("{hash:016x}")
 }
 
 /// Dataset display name from the opened path.

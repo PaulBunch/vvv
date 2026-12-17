@@ -13,7 +13,7 @@ fn simple_csv_open() -> String {
         .display()
         .to_string()
         .replace('\\', "\\\\");
-    format!("open \"{path}\"")
+    format!("open \"{path}\" x=x y=y")
 }
 
 #[test]
@@ -39,6 +39,7 @@ fn default_state_is_empty() {
 #[test]
 fn set_chart_style_bumps_the_presentation_revision() {
     let mut state = CoreState::new();
+    state.create_view();
     let side = AxisStyle {
         visible: Some(false),
         line_visible: Some(true),
@@ -240,43 +241,31 @@ fn categorical_bounds_cover_full_slots() {
 }
 
 #[test]
-fn annotation_anchors_survive_viewport_change_and_prepend() {
+fn annotation_anchors_survive_viewport_change() -> TestResult {
+    let dataset = std::env::temp_dir().join(format!("vvv-anchors-{}.csv", std::process::id()));
+    std::fs::write(&dataset, "x,close\n5,1\n6,2\n")?;
     let mut state = CoreState::new();
-    state.data = Some(Dataset::new(
-        "test",
-        vec![NamedSeries::new(
-            "close",
-            Series::new(
-                vec![Point { x: 5.0, y: 1.0 }, Point { x: 6.0, y: 2.0 }],
-                AxisKind::ContinuousDateTime,
-                KeyKind::Timestamp,
-            ),
-        )],
-    ));
-    state.annotations.push(Annotation::VerticalLine {
-        x: Anchor::Timestamp(5),
-        label: Some("entry".to_string()),
-    });
-    state.annotations.push(Annotation::Zone {
-        x1: Anchor::Timestamp(5),
-        x2: Anchor::Timestamp(6),
-        label: None,
-    });
+    state.execute(&format!("open \"{}\" x=x y=close", dataset.display()))?;
+    let _ = std::fs::remove_file(&dataset);
+    state.execute("vline 5 label=entry")?;
+    state.execute("zone 5 6")?;
     let anchors = state.annotations().to_vec();
+    assert_eq!(
+        anchors,
+        [
+            Annotation::VerticalLine {
+                x: Anchor::Continuous(5.0),
+                label: Some("entry".to_string()),
+            },
+            Annotation::Zone {
+                x1: Anchor::Continuous(5.0),
+                x2: Anchor::Continuous(6.0),
+                label: None,
+            },
+        ]
+    );
 
-    state.view = crate::ViewState::from_viewport_manual(Viewport {
-        x_min: 4.0,
-        x_max: 7.0,
-        y_min: 0.0,
-        y_max: 3.0,
-    });
-    if let Some(named) = state.data.as_mut().and_then(|data| data.series.first_mut()) {
-        named
-            .series
-            .points
-            .splice(0..0, [Point { x: 3.0, y: 0.0 }, Point { x: 4.0, y: 0.5 }]);
-    }
-
+    state.execute("range 4 7")?;
     assert_eq!(state.annotations(), anchors.as_slice());
-    assert_eq!(state.annotations()[0], anchors[0]);
+    Ok(())
 }

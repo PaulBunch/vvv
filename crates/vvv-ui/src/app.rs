@@ -95,26 +95,38 @@ impl VvvApp {
             table_was_open: false,
         }
     }
-}
 
-impl eframe::App for VvvApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.handle_chart_input(&ctx);
-        // Opening the panel focuses its rows; closing it drops that focus.
+    /// Opening the panel focuses its rows; closing it drops that focus.
+    /// Structural focus stays untouched.
+    fn sync_table_focus(&mut self) {
         let open = self.core.show_table();
         if !open {
             self.table_state.focused = false;
             if self.core.keyboard_focus() == KeyboardFocus::Table {
                 self.core.set_keyboard_focus(KeyboardFocus::Chart);
             }
-        } else if !self.table_was_open {
-            self.table_state.focused = true;
-            self.core.set_keyboard_focus(KeyboardFocus::Table);
+        } else {
+            if !self.table_was_open {
+                self.table_state.focused = true;
+                self.core.set_keyboard_focus(KeyboardFocus::Table);
+            }
+            // A dataset-only `open` moves keyboard focus to the table even when
+            // the panel was already visible.
+            if self.core.keyboard_focus() == KeyboardFocus::Table {
+                self.table_state.focused = true;
+            }
         }
         self.table_was_open = open;
+    }
+}
+
+impl eframe::App for VvvApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.handle_chart_input(&ctx);
+        self.sync_table_focus();
         self.bottom_panel(ui, &ctx);
-        if open {
+        if self.core.show_table() {
             self.table_panel(ui);
         }
         self.chart_panel(ui);

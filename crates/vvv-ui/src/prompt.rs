@@ -20,11 +20,7 @@ use vvv_core::command::{CommandSpec, catalog, find};
 /// the Level-2 card and the core still reports an error on execution.
 #[must_use]
 pub fn availability(spec: &CommandSpec, core: &CoreState) -> Option<&'static str> {
-    match spec.name {
-        "save" if core.dataset_path().is_none() => Some("No dataset loaded"),
-        "clear-annotations" if core.annotations().is_empty() => Some("No annotations to clear"),
-        _ => None,
-    }
+    spec.unavailable_reason(core)
 }
 
 /// Filters and ranks the catalog for the command text being typed.
@@ -468,7 +464,10 @@ mod tests {
     #[test]
     fn filters_by_substring_and_alias() {
         let candidates = filter_candidates("ve");
-        assert_eq!(candidates.first().map(|spec| spec.name), Some("save"));
+        assert_eq!(
+            candidates.first().map(|spec| spec.name),
+            Some("profile-save")
+        );
 
         let candidates = filter_candidates("?");
         assert_eq!(candidates.first().map(|spec| spec.name), Some("help"));
@@ -517,7 +516,7 @@ mod tests {
         prompt.cycle_next();
         assert_eq!(prompt.input(), "open");
         prompt.cycle_next();
-        assert_eq!(prompt.input(), "save");
+        assert_eq!(prompt.input(), "profile-save");
         prompt.cycle_previous();
         assert_eq!(prompt.input(), "open");
     }
@@ -668,7 +667,10 @@ mod tests {
         assert!(prompt.highlighted().is_none());
 
         prompt.set_input("save");
-        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("save"));
+        assert!(prompt.highlighted().is_none());
+
+        prompt.set_input("pin");
+        assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("pin"));
 
         prompt.set_input("info");
         assert_eq!(prompt.highlighted().map(|spec| spec.name), Some("status"));
@@ -738,23 +740,50 @@ mod tests {
     }
 
     #[test]
-    fn availability_follows_core_state() {
-        let core = CoreState::new();
-        let save = spec("save");
-        assert!(save.is_some());
-        if let Some(save) = save {
-            assert_eq!(availability(save, &core), Some("No dataset loaded"));
+    fn availability_follows_spec_metadata() {
+        let mut core = CoreState::new();
+        let profile_save = find("profile-save");
+        assert!(profile_save.is_some());
+        if let Some(spec) = profile_save {
+            assert_eq!(availability(spec, &core), spec.unavailable_reason(&core));
+            assert_eq!(availability(spec, &core), Some("No active profile"));
         }
 
-        let mut core = CoreState::new();
-        let _ = core.execute("vline 1");
         let clear = spec("clear-annotations");
         assert!(clear.is_some());
         if let Some(clear) = clear {
+            assert_eq!(availability(clear, &core), Some("No annotations to clear"));
+            assert_eq!(availability(clear, &core), clear.unavailable_reason(&core));
+            core.create_view();
+            assert!(core.execute("vline 1").is_ok());
             assert_eq!(availability(clear, &core), None);
+        }
+
+        let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+        assert!(core.execute(&format!("open {path} x=x y=y")).is_ok());
+        if let Some(spec) = profile_save {
+            assert_eq!(availability(spec, &core), None);
+        }
+    }
+
+    #[test]
+    fn removed_commands_are_not_in_catalog_or_offered() {
+        for name in ["save", "load-session", "range-mode"] {
+            assert!(find(name).is_none(), "{name} must not resolve");
+            assert!(catalog().iter().all(|spec| spec.name != name));
+            assert!(filter_candidates(name).iter().all(|spec| spec.name != name));
+        }
+        assert!(filter_candidates("load-session").is_empty());
+        assert!(filter_candidates("range-mode").is_empty());
+    }
+
+    #[test]
+    fn pin_status_table_are_in_catalog_and_filter() {
+        for name in ["pin", "status", "table"] {
+            assert!(spec(name).is_some(), "{name} missing from catalog");
             assert_eq!(
-                availability(clear, &CoreState::new()),
-                Some("No annotations to clear")
+                filter_candidates(name).first().map(|spec| spec.name),
+                Some(name)
             );
         }
     }

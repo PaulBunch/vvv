@@ -20,7 +20,7 @@ use crate::theme;
 
 /// Draws the read-only table panel from a [`TableData`] snapshot.
 ///
-/// `generation` is the core `data_generation`, so the matched rows are rebuilt
+/// `generation` is the core `table_revision`, so the matched rows are rebuilt
 /// only when a new dataset, query or column visibility changes. Returns the
 /// visibility change the user requested, if any; the caller applies it to the
 /// core after the frame so the header and body collapse on the same frame.

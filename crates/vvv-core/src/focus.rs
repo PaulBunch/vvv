@@ -534,20 +534,6 @@ impl FocusState {
         state
     }
 
-    /// Replaces the focused view's content: keeps focus and sets the default
-    /// chart pane for OHLC content, or clears panes for generic content.
-    pub(crate) fn open_view(&mut self, has_bars: bool) -> ViewId {
-        let id = self.ensure_focused_view();
-        let pane = has_bars.then_some(PRIMARY_PANE);
-        if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
-            view.active_pane = pane;
-        }
-        if self.path.view == Some(id) {
-            self.path.pane = pane;
-        }
-        id
-    }
-
     fn focus_view(&mut self, id: ViewId) {
         let pane = self
             .views
@@ -613,7 +599,9 @@ impl CoreState {
 
     /// Creates a view, assigns its stable id and focuses it.
     pub fn create_view(&mut self) -> ViewId {
-        self.focus.create_view()
+        let id = self.focus.create_view();
+        self.views.entry(id).or_default();
+        id
     }
 
     /// Activates a view as user interaction or an activation command would.
@@ -631,7 +619,9 @@ impl CoreState {
     ///
     /// [`FocusError::UnknownView`] when `id` does not exist.
     pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
-        self.focus.close_view(id)
+        self.focus.close_view(id)?;
+        self.views.remove(&id);
+        Ok(())
     }
 
     /// Moves a view in layout order without changing its id or focus.
@@ -663,8 +653,15 @@ impl CoreState {
     }
 
     /// Restores validated structural focus with deterministic fallback.
+    ///
+    /// Restored views start with empty content.
     pub fn restore_focus_snapshot(&mut self, snapshot: FocusSnapshot) {
         self.focus = FocusState::from_snapshot(snapshot);
+        self.views = self
+            .focus
+            .view_ids()
+            .map(|id| (id, crate::state::ViewContent::default()))
+            .collect();
     }
 
     /// Current transient keyboard focus owner.

@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Static command catalog: names, aliases, syntax, summaries and categories.
+//! Static command catalog: names, aliases, syntax, metadata, availability and
+//! categories. This is the single source for help, completion and MCP schemas.
+
+use crate::CoreState;
 
 /// Catalog grouping shown by `help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-    /// Loading, saving, and sessions.
+    /// Loading and parsing profiles.
     DataSession,
     /// Ranges, zoom, and panning.
     Viewport,
@@ -32,7 +35,94 @@ impl Category {
     }
 }
 
-/// Metadata for one command: name, aliases, syntax, summary, category.
+/// Domain kind of a positional argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    /// File path.
+    Path,
+    /// Numeric operand.
+    Number,
+    /// Domain coordinate (number, ISO-8601 time or duration).
+    Coordinate,
+    /// Name or identifier.
+    Name,
+    /// Free text.
+    Text,
+}
+
+impl ValueKind {
+    /// Short token used by help output.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Path => "path",
+            Self::Number => "number",
+            Self::Coordinate => "coordinate",
+            Self::Name => "name",
+            Self::Text => "text",
+        }
+    }
+}
+
+/// One positional argument accepted by a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PositionalSpec {
+    /// Positional placeholder shown in help.
+    pub name: &'static str,
+    /// Whether the argument is required.
+    pub required: bool,
+    /// Value kind.
+    pub kind: ValueKind,
+}
+
+/// One `key=value` option accepted by a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionSpec {
+    /// Option key.
+    pub key: &'static str,
+    /// Value syntax after `=`.
+    pub value: &'static str,
+    /// Short description.
+    pub summary: &'static str,
+}
+
+/// One selector accepted by a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectorSpec {
+    /// Selector key (`view`, `axis`, etc.).
+    pub key: &'static str,
+    /// Value syntax after `=`.
+    pub value: &'static str,
+    /// Whether the selector accepts a comma-separated Multi-target list.
+    pub multi: bool,
+    /// Short description.
+    pub summary: &'static str,
+}
+
+/// Targeting class of a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetClass {
+    /// Session, application or profile-store command without a view target.
+    Global,
+    /// Addressed to the focused view or an explicit view/derived target.
+    Targeted,
+    /// Data-and-session command that also places a result in a view or table.
+    DataAndView,
+}
+
+/// Declarative availability precondition for the GUI prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    /// Always available.
+    Always,
+    /// Requires annotations on the focused view.
+    NeedsAnnotations,
+    /// Requires an active parsing profile.
+    NeedsProfile,
+}
+
+/// Metadata for one command: identity, arguments, selectors, target and
+/// availability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
     /// Canonical lowercase command name.
@@ -41,43 +131,335 @@ pub struct CommandSpec {
     pub aliases: &'static [&'static str],
     /// Argument syntax shown in help and completion.
     pub syntax: &'static str,
-    /// Short description; the first line is the catalog description, and any
-    /// following lines are shown only by `help <command>` (e.g. an option
-    /// summary).
+    /// Short one-line description.
     pub summary: &'static str,
     /// Catalog grouping.
     pub category: Category,
+    /// Positional arguments in order.
+    pub positionals: &'static [PositionalSpec],
+    /// Non-selector `key=value` options.
+    pub options: &'static [OptionSpec],
+    /// Selectors accepted by the command.
+    pub selectors: &'static [SelectorSpec],
+    /// Targeting class.
+    pub target: TargetClass,
+    /// Availability precondition.
+    pub availability: Availability,
+    /// Example invocations for `help <command>`.
+    pub examples: &'static [&'static str],
 }
 
-/// The Stage 1 command catalog.
-pub const CATALOG: [CommandSpec; 20] = [
+impl CommandSpec {
+    /// Why this command cannot run against `core`, or `None` when available.
+    ///
+    /// Mirrors the execution preconditions the UI can check cheaply; execution
+    /// still validates every argument in the core.
+    #[must_use]
+    pub fn unavailable_reason(&self, core: &CoreState) -> Option<&'static str> {
+        match self.availability {
+            Availability::Always => None,
+            Availability::NeedsAnnotations => core
+                .annotations()
+                .is_empty()
+                .then_some("No annotations to clear"),
+            Availability::NeedsProfile => core.profile.is_none().then_some("No active profile"),
+        }
+    }
+}
+
+const OPEN_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "profile",
+        value: "<name>",
+        summary: "Use a saved profile (exclusive with inline options)",
+    },
+    OptionSpec {
+        key: "delimiter",
+        value: "<char>",
+        summary: "Field delimiter",
+    },
+    OptionSpec {
+        key: "comment",
+        value: "<char>",
+        summary: "Comment-line marker",
+    },
+    OptionSpec {
+        key: "trim",
+        value: "<bool>",
+        summary: "Trim surrounding whitespace",
+    },
+    OptionSpec {
+        key: "header",
+        value: "<bool>",
+        summary: "First row holds column names",
+    },
+    OptionSpec {
+        key: "datetime-column",
+        value: "<col>",
+        summary: "Datetime column used as X",
+    },
+    OptionSpec {
+        key: "datetime-format",
+        value: "<template>",
+        summary: "Datetime format template",
+    },
+    OptionSpec {
+        key: "zone",
+        value: "<zone>",
+        summary: "Time zone for zone-less datetimes",
+    },
+    OptionSpec {
+        key: "epoch",
+        value: "<s|ms>",
+        summary: "Interpret X as Unix epoch seconds or millis",
+    },
+    OptionSpec {
+        key: "x",
+        value: "<col>",
+        summary: "Source column used as X",
+    },
+    OptionSpec {
+        key: "x-kind",
+        value: "<kind>",
+        summary: "Axis kind for X",
+    },
+    OptionSpec {
+        key: "y",
+        value: "<cols>",
+        summary: "Comma-separated Y columns",
+    },
+    OptionSpec {
+        key: "ohlc",
+        value: "<cols>",
+        summary: "Four OHLC columns (open,high,low,close)",
+    },
+    OptionSpec {
+        key: "volume",
+        value: "<col>",
+        summary: "Volume column for OHLC bars",
+    },
+    OptionSpec {
+        key: "exclude",
+        value: "<cols>",
+        summary: "Comma-separated columns to ignore",
+    },
+    OptionSpec {
+        key: "number-locale",
+        value: "<locale>",
+        summary: "Numeric locale for decimal separators",
+    },
+    OptionSpec {
+        key: "on-error",
+        value: "<abort|ignore>",
+        summary: "Malformed-row policy",
+    },
+    OptionSpec {
+        key: "place",
+        value: "<replace>",
+        summary: "Placement mode (only replace in 0.1.0)",
+    },
+    OptionSpec {
+        key: "split",
+        value: "<left|right|top|bottom>",
+        summary: "Placement side (reserved until 2.12)",
+    },
+];
+
+const OPEN_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
+    key: "view",
+    value: "<id>",
+    multi: false,
+    summary: "Replace this existing view without moving focus",
+}];
+
+const CHART_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "axis",
+        value: "<bool|auto>",
+        summary: "Axis visibility",
+    },
+    OptionSpec {
+        key: "axis-line",
+        value: "<bool|auto>",
+        summary: "Axis-line visibility",
+    },
+    OptionSpec {
+        key: "grid",
+        value: "<bool|auto>",
+        summary: "Grid visibility",
+    },
+    OptionSpec {
+        key: "volume",
+        value: "<bool>",
+        summary: "Volume overlay (OHLC only)",
+    },
+    OptionSpec {
+        key: "mark",
+        value: "<line|area|scatter|bars|candles|ohlc-bars>",
+        summary: "Series mark",
+    },
+    OptionSpec {
+        key: "color",
+        value: "<#rrggbb[,<#rrggbb>]|empty>",
+        summary: "Series up/down color",
+    },
+    OptionSpec {
+        key: "line-width",
+        value: "<n>",
+        summary: "Line width",
+    },
+    OptionSpec {
+        key: "marker-size",
+        value: "<n>",
+        summary: "Scatter marker size",
+    },
+    OptionSpec {
+        key: "line-style",
+        value: "<solid|dashed|dotted>",
+        summary: "Line style",
+    },
+    OptionSpec {
+        key: "fill-alpha",
+        value: "<0..1>",
+        summary: "Area/bar fill opacity",
+    },
+    OptionSpec {
+        key: "base",
+        value: "<n>",
+        summary: "Bars/area baseline",
+    },
+    OptionSpec {
+        key: "step",
+        value: "<bool>",
+        summary: "Step line",
+    },
+    OptionSpec {
+        key: "y-axis",
+        value: "<left|right>",
+        summary: "Value axis side",
+    },
+    OptionSpec {
+        key: "log",
+        value: "<bool>",
+        summary: "Logarithmic value axis",
+    },
+    OptionSpec {
+        key: "stack",
+        value: "<name|empty>",
+        summary: "Stack group (bars/area)",
+    },
+    OptionSpec {
+        key: "visible",
+        value: "<bool>",
+        summary: "Series visibility",
+    },
+    OptionSpec {
+        key: "band",
+        value: "<0..=1>",
+        summary: "Bar slot width fraction",
+    },
+];
+
+const CHART_SELECTORS: &[SelectorSpec] = &[
+    SelectorSpec {
+        key: "axes",
+        value: "<bottom|top|left|right|x|y|all>",
+        multi: true,
+        summary: "Axes for chart keys",
+    },
+    SelectorSpec {
+        key: "series",
+        value: "<id|name>",
+        multi: true,
+        summary: "Series for series keys",
+    },
+    SelectorSpec {
+        key: "dataset",
+        value: "<id|name>",
+        multi: false,
+        summary: "Dataset filter for series",
+    },
+    SelectorSpec {
+        key: "view",
+        value: "<id>",
+        multi: false,
+        summary: "Target view without moving focus",
+    },
+];
+
+const TABLE_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "numbers",
+        value: "<bool>",
+        summary: "Row-number gutter",
+    },
+    OptionSpec {
+        key: "pad",
+        value: "<n>",
+        summary: "Column gap (>= 1)",
+    },
+    OptionSpec {
+        key: "hide",
+        value: "<columns>",
+        summary: "Hidden columns (empty shows all)",
+    },
+    OptionSpec {
+        key: "search",
+        value: "<text>",
+        summary: "Search filter (empty clears)",
+    },
+];
+
+const TABLE_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
+    key: "dataset",
+    value: "<id|name>",
+    multi: false,
+    summary: "Dataset shown in the table panel",
+}];
+
+const AXIS_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "axis",
+    value: "<bottom|top|left|right|x|y|all>",
+    multi: false,
+    summary: "Single axis or a group resolving to one axis",
+};
+
+const VIEW_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "view",
+    value: "<id>",
+    multi: false,
+    summary: "Target view without moving focus",
+};
+
+const AXES_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "axes",
+    value: "<bottom|top|left|right|x|y|all>",
+    multi: true,
+    summary: "Comma-separated axes",
+};
+
+/// The command catalog.
+pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
         syntax: "open <path> [key=value ...]",
-        summary: concat!(
-            "Load a local CSV dataset and reset the viewport.\n",
-            "Options: profile=<name> (saved profile; exclusive with inline options) or ",
-            "delimiter=<char>, comment=<char>, trim=<bool>, header=<bool>, ",
-            "datetime-column=<col>, datetime-format=<template>, zone=<zone>, epoch=<s|ms>, ",
-            "x=<col>, x-kind=<kind>, y=<cols>, ohlc=<cols>, volume=<col>, exclude=<cols>, ",
-            "number-locale=<locale>, on-error=<abort|ignore>.",
-        ),
+        summary: "Open a local CSV dataset, visualizing only when unambiguous or mapped.",
         category: Category::DataSession,
-    },
-    CommandSpec {
-        name: "save",
-        aliases: &["w"],
-        syntax: "save [path]",
-        summary: "Save annotations and session state next to the dataset.",
-        category: Category::DataSession,
-    },
-    CommandSpec {
-        name: "load-session",
-        aliases: &[],
-        syntax: "load-session <path>",
-        summary: "Restore annotations and viewport state from a session file.",
-        category: Category::DataSession,
+        positionals: &[PositionalSpec {
+            name: "<path>",
+            required: true,
+            kind: ValueKind::Path,
+        }],
+        options: OPEN_OPTIONS,
+        selectors: OPEN_SELECTORS,
+        target: TargetClass::DataAndView,
+        availability: Availability::Always,
+        examples: &[
+            "open data/daily.csv x=time y=close",
+            "open \"data/my file.csv\" delimiter=; header=false",
+            "open data/table.csv",
+        ],
     },
     CommandSpec {
         name: "profile-save",
@@ -85,6 +467,16 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "profile-save <name>",
         summary: "Save the active parsing profile under a name.",
         category: Category::DataSession,
+        positionals: &[PositionalSpec {
+            name: "<name>",
+            required: true,
+            kind: ValueKind::Name,
+        }],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::NeedsProfile,
+        examples: &["profile-save btc-daily"],
     },
     CommandSpec {
         name: "profile-list",
@@ -92,6 +484,12 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "profile-list",
         summary: "List saved parsing profiles.",
         category: Category::DataSession,
+        positionals: &[],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["profile-list"],
     },
     CommandSpec {
         name: "profile-delete",
@@ -99,129 +497,241 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "profile-delete <name>",
         summary: "Delete a saved parsing profile.",
         category: Category::DataSession,
+        positionals: &[PositionalSpec {
+            name: "<name>",
+            required: true,
+            kind: ValueKind::Name,
+        }],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["profile-delete btc-daily"],
     },
     CommandSpec {
         name: "range",
         aliases: &["r"],
-        syntax: "range <min> <max> [axis=<id>]",
-        summary: concat!(
-            "Set the visible domain range on one axis; switches that axis to manual.\n",
-            "Options: axis=<x|left|right> (default x).",
-        ),
+        syntax: "range <min> <max> [axis=<id>] [view=<id>]",
+        summary: "Set a manual visible range on one axis.",
         category: Category::Viewport,
+        positionals: &[
+            PositionalSpec {
+                name: "<min>",
+                required: true,
+                kind: ValueKind::Coordinate,
+            },
+            PositionalSpec {
+                name: "<max>",
+                required: true,
+                kind: ValueKind::Coordinate,
+            },
+        ],
+        options: &[],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "range 0 100",
+            "range 2024-01-02 2024-01-03",
+            "range 0 10 axis=right view=2",
+        ],
     },
     CommandSpec {
         name: "zoom",
         aliases: &["z"],
-        syntax: "zoom <factor> [axis=<id>]",
-        summary: concat!(
-            "Zoom one axis around its center (`> 1.0` zooms in, `< 1.0` zooms out).\n",
-            "Options: axis=<x|left|right> (default x).",
-        ),
+        syntax: "zoom <factor> [axis=<id>] [view=<id>]",
+        summary: "Zoom one axis around its center (`> 1.0` zooms in).",
         category: Category::Viewport,
+        positionals: &[PositionalSpec {
+            name: "<factor>",
+            required: true,
+            kind: ValueKind::Number,
+        }],
+        options: &[],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["zoom 2", "zoom 0.5 axis=right", "zoom 2 view=2"],
     },
     CommandSpec {
         name: "pan",
         aliases: &["p"],
-        syntax: "pan <dx> [dy] [axis=<id>]",
-        summary: concat!(
-            "Shift the visible viewport by logical delta `dx` (and optional `dy`).\n",
-            "On a timestamp X axis `dx` may be a duration (`30m`, `2h`, `1d5h32m`, `-2h30m`).\n",
-            "Options: axis=<left|right>; required with `dy`, defaults to right.",
-        ),
+        syntax: "pan <dx> [dy] [axis=<id>] [view=<id>]",
+        summary: "Shift the visible viewport by a logical delta.",
         category: Category::Viewport,
+        positionals: &[
+            PositionalSpec {
+                name: "<dx>",
+                required: true,
+                kind: ValueKind::Coordinate,
+            },
+            PositionalSpec {
+                name: "[dy]",
+                required: false,
+                kind: ValueKind::Coordinate,
+            },
+        ],
+        options: &[],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["pan 100", "pan 1 -2 axis=left", "pan 1h view=2"],
     },
     CommandSpec {
         name: "fit",
         aliases: &[],
-        syntax: "fit [axes=<id>[,<id>...]]",
-        summary: concat!(
-            "Fit the selected axes to the visible series as drawn and make them automatic.\n",
-            "Options: axes=<all|x|left|right|y> (comma-separated; default all).",
-        ),
+        syntax: "fit [axes=<list>] [view=<id>]",
+        summary: "Fit the selected axes to the drawn series and make them automatic.",
         category: Category::Viewport,
+        positionals: &[],
+        options: &[],
+        selectors: &[AXES_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["fit", "fit axes=right", "fit axes=x,right view=2"],
     },
     CommandSpec {
-        name: "range-mode",
+        name: "pin",
         aliases: &[],
-        syntax: "range-mode axis=<id> mode=<auto|manual>",
-        summary: concat!(
-            "Switch one axis between an automatic and a manual range without changing it.\n",
-            "Options: axis=<x|left|right>, mode=<auto|manual>.",
-        ),
+        syntax: "pin [axis=<id>] [view=<id>]",
+        summary: "Freeze the current visible axis range as manual without refitting.",
         category: Category::Viewport,
+        positionals: &[],
+        options: &[],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["pin", "pin axis=right", "pin axis=x view=2"],
     },
     CommandSpec {
         name: "vline",
         aliases: &["vl"],
-        syntax: "vline <x> [label=<text>] [axis=x]",
-        summary: concat!(
-            "Place a vertical marker line at logical coordinate `x`.\n",
-            "Options: label=<text> (quote text with spaces); axis=x (the only axis).",
-        ),
+        syntax: "vline <x> [label=<text>] [axis=<id>] [view=<id>]",
+        summary: "Place a vertical marker line at logical coordinate `x`.",
         category: Category::Annotations,
+        positionals: &[PositionalSpec {
+            name: "<x>",
+            required: true,
+            kind: ValueKind::Coordinate,
+        }],
+        options: &[OptionSpec {
+            key: "label",
+            value: "<text>",
+            summary: "Annotation label",
+        }],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["vline 42", "vline 10 label=\"entry\" view=2"],
     },
     CommandSpec {
         name: "hline",
         aliases: &["hl"],
-        syntax: "hline <y> [label=<text>] [axis=left|right]",
-        summary: concat!(
-            "Place a horizontal marker line at logical coordinate `y`.\n",
-            "Options: label=<text>; axis=<left|right> (default right).",
-        ),
+        syntax: "hline <y> [label=<text>] [axis=<id>] [view=<id>]",
+        summary: "Place a horizontal marker line at logical coordinate `y`.",
         category: Category::Annotations,
+        positionals: &[PositionalSpec {
+            name: "<y>",
+            required: true,
+            kind: ValueKind::Number,
+        }],
+        options: &[OptionSpec {
+            key: "label",
+            value: "<text>",
+            summary: "Annotation label",
+        }],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["hline 100", "hline 3 axis=left label=\"support\""],
     },
     CommandSpec {
         name: "zone",
         aliases: &["zn"],
-        syntax: "zone <x1> <x2> [label=<text>] [axis=x]",
-        summary: concat!(
-            "Highlight a logical X interval `[x1, x2]`.\n",
-            "Options: label=<text>; axis=x (the only axis).",
-        ),
+        syntax: "zone <x1> <x2> [label=<text>] [axis=<id>] [view=<id>]",
+        summary: "Highlight a logical X interval `[x1, x2]`.",
         category: Category::Annotations,
+        positionals: &[
+            PositionalSpec {
+                name: "<x1>",
+                required: true,
+                kind: ValueKind::Coordinate,
+            },
+            PositionalSpec {
+                name: "<x2>",
+                required: true,
+                kind: ValueKind::Coordinate,
+            },
+        ],
+        options: &[OptionSpec {
+            key: "label",
+            value: "<text>",
+            summary: "Annotation label",
+        }],
+        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["zone 1 2", "zone 2024-01-02 2024-01-03 label=\"band\""],
     },
     CommandSpec {
         name: "clear-annotations",
         aliases: &["ca"],
-        syntax: "clear-annotations",
-        summary: "Remove all user annotations from the active state.",
+        syntax: "clear-annotations [view=<id>]",
+        summary: "Remove all user annotations from the target view.",
         category: Category::Annotations,
+        positionals: &[],
+        options: &[],
+        selectors: &[VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::NeedsAnnotations,
+        examples: &["clear-annotations", "clear-annotations view=2"],
     },
     CommandSpec {
         name: "chart",
         aliases: &["c"],
-        syntax: "chart [axes=<selector>] [series=<ref>] [key=value ...]",
-        summary: concat!(
-            "Set chart-level and per-series presentation.\n",
-            "Chart options: axes=<all|x|left|right|y> (comma-separated), axis=<bool|auto>, ",
-            "axis-line=<bool|auto>, grid=<bool|auto>, volume=<bool> (OHLC only). Series options: ",
-            "series=<name|n> (comma-separated), ",
-            "mark=<line|area|scatter|bars|candles|ohlc-bars>, ",
-            "color=<#rrggbb[,<#rrggbb>]|empty>, line-width=<n>, marker-size=<n>, line-style=<solid|dashed|dotted>, ",
-            "fill-alpha=<0..1>, base=<n>, step=<bool>, ",
-            "y-axis=<left|right>, log=<bool>, stack=<name|empty> (bars/area), visible=<bool>, ",
-            "band=<0..=1>.",
-        ),
+        syntax: "chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]",
+        summary: "Set chart-level and per-series presentation.",
         category: Category::ChartSeries,
+        positionals: &[],
+        options: CHART_OPTIONS,
+        selectors: CHART_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "chart grid=false",
+            "chart axes=x,right axis-line=true",
+            "chart series=1 mark=bars view=2",
+        ],
     },
     CommandSpec {
         name: "status",
         aliases: &["info"],
         syntax: "status",
-        summary: "Report dataset, axis, point count, viewport bounds, and annotations.",
+        summary: "Report datasets, focus, axis, point count, viewport and annotations.",
         category: Category::Control,
+        positionals: &[],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["status"],
     },
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [key=value ...]",
-        summary: concat!(
-            "Toggle the read-only data-table panel.\n",
-            "Options: numbers=<bool>, pad=<n> (>= 1), hide=<columns> (empty shows all), ",
-            "search=<text> (empty clears); bare `table` toggles, options imply shown.",
-        ),
+        syntax: "table [dataset=<ref>] [key=value ...]",
+        summary: "Toggle or configure the read-only dataset table panel.",
         category: Category::Control,
+        positionals: &[],
+        options: TABLE_OPTIONS,
+        selectors: TABLE_SELECTORS,
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &[
+            "table",
+            "table dataset=2",
+            "table dataset=daily hide=open numbers=false",
+        ],
     },
     CommandSpec {
         name: "help",
@@ -229,6 +739,16 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "help [command]",
         summary: "List available commands or show one command in detail.",
         category: Category::Control,
+        positionals: &[PositionalSpec {
+            name: "command",
+            required: false,
+            kind: ValueKind::Name,
+        }],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["help", "help open"],
     },
     CommandSpec {
         name: "quit",
@@ -236,6 +756,12 @@ pub const CATALOG: [CommandSpec; 20] = [
         syntax: "quit",
         summary: "Exit the application or terminate stdin batch execution.",
         category: Category::Control,
+        positionals: &[],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["quit"],
     },
 ];
 
@@ -299,12 +825,55 @@ pub(super) fn help_catalog_message(commands: &[&'static CommandSpec]) -> String 
     text
 }
 
-/// Renders one catalog entry with its option summary, aliases and category.
+/// Renders one catalog entry with generated positional/option/selector,
+/// example, alias and category blocks.
 pub(super) fn help_detail_message(spec: &CommandSpec) -> String {
     let mut text = String::from(spec.syntax);
-    for line in spec.summary.lines() {
-        text.push_str("\n  ");
-        text.push_str(line);
+    text.push_str("\n  ");
+    text.push_str(spec.summary);
+    if !spec.positionals.is_empty() {
+        text.push_str("\n  positionals:");
+        for positional in spec.positionals {
+            let requirement = if positional.required {
+                "required"
+            } else {
+                "optional"
+            };
+            text.push_str(&format!(
+                "\n    {} ({requirement}, {})",
+                positional.name,
+                positional.kind.label()
+            ));
+        }
+    }
+    if !spec.options.is_empty() {
+        text.push_str("\n  options:");
+        for option in spec.options {
+            text.push_str(&format!(
+                "\n    {}={} - {}",
+                option.key, option.value, option.summary
+            ));
+        }
+    }
+    if !spec.selectors.is_empty() {
+        text.push_str("\n  selectors:");
+        for selector in spec.selectors {
+            let multi = if selector.multi {
+                " (multi-target)"
+            } else {
+                ""
+            };
+            text.push_str(&format!(
+                "\n    {}={} - {}{multi}",
+                selector.key, selector.value, selector.summary
+            ));
+        }
+    }
+    if !spec.examples.is_empty() {
+        text.push_str("\n  examples:");
+        for example in spec.examples {
+            text.push_str(&format!("\n    {example}"));
+        }
     }
     if !spec.aliases.is_empty() {
         text.push_str("\n  aliases: ");

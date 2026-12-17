@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Data loading, session, and parsing-profile tests.
+//! Data loading, open modes, dataset registry and parsing-profile tests.
 
 use super::support::*;
 use crate::*;
@@ -9,10 +9,11 @@ use crate::*;
 #[test]
 fn open_resets_viewport_and_records_path() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("vline 1")?;
     state.execute("range 5 10")?;
     let path = fixture("simple.csv");
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
     assert_eq!(state.series_count(), 1);
     assert_eq!(state.point_count(), 3);
     assert_eq!(state.dataset_path(), Some(path.as_path()));
@@ -36,7 +37,7 @@ fn open_resets_viewport_and_records_path() -> TestResult {
 fn failed_open_keeps_previous_state() -> TestResult {
     let mut state = CoreState::new();
     let path = fixture("simple.csv");
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
     state.execute("vline 1")?;
     let before = state.viewport();
 
@@ -65,67 +66,202 @@ fn invalid_csv_is_reported_with_line_number() {
     let error = state.execute(&open_command(&fixture("invalid.csv")));
     assert!(matches!(error, Err(CommandError::Execution(message)) if message.contains("line 3")));
     assert!(state.dataset_path().is_none());
+    assert!(state.datasets().is_empty());
+    assert!(state.focus_path().view.is_none());
 }
 
 #[test]
-fn save_defaults_to_sidecar_path() -> TestResult {
-    let dataset =
-        std::env::temp_dir().join(format!("vvv-sidecar-{}-{}.csv", std::process::id(), "save"));
-    std::fs::write(&dataset, "0,1\n1,2\n")?;
+fn ambiguous_open_is_dataset_only_and_shows_the_table() -> TestResult {
     let mut state = CoreState::new();
-    state.execute(&open_command(&dataset))?;
-    state.execute("save")?;
-
-    let expected = dataset.with_extension("session.vvv");
-    assert_eq!(state.session_path(), Some(expected.as_path()));
-    assert!(expected.exists());
-
-    let explicit =
-        std::env::temp_dir().join(format!("vvv-explicit-{}-save.vvv", std::process::id()));
-    state.execute(&format!("save {}", quote(&explicit.to_string_lossy())))?;
-    assert_eq!(state.session_path(), Some(explicit.as_path()));
-    assert!(explicit.exists());
-
-    let _ = std::fs::remove_file(&dataset);
-    let _ = std::fs::remove_file(&expected);
-    let _ = std::fs::remove_file(&explicit);
+    let path = fixture("simple.csv");
+    let output = state.execute(&open_command(&path))?;
+    assert!(
+        output
+            .message
+            .starts_with(&format!("opened {}", path.display()))
+    );
+    assert!(output.message.contains("dataset 1 added; no view created"));
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(
+        state
+            .dataset(DatasetId::new(1).ok_or("id")?)
+            .map(|entry| entry.path.as_path()),
+        Some(path.as_path())
+    );
+    assert_eq!(state.table_dataset_id(), Some(DatasetId(1)));
+    assert!(state.show_table());
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
+    assert!(state.focus_path().view.is_none());
+    assert_eq!(state.focus_coordinates(), "");
+    assert!(state.data().is_none());
+    assert_eq!(state.data_generation(), 0);
+    assert!(state.table_revision() > 0);
+    assert_eq!(state.table().columns, ["x", "y"]);
+    assert_eq!(state.table().rows.len(), 3);
     Ok(())
 }
 
 #[test]
-fn load_session_restores_state() -> TestResult {
-    let path = std::env::temp_dir().join(format!("vvv-load-{}-{}.vvv", std::process::id(), "load"));
-    std::fs::write(
-        &path,
-        "vvv-session 1\nviewport 1 9 -2 2\nvline x:4 label=Entry\n",
-    )?;
-
+fn auto_single_numeric_column_visualizes_with_index_x() -> TestResult {
+    let dataset = temp_file("single-column", "csv");
+    std::fs::write(&dataset, "value\n10\n20\n30\n")?;
     let mut state = CoreState::new();
-    state.execute(&format!("load-session {}", quote(&path.to_string_lossy())))?;
-    let _ = std::fs::remove_file(&path);
+    state.execute(&open_command(&dataset))?;
+    assert_eq!(state.focus_path().view, Some(ViewId::new(1).ok_or("view")?));
+    assert_eq!(state.axis_kind(), Some(AxisKind::DiscreteIndexed));
+    assert_eq!(state.domain_key(), Some(KeyKind::Number));
+    assert_eq!(
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["value"])
+    );
+    assert_eq!(
+        state.data_range(),
+        Some(Viewport {
+            x_min: 0.0,
+            x_max: 2.0,
+            y_min: 10.0,
+            y_max: 30.0,
+        })
+    );
+    let _ = std::fs::remove_file(&dataset);
+    Ok(())
+}
 
-    assert_eq!(state.session_path(), Some(path.as_path()));
+#[test]
+fn auto_timestamp_and_one_numeric_column_visualizes() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&open_command(&fixture("timestamp.csv")))?;
+    assert!(state.focus_path().view.is_some());
+    assert_eq!(state.axis_kind(), Some(AxisKind::ContinuousDateTime));
     assert_eq!(
-        state.viewport(),
-        Viewport {
-            x_min: 1.0,
-            x_max: 9.0,
-            y_min: -2.0,
-            y_max: 2.0,
-        }
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["close"])
     );
-    assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
-    assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
-    assert_eq!(state.axis_view(ViewAxis::Left).mode, ViewMode::Auto);
+    assert_eq!(state.point_count(), 2);
+    Ok(())
+}
+
+#[test]
+fn ohlc_without_mapping_is_dataset_only() -> TestResult {
+    let mut state = CoreState::new();
+    let output = state.execute(&open_command(&fixture("ohlc.csv")))?;
+    assert!(output.message.contains("no view created"));
+    assert!(state.data().is_none());
+    assert!(state.focus_path().view.is_none());
+    assert_eq!(state.datasets().len(), 1);
+    assert!(state.show_table());
+    assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
+    Ok(())
+}
+
+#[test]
+fn explicit_mapping_requires_y_or_ohlc() {
+    let path = quote(&fixture("simple.csv").to_string_lossy());
+    let mut state = CoreState::new();
+    let error = state
+        .execute(&format!("open {path} x=x"))
+        .expect_err("mapping without y/ohlc must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("explicit mapping needs y=<columns> or ohlc=<four columns>"),
+        "{error}"
+    );
+    assert!(state.datasets().is_empty());
+    assert!(state.focus_path().view.is_none());
+}
+
+#[test]
+fn place_new_and_split_are_rejected() {
+    let path = quote(&fixture("simple.csv").to_string_lossy());
+    let mut state = CoreState::new();
+    for line in [
+        format!("open {path} x=x y=y place=new"),
+        format!("open {path} x=x y=y split=right"),
+        format!("open {path} x=x y=y place=replace split=bottom"),
+        format!("open {path} x=x y=y place=sideways"),
+        format!("open {path} x=x y=y split=centre"),
+    ] {
+        assert!(state.execute(&line).is_err(), "accepted `{line}`");
+    }
+    assert!(state.datasets().is_empty());
+    assert!(state.focus_path().view.is_none());
+}
+
+#[test]
+fn dataset_identity_reuses_and_parsing_changes_create_new_ids() -> TestResult {
+    let dataset = temp_file("identity", "csv");
+    std::fs::write(&dataset, "x,a,b\n1,10,100\n2,20,200\n")?;
+    let path = quote(&dataset.to_string_lossy());
+    let mut state = CoreState::new();
+
+    state.execute(&format!("open {path} x=x y=a"))?;
+    assert_eq!(state.datasets().len(), 1);
+    let first_id = state.datasets()[0].id;
+    assert_eq!(first_id.get(), 1);
+    assert_eq!(state.view_series().len(), 1);
+    assert_eq!(state.view_series()[0].dataset, first_id);
+    assert_eq!(state.view_series()[0].dataset_series, 0);
+
+    // Same path, content and parsing options reuse the same dataset id.
+    state.execute(&format!("open {path} x=x y=a"))?;
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(state.datasets()[0].id, first_id);
+
+    // Mapping change reuses the dataset id and updates the view series.
+    state.execute(&format!("open {path} x=x y=b"))?;
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(state.datasets()[0].id, first_id);
     assert_eq!(
-        state.annotations(),
-        [Annotation::VerticalLine {
-            x: Anchor::Continuous(4.0),
-            label: Some("Entry".to_string()),
-        }]
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["b"])
     );
-    assert!(state.viewport_revision() > 0);
-    assert!(state.annotations_generation() > 0);
+
+    // A different parsing option set creates a new dataset with a new id.
+    state.execute(&format!("open {path} delimiter=, x=x y=a"))?;
+    assert_eq!(state.datasets().len(), 2);
+    assert_eq!(state.datasets()[1].id.get(), 2);
+    assert_eq!(
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["a"])
+    );
+
+    let _ = std::fs::remove_file(&dataset);
+    Ok(())
+}
+
+#[test]
+fn view_selector_replaces_without_moving_focus() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let two = state.create_view();
+    assert_eq!(state.focus_path().view, Some(two));
+
+    let output = state.execute(&format!(
+        "{} view={}",
+        open_command(&fixture("timestamp.csv")),
+        one.get()
+    ))?;
+    assert!(output.message.starts_with("opened"));
+    assert_eq!(state.focus_path().view, Some(two));
+    assert_eq!(state.view_series_for(one).len(), 1);
+    assert_eq!(
+        state
+            .view_series_for(one)
+            .first()
+            .map(|series| series.dataset),
+        Some(DatasetId(2))
+    );
+    assert!(state.view_series_for(two).is_empty());
     Ok(())
 }
 
@@ -153,6 +289,9 @@ fn open_maps_multiple_y_series_and_lists_them_in_status() -> TestResult {
     let data = state.data().ok_or("missing dataset")?;
     assert!(!data.name.is_empty());
     assert_eq!(data.series_names().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(state.view_series().len(), 2);
+    assert_eq!(state.view_series()[0].id.get(), 1);
+    assert_eq!(state.view_series()[1].id.get(), 2);
 
     let output = state.execute("status")?;
     assert!(output.message.contains("series: a, b"));
@@ -173,7 +312,7 @@ fn open_inline_profile_builds_options() -> TestResult {
 
     let mut state = CoreState::new();
     state.execute(&format!(
-        "open {path} delimiter=; header=false comment=! trim=true"
+        "open {path} delimiter=; header=false comment=! trim=true x=1 y=2"
     ))?;
     assert_eq!(state.point_count(), 2);
     assert_eq!(
@@ -353,4 +492,59 @@ fn open_rejects_bad_inline_option_values() {
             "accepted {option}"
         );
     }
+}
+
+#[test]
+fn open_parsing_only_options_keep_automatic_mapping() -> TestResult {
+    let path = fixture("timestamp.csv");
+    let mut state = CoreState::new();
+    state.execute(&format!("{} trim=true", open_command(&path)))?;
+    assert!(state.focus_path().view.is_some());
+    assert_eq!(
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["close"])
+    );
+
+    let store = temp_file("auto-profile", "json");
+    let _ = std::fs::remove_file(&store);
+    state.profile_store = Some(store.clone());
+    state.execute("profile-save auto")?;
+    let mut reopened = CoreState::new();
+    reopened.profile_store = Some(store.clone());
+    reopened.execute(&format!(
+        "open {} profile=auto",
+        quote(&path.to_string_lossy())
+    ))?;
+    assert_eq!(reopened.axis_kind(), Some(AxisKind::ContinuousDateTime));
+    assert_eq!(
+        reopened.series().map(|series| series.points().len()),
+        Some(2)
+    );
+    let _ = std::fs::remove_file(&store);
+    Ok(())
+}
+
+#[test]
+fn open_rejects_mapping_conflicts_and_empty_lists() {
+    let path = quote(&fixture("ohlc.csv").to_string_lossy());
+    let mut state = CoreState::new();
+    for (options, needle) in [
+        ("ohlc=open,high,low", "needs exactly four columns"),
+        ("volume=volume", "requires ohlc="),
+        (
+            "ohlc=open,high,low,close y=close",
+            "cannot be combined with y=",
+        ),
+        ("y=open,", "empty list item"),
+        ("ohlc=open,,low,close", "empty list item"),
+        ("x=x y=", "needs at least one item"),
+    ] {
+        let error = state
+            .execute(&format!("open {path} {options}"))
+            .expect_err(options);
+        assert!(error.to_string().contains(needle), "{options}: {error}");
+    }
+    assert!(state.datasets().is_empty());
 }

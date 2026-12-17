@@ -1,17 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Public entry points: reading a file and the no-profile / profile parsers.
+//! Public entry points: reading a file, raw table parsing and profile mapping.
 
 use std::fs;
 use std::path::Path;
 
-use crate::profile::ParsingProfile;
-use crate::{Dataset, NamedSeries, OhlcBars, Point, Series, TableData};
+use crate::profile::{ParsingOptions, ParsingProfile, SeriesMapping};
+use crate::{AxisKind, Dataset, NamedSeries, OhlcBars, Point, Series, TableData};
 
 use super::error::{CsvError, ParseSummary, ProfileParse, record_row_error};
 use super::layout::{Layout, classify, padded_row, parse_row, row_error, table_columns};
-use super::records::{collect_records, resolve_delimiter, split_fields};
+use super::records::{Record, collect_records, resolve_delimiter, split_fields};
+use super::values::{parse_datetime, parse_number_at};
+
+/// Raw table rows with their physical line numbers.
+pub(crate) struct RawTable {
+    pub(crate) columns: Vec<String>,
+    pub(crate) headers: Option<Vec<String>>,
+    pub(crate) rows: Vec<Record>,
+    pub(crate) ncols: usize,
+}
 
 /// Reads and parses a local CSV file into a [`Series`].
 ///
@@ -126,10 +135,8 @@ pub fn parse_with_table(text: &str) -> Result<(Series, TableData), CsvError> {
 
 /// Parses CSV text into one series by applying a [`ParsingProfile`].
 ///
-/// Honors `format` (delimiter, quote, comment, trim, header), the datetime
-/// column/template/zone/epoch, and `on_error`. With `OnError::Ignore`, bad
-/// rows are skipped and summarized; with `OnError::Abort` the first bad row
-/// is returned as [`CsvError::Parse`].
+/// Honors the parsing section (delimiter, quote, comment, trim, header,
+/// datetime template/zone/epoch, locale and on-error) and the mapping section.
 ///
 /// # Errors
 ///
@@ -137,28 +144,193 @@ pub fn parse_with_table(text: &str) -> Result<(Series, TableData), CsvError> {
 /// [`CsvError::Profile`] for an unsatisfiable column mapping, and
 /// [`CsvError::Empty`] when no data rows parse.
 pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<ProfileParse, CsvError> {
-    let delimiter = resolve_delimiter(text, &profile.format);
-    let records = collect_records(text, &profile.format, delimiter.as_deref());
+    let raw = parse_table_only(text, &profile.parsing)?;
+    apply_mapping_to_raw(&raw, &profile.parsing, &profile.mapping)
+}
 
-    let (headers, data_start) = if profile.format.header {
+/// Parses CSV text into a raw table without applying any series mapping.
+pub(crate) fn parse_table_only(text: &str, parsing: &ParsingOptions) -> Result<RawTable, CsvError> {
+    let delimiter = resolve_delimiter(text, &parsing.format);
+    let records = collect_records(text, &parsing.format, delimiter.as_deref());
+
+    let (headers, data_start) = if parsing.format.header {
         match records.first() {
-            Some(record) => (Some(record.fields.as_slice()), 1),
+            Some(record) => (Some(record.fields.clone()), 1),
             None => return Err(CsvError::Empty),
         }
     } else {
         (None, 0)
     };
-    let data = &records[data_start..];
-    if data.is_empty() {
-        return Err(CsvError::Empty);
-    }
-
     let ncols = records
         .iter()
         .map(|record| record.fields.len())
         .max()
         .unwrap_or(0);
-    let layout = Layout::resolve(profile, headers, ncols, data.first())?;
+    if ncols == 0 {
+        return Err(CsvError::Empty);
+    }
+    let rows: Vec<Record> = records.into_iter().skip(data_start).collect();
+    if rows.is_empty() {
+        return Err(CsvError::Empty);
+    }
+
+    Ok(RawTable {
+        columns: table_columns(headers.as_deref(), ncols),
+        headers,
+        rows,
+        ncols,
+    })
+}
+
+/// Raw table view of already-parsed rows (for mapping reuse without re-reading).
+pub(crate) fn raw_from_table(table: &TableData, parsing: &ParsingOptions) -> RawTable {
+    let header = parsing.format.header && !table.columns.is_empty();
+    let headers = header.then(|| table.columns.clone());
+    let offset = if header { 2 } else { 1 };
+    RawTable {
+        columns: table.columns.clone(),
+        headers,
+        rows: table
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| Record {
+                line: index + offset,
+                fields: row.clone(),
+            })
+            .collect(),
+        ncols: table.columns.len(),
+    }
+}
+
+/// Builds the raw [`TableData`] snapshot with no mapped columns.
+pub(crate) fn raw_table_data(raw: &RawTable) -> TableData {
+    TableData::new(
+        raw.columns.clone(),
+        raw.rows
+            .iter()
+            .map(|record| padded_row(&record.fields, raw.ncols))
+            .collect(),
+        None,
+        Vec::new(),
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnKind {
+    Numeric,
+    DateTime,
+    Text,
+}
+
+fn cell_kind(raw: &str, parsing: &ParsingOptions) -> ColumnKind {
+    if raw.is_empty() {
+        return ColumnKind::Text;
+    }
+    let datetime_first = parsing.datetime.epoch.is_some()
+        || parsing
+            .datetime
+            .format
+            .as_deref()
+            .is_some_and(|format| !format.is_empty());
+    if datetime_first && parse_datetime(raw, &parsing.datetime, 0, 0).is_ok() {
+        return ColumnKind::DateTime;
+    }
+    if parse_number_at(raw, parsing.number_locale.as_deref(), 0, 0).is_ok() {
+        return ColumnKind::Numeric;
+    }
+    if parse_datetime(raw, &parsing.datetime, 0, 0).is_ok() {
+        return ColumnKind::DateTime;
+    }
+    ColumnKind::Text
+}
+
+fn column_kinds(raw: &RawTable, parsing: &ParsingOptions) -> Vec<ColumnKind> {
+    (0..raw.ncols)
+        .map(|column| {
+            raw.rows
+                .first()
+                .and_then(|row| row.fields.get(column))
+                .map_or(ColumnKind::Text, |value| cell_kind(value, parsing))
+        })
+        .collect()
+}
+
+/// Validates every cell against the column type inferred from the first row.
+pub(crate) fn validate_raw(
+    raw: &RawTable,
+    parsing: &ParsingOptions,
+) -> Result<ParseSummary, CsvError> {
+    let kinds = column_kinds(raw, parsing);
+    let mut summary = ParseSummary::default();
+    for row in &raw.rows {
+        let error = if row.fields.len() < raw.ncols {
+            Some(row_error(row.line, row.fields.len(), "", "missing column"))
+        } else {
+            let mut first = None;
+            for (column, kind) in kinds.iter().enumerate() {
+                let value = row.fields.get(column).map_or("", String::as_str);
+                let result = match kind {
+                    ColumnKind::Numeric => {
+                        parse_number_at(value, parsing.number_locale.as_deref(), row.line, column)
+                            .map(|_| ())
+                    }
+                    ColumnKind::DateTime => {
+                        parse_datetime(value, &parsing.datetime, row.line, column).map(|_| ())
+                    }
+                    ColumnKind::Text => Ok(()),
+                };
+                if let Err(error) = result {
+                    first = Some(error);
+                    break;
+                }
+            }
+            first
+        };
+        if let Some(error) = error {
+            record_row_error(error, parsing.on_error, &mut summary)?;
+        } else {
+            summary.parsed += 1;
+        }
+    }
+    Ok(summary)
+}
+
+/// Strict automatic mapping: only the two unambiguous cases from the model.
+pub(crate) fn detect_auto_mapping(
+    raw: &RawTable,
+    parsing: &ParsingOptions,
+) -> Option<SeriesMapping> {
+    let kinds = column_kinds(raw, parsing);
+    if raw.ncols == 1 && kinds.first() == Some(&ColumnKind::Numeric) {
+        let mut mapping = SeriesMapping::default();
+        mapping.x.kind = Some(AxisKind::DiscreteIndexed);
+        return Some(mapping);
+    }
+    if raw.ncols == 2 {
+        let time = kinds.iter().position(|kind| *kind == ColumnKind::DateTime);
+        let numeric = kinds.iter().position(|kind| *kind == ColumnKind::Numeric);
+        if let (Some(time), Some(_)) = (time, numeric)
+            && kinds[1 - time] == ColumnKind::Numeric
+        {
+            let mut mapping = SeriesMapping::default();
+            mapping.x.column = Some((time + 1).to_string());
+            mapping.x.kind = Some(AxisKind::ContinuousDateTime);
+            return Some(mapping);
+        }
+    }
+    None
+}
+
+/// Applies a mapping to fresh raw rows (with their original line numbers).
+pub(crate) fn apply_mapping_to_raw(
+    raw: &RawTable,
+    parsing: &ParsingOptions,
+    mapping: &SeriesMapping,
+) -> Result<ProfileParse, CsvError> {
+    let headers = raw.headers.as_deref();
+    let data = &raw.rows;
+    let layout = Layout::resolve(mapping, parsing, headers, raw.ncols, data.first())?;
 
     let mut summary = ParseSummary::default();
     if layout.ohlc.is_some() {
@@ -174,12 +346,12 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
                 .map(|_| Vec::with_capacity(data.len())),
         };
         for record in data {
-            match layout.parse_bar(record, profile) {
+            match layout.parse_bar(record, parsing) {
                 Ok((time, [open, high, low, close], volume)) => {
                     if bars.time.last().is_some_and(|&last| time <= last) {
                         let index = layout.x.unwrap_or(0);
                         let error = row_error(record.line, index, "", "timestamp must increase");
-                        record_row_error(error, profile, &mut summary)?;
+                        record_row_error(error, parsing.on_error, &mut summary)?;
                         continue;
                     }
                     bars.time.push(time);
@@ -192,7 +364,7 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
                     }
                     summary.parsed += 1;
                 }
-                Err(error) => record_row_error(error, profile, &mut summary)?,
+                Err(error) => record_row_error(error, parsing.on_error, &mut summary)?,
             }
         }
         if bars.is_empty() {
@@ -211,9 +383,9 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
                 vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
             ),
             table: TableData::new(
-                table_columns(headers, ncols),
+                raw.columns.clone(),
                 data.iter()
-                    .map(|record| padded_row(&record.fields, ncols))
+                    .map(|record| padded_row(&record.fields, raw.ncols))
                     .collect(),
                 layout.x,
                 series_columns,
@@ -226,7 +398,7 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
     let mut categories = Vec::new();
 
     for record in data {
-        match layout.parse_row(record, profile, summary.parsed, categories.len()) {
+        match layout.parse_row(record, parsing, summary.parsed, categories.len()) {
             Ok((x, values, category)) => {
                 if let Some(category) = category {
                     categories.push(category);
@@ -236,7 +408,7 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
                 }
                 summary.parsed += 1;
             }
-            Err(error) => record_row_error(error, profile, &mut summary)?,
+            Err(error) => record_row_error(error, parsing.on_error, &mut summary)?,
         }
     }
 
@@ -264,13 +436,23 @@ pub fn parse_with_profile(text: &str, profile: &ParsingProfile) -> Result<Profil
     Ok(ProfileParse {
         dataset: Dataset::new(String::new(), series),
         table: TableData::new(
-            table_columns(headers, ncols),
+            raw.columns.clone(),
             data.iter()
-                .map(|record| padded_row(&record.fields, ncols))
+                .map(|record| padded_row(&record.fields, raw.ncols))
                 .collect(),
             layout.x,
             layout.y.iter().map(|column| column.index).collect(),
         ),
         summary,
     })
+}
+
+/// Applies a mapping to an already stored table without re-reading the file.
+pub(crate) fn apply_mapping_to_table(
+    table: &TableData,
+    parsing: &ParsingOptions,
+    mapping: &SeriesMapping,
+) -> Result<ProfileParse, CsvError> {
+    let raw = raw_from_table(table, parsing);
+    apply_mapping_to_raw(&raw, parsing, mapping)
 }

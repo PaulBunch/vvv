@@ -10,6 +10,7 @@ use crate::*;
 #[test]
 fn status_reports_per_axis_modes() -> TestResult {
     let mut state = CoreState::new();
+    state.create_view();
     state.execute("range 1 2")?;
     let output = state.execute("status")?;
     assert!(output.message.contains("view: x manual"));
@@ -22,14 +23,19 @@ fn status_reports_per_axis_modes() -> TestResult {
 fn status_returns_structured_payload() -> TestResult {
     let mut state = CoreState::new();
     let path = fixture("simple.csv");
-    state.execute(&open_command(&path))?;
+    state.execute(&format!("{} x=x y=y", open_command(&path)))?;
     state.execute("vline 1")?;
     let output = state.execute("status")?;
     let Some(Payload::Status(report)) = output.payload else {
         return Err("missing status payload".into());
     };
     assert_eq!(report.points, 3);
-    assert_eq!(report.series, ["values"]);
+    assert_eq!(report.series, ["y"]);
+    assert_eq!(report.datasets.len(), 1);
+    assert_eq!(report.datasets[0].id.get(), 1);
+    assert_eq!(report.datasets[0].name, "simple");
+    assert!(report.datasets[0].displayed);
+    assert_eq!(report.focus, "v:1");
     assert_eq!(report.axis, Some(AxisKind::ContinuousNumeric));
     assert_eq!(report.annotations, 1);
     assert_eq!(report.dataset.as_deref(), Some(path.as_path()));
@@ -92,16 +98,26 @@ fn help_groups_commands_and_aligns_descriptions() -> TestResult {
         .lines()
         .find(|line| line.trim_start().starts_with("zoom <factor>"))
         .ok_or("missing zoom row")?;
-    assert_eq!(range.find("Set the visible"), zoom.find("Zoom one axis"));
+    assert_eq!(
+        range.find("Set a manual visible range"),
+        zoom.find("Zoom one axis")
+    );
 
     let output = state.execute("help zoom")?;
     assert!(
         output
             .message
-            .starts_with("zoom <factor> [axis=<id>]\n  Zoom one axis")
+            .starts_with("zoom <factor> [axis=<id>] [view=<id>]\n  Zoom one axis")
     );
     assert!(output.message.contains("aliases: z"));
     assert!(output.message.contains("category: Viewport & Navigation"));
+    assert!(output.message.contains("selectors:"));
+    assert!(
+        output
+            .message
+            .contains("axis=<bottom|top|left|right|x|y|all>")
+    );
+    assert!(output.message.contains("examples:"));
     Ok(())
 }
 
@@ -165,7 +181,7 @@ fn help_catalog_keeps_options_out_of_the_table() -> TestResult {
         .lines()
         .find(|line| line.trim_start().starts_with("open <path>"))
         .ok_or("missing open row")?;
-    assert!(open_row.contains("Load a local CSV dataset"));
+    assert!(open_row.contains("Open a local CSV dataset"));
     assert!(
         !open_row.contains("datetime-column"),
         "options belong to `help open`, not the catalog: {open_row}"
@@ -457,15 +473,16 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     assert!(
         detail
             .message
-            .starts_with("chart [axes=<selector>] [series=<ref>] [key=value ...]")
+            .starts_with("chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]")
     );
     for key in [
-        "axes=<all|x|left|right|y>",
+        "axes=<bottom|top|left|right|x|y|all>",
         "axis=<bool|auto>",
         "axis-line=<bool|auto>",
         "grid=<bool|auto>",
         "volume=<bool>",
-        "series=<name|n>",
+        "series=<id|name>",
+        "dataset=<id|name>",
         "mark=<line|area|scatter|bars|candles|ohlc-bars>",
         "color=<#rrggbb[,<#rrggbb>]|empty>",
         "line-width=<n>",
@@ -487,10 +504,12 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     }
     assert!(detail.message.contains("aliases: c"));
     assert!(detail.message.contains("category: Chart & Series"));
+    assert!(detail.message.contains("multi-target"));
+    assert!(detail.message.contains("examples:"));
 
     let catalog = state.execute("help")?;
     assert!(catalog.message.contains("\n\nChart & Series\n"));
     assert!(catalog.message.contains("chart [axes=<selector>]"));
-    assert_eq!(CATALOG.len(), 20);
+    assert_eq!(CATALOG.len(), 18);
     Ok(())
 }

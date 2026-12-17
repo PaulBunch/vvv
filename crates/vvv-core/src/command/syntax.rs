@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{AxisKind, Viewport};
+use crate::{AxisKind, DatasetId, DatasetSummary, Viewport};
 
 use super::catalog::CommandSpec;
 
@@ -88,7 +88,11 @@ pub fn parse(line: &str) -> Result<Command, CommandError> {
             if key.is_empty() {
                 return Err(CommandError::parse("empty option name"));
             }
-            options.insert(key.to_ascii_lowercase(), value.to_string());
+            let key = key.to_ascii_lowercase();
+            if options.contains_key(&key) {
+                return Err(CommandError::parse(format!("duplicate option key `{key}`")));
+            }
+            options.insert(key, value.to_string());
         } else {
             positional.push(token.clone());
         }
@@ -195,8 +199,14 @@ pub struct Effects {
 /// Structured status report for the `status` command.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusReport {
-    /// Active dataset path.
+    /// Active dataset path of the focused view.
     pub dataset: Option<PathBuf>,
+    /// Registered datasets with their display state.
+    pub datasets: Vec<DatasetSummary>,
+    /// Compact focus coordinates (`<none>` when no view is focused).
+    pub focus: String,
+    /// Dataset selected in the data-table panel, if any.
+    pub table_dataset: Option<DatasetId>,
     /// Number of points loaded.
     pub points: usize,
     /// Loaded series names in mapping order.
@@ -223,6 +233,7 @@ pub struct HelpReport {
 }
 
 /// Optional structured payload accompanying a command message.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Payload {
     /// Result of `status`.

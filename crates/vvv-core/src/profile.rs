@@ -3,17 +3,15 @@
 
 //! Named parsing-profile data model for raw CSV tables.
 //!
-//! A [`ParsingProfile`] captures every choice needed to reparse a table
-//! identically: field format, datetime handling, column mapping, numeric locale
-//! and the error policy. Profiles are serialized as JSON and are meant to be
-//! applied by the parser without changing the source file.
+//! A [`ParsingProfile`] is a recipe with two independent sections: the
+//! [`ParsingOptions`] that determine how a file becomes a raw dataset table
+//! (and therefore participate in dataset identity), and the [`SeriesMapping`]
+//! that chooses columns and axis kinds for series on a view (and does not).
 //!
 //! Enum tokens reuse the existing textual forms ([`AxisKind::as_str`],
 //! [`Zone::to_token`], [`EpochUnit::as_str`]) so a profile, the `open` command
 //! options and a session all share one vocabulary. Unknown enum tokens are
-//! rejected during deserialization instead of falling back to a default, so a
-//! hand-edited profile fails loudly rather than silently changing the axis or
-//! error mode.
+//! rejected during deserialization instead of falling back to a default.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -33,24 +31,10 @@ pub struct ParsingProfile {
     pub name: String,
     /// Stable profile identifier (a UUID string in saved profiles).
     pub id: String,
-    /// Field-level format options.
-    pub format: FormatOptions,
-    /// Datetime column, template, zone and epoch handling.
-    pub datetime: DateTimeOptions,
-    /// Column used as the horizontal axis.
-    pub x: ColumnRef,
-    /// Columns to plot as Y series.
-    pub y: Vec<String>,
-    /// OHLC columns in open, high, low, close order; empty disables bars.
-    pub ohlc: Vec<String>,
-    /// Volume column for OHLC bars.
-    pub volume: Option<String>,
-    /// Columns to drop before series mapping.
-    pub exclude: Vec<String>,
-    /// BCP-47 locale controlling the decimal separator, or `None` for `.`.
-    pub number_locale: Option<String>,
-    /// What to do with a malformed row.
-    pub on_error: OnError,
+    /// How the file becomes a raw table; part of dataset identity.
+    pub parsing: ParsingOptions,
+    /// How raw columns map to series and axis kinds; not part of identity.
+    pub mapping: SeriesMapping,
 }
 
 impl Default for ParsingProfile {
@@ -59,16 +43,56 @@ impl Default for ParsingProfile {
             schema_version: SCHEMA_VERSION,
             name: String::new(),
             id: String::new(),
-            format: FormatOptions::default(),
-            datetime: DateTimeOptions::default(),
-            x: ColumnRef::default(),
-            y: Vec::new(),
-            ohlc: Vec::new(),
-            volume: None,
-            exclude: Vec::new(),
-            number_locale: None,
-            on_error: OnError::default(),
+            parsing: ParsingOptions::default(),
+            mapping: SeriesMapping::default(),
         }
+    }
+}
+
+/// Options that turn a CSV file into a dataset table.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParsingOptions {
+    /// Field-level format options.
+    pub format: FormatOptions,
+    /// Datetime template, zone and epoch handling.
+    pub datetime: DateTimeOptions,
+    /// BCP-47 locale controlling the decimal separator, or `None` for `.`.
+    pub number_locale: Option<String>,
+    /// What to do with a malformed row.
+    pub on_error: OnError,
+}
+
+/// Series/view mapping choices applied to an already-parsed dataset table.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeriesMapping {
+    /// Column used as the horizontal axis.
+    pub x: ColumnRef,
+    /// Column holding the datetime value (the selected X column); `None` for
+    /// an indexed axis.
+    pub datetime_column: Option<String>,
+    /// Columns to plot as Y series.
+    pub y: Vec<String>,
+    /// OHLC columns in open, high, low, close order; empty disables bars.
+    pub ohlc: Vec<String>,
+    /// Volume column for OHLC bars.
+    pub volume: Option<String>,
+    /// Columns to drop before series mapping.
+    pub exclude: Vec<String>,
+}
+
+impl SeriesMapping {
+    /// Whether no mapping choice was made (so automatic mapping may apply).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.x.column.is_none()
+            && self.x.kind.is_none()
+            && self.datetime_column.is_none()
+            && self.y.is_empty()
+            && self.ohlc.is_empty()
+            && self.volume.is_none()
+            && self.exclude.is_empty()
     }
 }
 
@@ -103,12 +127,10 @@ impl Default for FormatOptions {
     }
 }
 
-/// Datetime handling for the horizontal axis.
+/// Datetime handling for parsing timestamp cells.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DateTimeOptions {
-    /// Column holding the datetime value; `None` for an indexed axis.
-    pub column: Option<String>,
     /// Explicit format template; parsing is implemented in `datetime`.
     pub format: Option<String>,
     /// Time zone applied when the value carries no offset.
@@ -204,29 +226,33 @@ mod tests {
             schema_version: SCHEMA_VERSION,
             name: "btc-daily".to_string(),
             id: "d7f2b1c0".to_string(),
-            format: FormatOptions {
-                delimiter: Some(";".to_string()),
-                quote: Some('\''),
-                comment: Some('!'),
-                trim: false,
-                header: true,
+            parsing: ParsingOptions {
+                format: FormatOptions {
+                    delimiter: Some(";".to_string()),
+                    quote: Some('\''),
+                    comment: Some('!'),
+                    trim: false,
+                    header: true,
+                },
+                datetime: DateTimeOptions {
+                    format: Some("%Y-%m-%d %H:%M:%S".to_string()),
+                    zone: Zone::Offset(10_800),
+                    epoch: Some(EpochUnit::Millis),
+                },
+                number_locale: Some("ru-RU".to_string()),
+                on_error: OnError::Ignore,
             },
-            datetime: DateTimeOptions {
-                column: Some("date".to_string()),
-                format: Some("%Y-%m-%d %H:%M:%S".to_string()),
-                zone: Zone::Offset(10_800),
-                epoch: Some(EpochUnit::Millis),
+            mapping: SeriesMapping {
+                x: ColumnRef {
+                    column: Some("date".to_string()),
+                    kind: Some(AxisKind::ContinuousDateTime),
+                },
+                datetime_column: Some("date".to_string()),
+                y: vec!["open".to_string(), "close".to_string()],
+                ohlc: Vec::new(),
+                volume: None,
+                exclude: vec!["unused".to_string()],
             },
-            x: ColumnRef {
-                column: Some("date".to_string()),
-                kind: Some(AxisKind::ContinuousDateTime),
-            },
-            y: vec!["open".to_string(), "close".to_string()],
-            ohlc: Vec::new(),
-            volume: None,
-            exclude: vec!["unused".to_string()],
-            number_locale: Some("ru-RU".to_string()),
-            on_error: OnError::Ignore,
         }
     }
 
@@ -243,15 +269,16 @@ mod tests {
     fn default_profile_round_trips() -> TestResult {
         let profile = ParsingProfile::default();
         assert_eq!(profile.schema_version, SCHEMA_VERSION);
-        assert_eq!(profile.format.delimiter, None);
-        assert_eq!(profile.format.quote, Some('"'));
-        assert_eq!(profile.format.comment, Some('#'));
-        assert!(profile.format.trim);
-        assert!(profile.format.header);
-        assert_eq!(profile.datetime.zone, Zone::Utc);
-        assert_eq!(profile.on_error, OnError::Abort);
-        assert!(profile.ohlc.is_empty());
-        assert_eq!(profile.volume, None);
+        assert_eq!(profile.parsing.format.delimiter, None);
+        assert_eq!(profile.parsing.format.quote, Some('"'));
+        assert_eq!(profile.parsing.format.comment, Some('#'));
+        assert!(profile.parsing.format.trim);
+        assert!(profile.parsing.format.header);
+        assert_eq!(profile.parsing.datetime.zone, Zone::Utc);
+        assert_eq!(profile.parsing.on_error, OnError::Abort);
+        assert!(profile.mapping.ohlc.is_empty());
+        assert_eq!(profile.mapping.volume, None);
+        assert!(profile.mapping.is_empty());
 
         let json = serde_json::to_string(&profile)?;
         let parsed: ParsingProfile = serde_json::from_str(&json)?;
@@ -262,13 +289,16 @@ mod tests {
     #[test]
     fn ohlc_and_volume_round_trip() -> TestResult {
         let profile = ParsingProfile {
-            ohlc: vec![
-                "open".to_string(),
-                "high".to_string(),
-                "low".to_string(),
-                "close".to_string(),
-            ],
-            volume: Some("volume".to_string()),
+            mapping: SeriesMapping {
+                ohlc: vec![
+                    "open".to_string(),
+                    "high".to_string(),
+                    "low".to_string(),
+                    "close".to_string(),
+                ],
+                volume: Some("volume".to_string()),
+                ..SeriesMapping::default()
+            },
             ..ParsingProfile::default()
         };
         let json = serde_json::to_string(&profile)?;
@@ -283,8 +313,8 @@ mod tests {
         let parsed: ParsingProfile = serde_json::from_str(r#"{"name":"inline"}"#)?;
         assert_eq!(parsed.name, "inline");
         assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-        assert_eq!(parsed.on_error, OnError::Abort);
-        assert_eq!(parsed.datetime.zone, Zone::Utc);
+        assert_eq!(parsed.parsing.on_error, OnError::Abort);
+        assert_eq!(parsed.parsing.datetime.zone, Zone::Utc);
         Ok(())
     }
 
