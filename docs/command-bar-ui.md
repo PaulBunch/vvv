@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Stage 1 design for the modal command prompt inside `vvv-ui`.  
 This document defines presentation, interaction, and layout behaviour only.  
-Parsing, catalog, execution, and structured outcomes remain the responsibility of `vvv-core` (see [commands.md](commands.md)).
+Parsing, catalog metadata (`CommandSpec`), execution, and structured outcomes remain the responsibility of `vvv-core` (see [commands.md](commands.md)).
 
 ## 1. Goals & Constraints
 
@@ -129,17 +129,17 @@ When the command token is complete, Level-1 may optionally begin showing argumen
 - Layout: `12 px` padding on all sides, `20 px` line height. All text uses the same `13 px` monospace as the command line and Level-1; all Level-2 lines use one `card.text` color, and only the unavailable reason uses `card.danger`. Summary, args and aliases wrap inside the card at the `20 px` line rhythm, with no extra gap between blocks.
 - Height: the card reserves seven lines (`164 px` including padding) and scrolls vertically only when the wrapped text needs an eighth line; normal catalog entries never reach the cap.
 - Surface: the calmer light `bg.card` with one `card.text` color for every line; the unavailable reason uses `card.danger`. The card draws one top `separator` and, only when the window is wider than the card, one right `separator`; no full frame, no bottom or left line.
-- Content (single command only, in order):
-  - Catalog description: the first line of the command summary, without a command-name or category header. Option details stay in `help <command>` (and later the dedicated `HelpReport` view), so a long option summary never grows the card past its line reserve.
+- Content (single command only, in order), generated from the highlighted `CommandSpec` metadata:
+  - Catalog description: the first line of the command summary, without a command-name or category header. Option, positional and selector details stay in `help <command>` (and later the dedicated `HelpReport` view), so a long option summary never grows the card past its line reserve; `help` renders its detail from the same `CommandSpec` fields.
   - `Args:` with the signature minus the command name, including options inline (e.g. `Args: <x> [label=<text>]`); omitted when the command takes no arguments.
   - `Aliases:` when the command has any.
-  - `Unavailable:` with a short reason (e.g. “No dataset loaded”, “No annotations to clear”) when the command cannot succeed now.
+  - `Unavailable:` with the short reason from `CommandSpec::unavailable_reason(&CoreState)` (for example `No annotations to clear` for `clear-annotations`, `No active profile` for `profile-save`) when the command cannot succeed now.
 - Visually distinct from the Level-1 grid by the light `bg.card` surface, not by a full outline or a different type scale.
 - Disappears when no command is matched or highlighted, and when the user edits the text after a Tab cycle unless the new text is an exact command/alias.
 
 ## 6. Command Availability
 
-- The catalog may mark a command as temporarily unavailable given `CoreState` (no open dataset, empty annotation list, etc.).
+- Availability is declared in `CommandSpec` (`Availability::Always`, `NeedsAnnotations`, `NeedsProfile`) and exposed as `CommandSpec::unavailable_reason(&CoreState)`; the UI does not keep a second availability table. For example, `clear-annotations` is unavailable with `No annotations to clear` when the focused view has no annotations, and `profile-save` is unavailable with `No active profile` before an `open` has set a profile.
 - Unavailable commands:
   - Stay visible in Level-1 in `text.disabled`; when selected, the inverted plate uses `text.muted` instead of `text.primary`.
   - Can still be selected and typed.
@@ -185,8 +185,8 @@ Chart navigation bindings (`+`, `-`, `0`, arrows, mouse, etc.) are inactive or l
 - Command bar state (input buffer without `:`, optional selected candidate index, history, active flag, and the Level-2 visibility flag) lives in the UI layer (`CommandPrompt`), and the leading `:` is rendered inside the input field/line area without being part of the editable command string or removable via `Backspace`.
 - `CommandPrompt::selected_index` returns `None` until the user navigates the list; `CommandPrompt::highlighted` can still resolve an exact typed name/alias for the Level-2 card without selecting a row.
 - `CommandPrompt::highlighted` returns a command only when the Level-2 card is allowed: a `Tab`/`Shift+Tab` cycle is active, or the typed verb exactly matches a name/alias. Plain text edits reset the cycle flag; an exact match still opens the card.
-- Filtering and candidate ranking use the static/queryable catalog exposed by `vvv-core` (`CommandSpec` list).
-- On `Enter`, the UI passes the raw line to `CoreState::execute` (or the shared command engine) and displays the returned human-readable message in the status bar.
+- Filtering and candidate ranking use the static/queryable catalog exposed by `vvv-core` (`CommandSpec` list); Level-2 uses `CommandSpec` summary, syntax, aliases and `unavailable_reason(&CoreState)`, and `help` renders its detail from the same metadata.
+- On `Enter`, the UI passes the raw line to `CoreState::execute_sequence` / `CoreState::execute` (the shared command engine) and displays the returned human-readable message in the status bar. Opening the prompt changes only transient keyboard focus, not the structural focus path; commands without selectors run against the existing focus path.
 - Popups are pure view; they must not own domain state.
 - Keep the bottom panel height stable between idle and active modes to avoid any residual layout jump.
 - Right-side status content is derived from `CoreState` / viewport (ranges, point counts, etc.) and must be cheap to update.

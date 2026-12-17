@@ -37,7 +37,7 @@ Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.m
 | **Session panel**          | Stage 4 **UI panel** and central primary visualization container; hosts the split layout of tab groups; one by default. A specialization of UI panel, not a separate kind of object. | Draft in [session-model.ru.md](session-model.ru.md) | A chart pane or a UI panel in general. |
 | **Tab group**              | A leaf container inside a session panel's split layout: a strip of tabs plus one active tab. Tab groups are siblings and are not nested inside each other; groups are arranged horizontally/vertically as a split layout; one group by default. | Stage 4 layout | A chart pane, a nested tab group, or a standalone object. |
 | **Tab**                    | Selectable tab inside one tab group; shows exactly one View. A future multi-view tab (view layout inside a tab) is reserved, not in the current model. | Draft in [session-model.ru.md](session-model.ru.md) | A view or a chart pane. |
-| **Session**                | Saved application state: theme, settings, layout, datasets, views, annotations.                             | `vvv_core::session` (early form)  | A dataset or a view.                    |
+| **Session**                | Saved application state: theme, settings, layout, datasets, views, annotations.                             | Stage 4 draft (no current module) | A dataset or a view.                    |
 | **Renderer**               | The unit that owns a backend and its engine views. Currently one per window; 2.12 moves to one per view.    | `vvv_chart::ChartRenderer`        | A view or an engine.                    |
 | **Backend**                | The drawing backend: `wgpu` or the `tiny-skia` CPU fallback.                                                | `Backend`                         | An engine.                              |
 
@@ -258,21 +258,20 @@ This is why task **3.6** studies convergence. Until then:
 
 Command names are lowercase; model types are capitalized in prose. Keep the mapping explicit when writing docs, help text or issues.
 
-| Command                       | What it manages                                         | Model term                | Notes                                            |
-| :---------------------------- | :------------------------------------------------------ | :------------------------ | :----------------------------------------------- |
-| `open`                        | Load a source table into a dataset                      | dataset                   | Not a view.                                      |
-| `save`, `load-session`        | Save/restore the session                                | session                   | Not a dataset file.                              |
-| `range`, `zoom`, `pan`, `fit` | Axis ranges and fitting                                 | axis range, `ViewState`   | Apply to the target axis.                        |
-| `range-mode`                  | Per-axis automatic/manual range mode | axis range mode   | To be removed before 0.1.0: `fit` returns to auto/refit, `pin` freezes the current manual range. |
-| `layout` (2.12)               | Layout of views via explicit sides (`split=left\|right\|top\|bottom`, default `right`); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
-| `chart`                       | Presentation of the active chart surface (both engines) | presentation, chart style | The lowercase command is not the `Chart` engine. |
-| `chart volume=pane`           | Volume placement inside an OHLC view                    | chart pane                | Not a view.                                      |
-| `table`                       | The data-table UI panel                                 | UI panel                  | Not a chart pane.                                |
-| `vline`, `hline`, `zone`      | Logical annotations                                     | annotation                | Anchored to the domain, not pixels.              |
-| `status`                      | A state report                                          | status                    | Its `view:` line is the per-axis `ViewState`.    |
-| `profile-save`, `profile-list`, `profile-delete` | Parsing profiles                     | parsing profile           | Not a dataset.                                   |
-| `help`, `quit`                | Control                                                 | —                         | —                                                |
+| Command         | What it manages                                               | Model term                   | Notes                                                                               |
+| :-------------- | :------------------------------------------------------------ | :--------------------------- | :---------------------------------------------------------------------------------- |
+| `open`          | Load a source table into a dataset                            | dataset                      | Not a view. Dataset-only when mapping is ambiguous; explicit mapping or a documented unambiguous case creates/replaces a view. |
+| `range`, `zoom`, `pan`, `fit`, `pin` | Axis ranges, fitting and manual pinning  | axis range, `ViewState`      | Apply to the target axis; `fit` refits and returns to automatic, `pin` freezes the urrent visible range as manual. |
+| `layout` (2.12) | Layout of views via explicit sides (`split=left\|right\|top\|bottom`, default `right`); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
+| `chart`         | Presentation of the target view and its series (both engines) | presentation, chart style    | The lowercase command is not the `Chart` engine.                                    |
+| `chart volume=<bool>` | Volume overlay visibility inside an OHLC view           | chart style (volume overlay) | Boolean overlay only; a separate volume pane is 2.12, not a chart pane.             |
+| `table`         | Dataset-addressed data-table UI panel and its state           | UI panel, dataset table      | `table dataset=<id\|name>` selects the dataset; not a chart pane or graphical view. |
+| `vline`, `hline`, `zone`, `clear-annotations` | Logical annotations             | annotation                   | Anchored to the domain, not pixels.                                                 |
+| `status`        | A state report                                                | status                       | Reports datasets, focus coordinates and the per-axis `ViewState`.                   |
+| `profile-save`, `profile-list`, `profile-delete` | Parsing profiles             | parsing profile              | Not a dataset.                                                                      |
+| `help`, `quit`  | Control                                                       | —                            | —                                                                                   |
 
+Sessions are Stage 4 work (task 4.13); there are no session commands in the current catalog. There is no separate axis-mode command: `fit` returns axes to automatic and refits, while `pin` freezes the current visible range as manual.
 
 ## 11. Naming rules for docs, commits, issues and agents
 

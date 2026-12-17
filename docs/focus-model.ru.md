@@ -1,6 +1,6 @@
 # Модель фокуса и интерактивных целей
 
-Статус: **утверждено** в задаче 2.10 «Focus model and interaction targets approval» (2026-12-15). Опирается на исследование Helix (2.8, [helix-research.ru.md](helix-research.ru.md)), утверждённую иерархию и словарь (2.9, [terminology.md](terminology.md), [terminology.ru.md](terminology.ru.md), [session-model.ru.md](session-model.ru.md)) и исследование Zed ([zed-research.ru.md](zed-research.ru.md), ниже только смысловые выводы). Код не менялся; синтаксис селекторов и команд остаётся задачей 2.11.
+Статус: **утверждено** в задаче 2.10 «Focus model and interaction targets approval» (2026-12-15). Опирается на исследование Helix (2.8, [helix-research.ru.md](helix-research.ru.md)), утверждённую иерархию и словарь (2.9, [terminology.md](terminology.md), [terminology.ru.md](terminology.ru.md), [session-model.ru.md](session-model.ru.md)) и исследование Zed ([zed-research.ru.md](zed-research.ru.md), ниже только смысловые выводы). Синтаксис селекторов и команд утверждён в [commands-model.ru.md](commands-model.ru.md).
 
 ## Базис
 
@@ -99,6 +99,8 @@
 - Ориентация/размеры split layout и поведение групп: остаются в 2.9/Stage 4; фокус лишь определяет активную ветвь и fallback по закрытию.
 
 ## Остающиеся открытые вопросы
+
+Вопросы по синтаксису селекторов, `open`/replace и обязательным селекторам закрыты утверждённой моделью [commands-model.ru.md](commands-model.ru.md) и реализованы.
 
 - Точный формат значения `view=<id>` и остальных селекторов (`panel=`, `group=`, `pane=`) — в задаче 2.11; id — простое целое число, стабильное в течение сессии; другие ключи адресации вкладки/view не вводятся.
 - Формат числовых id session panel и tab group в Stage 4; какие словесные имена (если появятся) будут их псевдонимами; окончательно — при реализации 4.15.

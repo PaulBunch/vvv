@@ -62,7 +62,7 @@ Research notes and atomic task checklists live inside `docs/`; start with the do
 
 ## Status
 
-Stage 1 is complete; Stage 2 (data and verification) is next — see [ROADMAP.md](ROADMAP.md). The current prototype provides a single binary with a headless command CLI and an `egui` GUI, local CSV loading with explicit numeric, date/time and categorical axes, line rendering with pan/zoom, navigation and large-series decimation, typed logical annotations, session save/restore, and an in-GUI `:` command bar backed by the same command catalog as the CLI.
+Stage 1 is complete; Stage 2 (data and verification) is in progress for the 0.1.0 scope — see [ROADMAP.md](ROADMAP.md). The current prototype provides a single binary with a headless command CLI and an `egui` GUI, local CSV loading with explicit numeric, date/time and categorical axes, mapping profiles and a session dataset registry, line and OHLC rendering with pan/zoom, navigation and large-series decimation, typed logical annotations, a dataset table, focus and command addressing with flat selectors, and an in-GUI `:` command bar backed by the same command catalog as the CLI.
 
 ## Acknowledgments
 

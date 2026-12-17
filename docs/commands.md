@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # vvv — Command Surface Specification
 
-Unified text command grammar, Stage 1 command catalog, and interactive completion/hint behavior shared across the terminal CLI (`vvv-app`), the in-GUI command prompt (`vvv-ui`), and future MCP tools.
+Unified text command grammar, current command catalog, and interactive completion/hint behavior shared across the terminal CLI (`vvv-app`), the in-GUI command prompt (`vvv-ui`), and future MCP tools. The approved addressing model and rationale live in [commands-model.ru.md](commands-model.ru.md) (RU); this file is the English specification of the current surface.
 
 ## 1. Execution Model
 
@@ -17,13 +17,13 @@ In-GUI Prompt (`:`) ────────────────────
 MCP Adapter (Stage 5) ──────────────────┘
 ```
 
-- **Single source of truth:** `vvv-core` owns the command AST, parser, metadata registry (names, aliases, signatures, descriptions), and execution against `CoreState`. Neither `vvv-app` nor `vvv-ui` implements separate business logic.
-- **Structured registry for UI & CLI:** `vvv-core` exposes a static/queryable catalog of `CommandSpec` entries (`name`, `aliases`, `syntax`, `summary`, `category`). `vvv-ui` uses this catalog to render live completion popups, and `vvv-app` uses it to render `help` output.
+- **Single source of truth:** `vvv-core` owns the command AST, parser, `CommandSpec` catalog, and execution against `CoreState`. Neither `vvv-app` nor `vvv-ui` implements separate business logic.
+- **Structured metadata for UI, CLI and MCP:** every command is one `CommandSpec` entry with `name`, `aliases`, `syntax`, `summary`, `category`, `positionals`, `options`, `selectors`, `target` class (`Global`, `Targeted`, `DataAndView`), `availability`, and `examples`. `help`, catalog completion, the Level-2 detail card, availability hints, and future MCP schemas read this metadata instead of a second catalog.
 - **Structured outcomes:** executing a command returns `Result<CommandOutput, CommandError>` containing:
-  - human-readable status message (shown in the UI status line or printed to `stdout`),
-  - optional structured payload (e.g., `status` / `help` data),
-  - state-change hints (e.g., viewport dirty, annotations dirty, quit requested).
-- **Script / batch execution:** `vvv-core` supports executing multi-line text (`execute_script`), skipping blank lines and lines starting with `#`. Feeding a command script (`.vvv`, one command per line) or pipe into `vvv` via `stdin` runs the exact same commands deterministically. A `--stdin` input is a command script, not a saved session; sessions are loaded with `load-session`.
+  - a human-readable status message (shown in the UI status line or printed to `stdout`),
+  - an optional structured payload (`status` / `help` data),
+  - state-change hints (viewport dirty, annotations dirty, quit requested).
+- **Script and batch execution:** `CoreState::execute_script` runs multi-line text, one command per line, skipping blank lines and lines starting with `#`, and stops at the first error. `CoreState::execute_sequence` splits an interactive line on `;` outside double quotes and runs the commands in order (used by the in-GUI command bar); errors do not stop the sequence, while `quit` does. Feeding a command script (`.vvv`, one command per line) or pipe into `vvv` via `stdin` runs the same commands deterministically. A `--stdin` input is a command script, not a session file; session files are Stage 4 work (task 4.13).
 
 ## 2. Syntax & Lexical Rules
 
@@ -31,11 +31,12 @@ MCP Adapter (Stage 5) ──────────────────┘
    ```text
    <command> [positional_arg ...] [key=value ...]
    ```
-2. **Case sensitivity:** command names, aliases, and option keys are ASCII case-insensitive (`OPEN` and `open` are equivalent; canonical names are lowercase). File paths and string labels preserve case.
-3. **Quoting:** arguments containing whitespace may be wrapped in double quotes (`open "data/my series.csv"` or `vline 1700000000 label="Entry zone"`).
-4. **Comments & whitespace:** leading/trailing whitespace is trimmed; empty lines and `# ...` comments are ignored.
+2. **Case sensitivity:** command names, aliases, option keys, enum values, axis identifiers and boolean synonyms are matched ASCII case-insensitively (`OPEN` and `open` are equivalent; canonical names and keys are lowercase). File paths, string labels, dataset display names and series display names preserve case and match exactly unless a command documents otherwise.
+3. **Quoting:** arguments containing whitespace may be wrapped in double quotes (`open "data/my series.csv"` or `vline 1700000000 label="Entry zone"`). `;` inside quotes is literal.
+4. **Comments & whitespace:** leading/trailing whitespace is trimmed; blank lines and `# ...` lines are skipped by scripts. On an interactive line (in-GUI command bar), `;` outside quotes separates independent commands; CLI scripts use one command per line. There is no shell expansion, `%{...}` substitution, or focus interpolation.
 5. **Logical coordinates:** all axis ranges, pan deltas, and annotation positions use **domain coordinates** (numeric X/Y values or ISO-8601 / Unix timestamps), never screen pixels.
-6. **Errors:** parse and validation errors never panic; they return a descriptive `CommandError` with the expected syntax.
+6. **Errors:** parse and validation errors never panic; they return a descriptive `CommandError`. A repeated option key is a parse error (`duplicate option key`), not last-value-wins. Unknown commands and options are ordinary errors; names that are not in the catalog have no compatibility aliases or special hints. Empty list items are rejected. Documented empty values (`color=`, `stack=`, `search=`, `hide=`) reset that setting as described below.
+7. **Atomic validation:** commands validate arguments, selectors, targets, values and mark/key compatibility before changing any state; a rejected command changes nothing.
 
 ### Command design principles
 
@@ -47,216 +48,290 @@ MCP Adapter (Stage 5) ──────────────────┘
 
 **Positionals are a deliberate exception** for:
 
-- file paths: `open <path>`, `save [path]`, `load-session <path>`;
+- file paths: `open <path>`;
 - domain coordinates and numeric operands: `range <min> <max>`, `zoom <factor>`, `pan <dx> [dy]`, `vline <x>`, `hline <y>`, `zone <x1> <x2>`;
-- a single name or identifier: `profile-save <name>`, `help [command]`.
+- a single name or identifier: `profile-save <name>`, `profile-delete <name>`, `help [command]`.
 
-**Positionals are not allowed** for flags and behaviour settings (`numbers`, `pad`, `label`, `delimiter`, `on-error`, ...): those are always `key=value`. Do not introduce subcommand-style options (`table numbers`) when `key=value` covers them.
+**Positionals are not allowed** for flags and behaviour settings (`numbers`, `pad`, `label`, `delimiter`, `on-error`, `mark`, `visible`, ...): those are always `key=value`. Do not introduce subcommand-style options (`table numbers`) when `key=value` covers them.
 
-**Booleans and lists.** Booleans accept `true`/`false` plus the synonyms `open` already uses (`1`/`0`, `yes`/`no`); lists such as column names stay comma-separated inside one value (`y=open,high,low`).
+**Booleans and lists.** Booleans accept `true`/`false` plus `1`/`0`, `yes`/`no`. Lists stay comma-separated inside one value (`y=open,high,low`, `axes=x,right`, `series=1,2`). An empty list value or empty item is rejected, except for keys that document an empty value by meaning (`color=`, `stack=`, `search=`, `hide=`).
 
-**Multi-target.** Selectors that accept a comma-separated list (`axes=` and `series=` today; future selectors such as `view=`, `group=` and `panel=` follow the same rule) apply the same `key=value` options to every listed target. `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`:
+**Multi-target.** Selectors that accept a comma-separated list (`axes=` and `series=` today; future list-valued selectors follow the same rule) apply the same `key=value` options to every listed target. `chart axes=x,right axis-line=true` draws the X and right axis lines but leaves the left untouched, and `chart series=1,2 mark=bars visible=false` changes both series. This is the same comma-list rule as `open y=2,3,4` and `table hide=a,b`:
 
 - every listed target receives the same values; different values for different targets require separate commands (`chart series=1 mark=bars; chart series=2 mark=line`), not separate blocks in one line;
 - a list has no `all` shorthand beyond a selector's own documented values (for example, `axes=all` is an axis selector token, not a list wildcard);
-- an unknown, out-of-range or empty list item rejects the whole command before any state changes.
+- an unknown, out-of-range or empty list item rejects the whole command before any state changes;
+- duplicate targets collapse to their first occurrence and are not applied twice.
 
 **Anti-patterns.** `-l`/`--label`/positional labels for annotations; mixing flag and `key=value` styles in one command; different grammar for GUI and headless.
 
-**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts, sessions and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted on Stage 1: they would make `key=value` lines ambiguous and create debt for scripts and session files. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 3, task 3.3), not by alternative grammar.
+**Annotation labels.** `label=<text>` (e.g. `vline 42 label=Breakout`, `vline 42 label="Entry zone"`) is the one canonical way to set annotation text, shared by the CLI, the in-GUI command bar, scripts and MCP. A positional label, space-separated `label text`, and short aliases such as `-l`/`--label` are intentionally **not** accepted: they would make `key=value` lines ambiguous. Typing options is accelerated in the GUI by argument/option hints after a space ([ROADMAP](../ROADMAP.md), Stage 3, task 3.3), not by alternative grammar.
+
+### Addressing and selectors
+
+The session focus path lives in `CoreState` (in 0.1.0 it collapses to the active view plus the active chart pane when the view is OHLC). Commands without a selector target the **focused view** and its derived defaults; explicit selectors target the named object without moving focus.
+
+| Selector   | Arity          | Meaning                                                                                                                                                                                                            |
+| :--------- | :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view=`    | one numeric id | Target an existing view by its stable session-scoped `View id`; when omitted, use the focused view. `view=` never moves focus; an unknown or malformed id is an error with no fallback. Global commands reject it. |
+| `pane=`    | reserved       | Chart pane selector inside an OHLC view. No current command has pane-level operations, so every current command rejects `pane=`; secondary panes and pane-addressed commands arrive with 2.12.                     |
+| `axis=`    | exactly one id | One concrete side (`bottom`, `top`, `left`, `right`) or a group (`x`, `y`, `all`) that resolves to exactly one existing axis. A comma list is rejected.                                                            |
+| `axes=`    | comma list     | One or more concrete sides or groups; `x` = `bottom` + `top`, `y` = `left` + `right`, `all` = every existing axis. Duplicates collapse to the first occurrence. `axis=` and `axes=` are mutually exclusive.        |
+| `series=`  | comma list     | One or more references to series present on the target view: a view-scoped `Series id` (whole number) or exact display name. Requires a graphical view. Duplicates collapse; ambiguous names or out-of-range ids reject the command. With `dataset=`, every referenced series must belong to that dataset. |
+| `dataset=` | one ref        | A `Dataset id` or unique display name. `chart` resolves it among datasets participating in the target view; `table` resolves it among all session datasets.                                                        |
+
+Axis naming is symmetric: concrete sides are `bottom`, `top`, `left`, `right`; groups are `x` (`bottom` + `top`), `y` (`left` + `right`), and `all`. There are at most four axes per view/chart pane, one per side; numbered side axes (`left2`, `right2`, `top2`, `bottom2`) do not exist. The current views have one horizontal axis on the bottom side, so `bottom` and `x` address the same axis, `top` has no axis and is rejected, and `left` targets the generic view's left value axis only. `axis=y` resolves to the single right axis on OHLC views; on a generic view `y` matches two axes and is rejected — use a concrete side or `axes=`. `axis=all` never resolves to one axis and is rejected by single-axis commands; use `axes=`. On OHLC the left value axis is unavailable and targeting it returns a descriptive error (`the left value axis is not available on OHLC datasets; ...`).
+
+**Global vs targeted commands.**
+
+- Global commands: `profile-save`, `profile-list`, `profile-delete`, `status`, `table`, `help`, `quit`. They have no view target and reject view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`, `group=`, `panel=`); `dataset=` is accepted only by `table` (dataset-addressed) and rejected by the other global commands.
+- `open` is a data-and-view command: it registers a dataset and places a result in a view or in the dataset table (§3).
+- Targeted commands: `range`, `zoom`, `pan`, `fit`, `pin`, `vline`, `hline`, `zone`, `clear-annotations`, `chart`. Without a selector they target the focused view; `view=` addresses another view without moving focus.
+- A command rejects any selector it cannot apply; an unsupported selector is an error, never a silent no-op. `group=` and `panel=` are reserved for Stage 4 and are rejected now.
 
 ### Column references
 
-Several options take a column: `open` uses this rule for `x`, `y`, `exclude`, and `datetime-column`, and `table hide=` uses it for every item. One rule applies everywhere:
+Several options take a column: `open` uses this rule for `x`, `y`, `ohlc`, `volume`, `exclude`, and `datetime-column`; `table hide=` uses it for every item. One rule applies everywhere:
 
 - An exact column name that matches exactly one column wins. A name shared by two or more columns is ambiguous and rejected; use the column number instead.
 - Otherwise a whole number is a **1-based** column number (`1` is the first column).
 - `#` has no special meaning, so a column literally named `#1` is selected by `hide=#1`.
 
-Numeric references are 1-based in every command. This replaces the earlier 0-based `open x=<n>` / `y=<n>` behaviour and the temporary `table hide=#n` form.
+Numeric references are 1-based in every command.
 
 ## 3. Command Catalog
 
-The catalog covers the minimal prototype scenario (loading a series, navigating the viewport, managing logical annotations, inspecting state, saving/restoring markup), Stage 2 parsing profiles, and chart/series presentation.
+The catalog currently has 18 active commands grouped into five categories. Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands with options or selectors have detail blocks below the table.
 
-Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands that take named options have an **Options** block below the table with one row per `key=value`: allowed values, default, and meaning, plus short examples. `help` prints the one-sentence description; `help <command>` also prints the option summary, aliases, and category. The `vvv-core` catalog and this section are kept in sync.
+`help` lists the catalog grouped by category with aligned syntax and descriptions; `help <command>` renders the detail from `CommandSpec` metadata: syntax, summary, positionals, options, selectors, examples, aliases and category. The `vvv-core` catalog and this section are kept in sync.
+
+Reserved but **not active** names: `layout` (view/tab-group layout, 2.12/4.15), `series-add` (2.12/3.11), `counts` (3.13), `screenshot` (3.17), `cursor` (2.13), `reset` (4.14). The name `views` is not introduced. These names are absent from the catalog and return an ordinary unknown-command error.
+
+### Datasets, series and ids
+
+- **Dataset registry.** Every opened dataset is registered in `CoreState` with a session-scoped `Dataset id` (`1`, `2`, ...), path, content fingerprint, parsing profile, parsed dataset and table. `Dataset id` is never reused after a dataset leaves the registry; gaps are allowed. The display name is the file stem and may repeat; `dataset=` accepts a `Dataset id` or an exact unique display name.
+- **Dataset identity.** Identity is `path + fingerprint + parsing options`. Reopening the same file with the same parsing options reuses the registered dataset and its `Dataset id`; opening it with different parsing options creates a new dataset with a new `Dataset id`. Mapping options (`x=`, `y=`, `ohlc=`, ...) are not part of dataset identity: applying another mapping reuses the dataset id and updates the view series and parsed/table projection.
+- **View series list.** Each graphical view holds a minimal series list; every series gets a view-scoped `Series id` (`1`, `2`, ...). `Series id` is stable while the series remains on that view and is reused after the view is replaced or a series leaves. A view's display names are separate and may repeat; `series=` accepts a `Series id` or an exact unique display name among the view's series.
+- **Dataset table.** The table panel is bound to a dataset, not to the focused graphical view. It shows the last opened dataset by default; `table dataset=<ref>` selects another session dataset explicitly.
 
 ### Data & Session
 
-| Command          | Alias | Syntax                        | Description                                                 |
-| :--------------- | :---- | :---------------------------- | :---------------------------------------------------------- |
-| `open`           | `o`   | `open <path> [key=value ...]` | Load a local CSV dataset and reset the viewport.            |
-| `save`           | `w`   | `save [path]`                 | Save annotations and session state next to the dataset.     |
-| `load-session`   | —     | `load-session <path>`         | Restore annotations and viewport state from a session file. |
-| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.               |
-| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                |
-| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                             |
+| Command          | Alias | Syntax                        | Description                                                                     |
+| :--------------- | :---- | :---------------------------- | :------------------------------------------------------------------------------ |
+| `open`           | `o`   | `open <path> [key=value ...]` | Open a local CSV dataset; visualize only when unambiguous or explicitly mapped. |
+| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.                                   |
+| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                                    |
+| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                                                 |
 
-**Options — `open`**
+**`open` modes**
 
-`open` accepts the parsing-profile fields as inline options, or one saved profile. `profile=<name>` cannot be combined with inline options. A bare `open <path>` auto-detects the delimiter and header; when any inline option is present, parsing starts from the defaults in the table below.
+`open` never guesses an ambiguous visualization. It has three modes:
 
-| Option            | Values                                             | Default                | Meaning                                                |
-| :---------------- | :------------------------------------------------- | :--------------------- | :----------------------------------------------------- |
-| `profile`         | saved profile name                                 | —                      | Apply a stored profile; exclusive with inline options. |
-| `delimiter`       | one character, `\t` (tab), or `space`              | auto-detect            | Field separator; `space` splits on whitespace.         |
-| `comment`         | one character; empty disables comments             | `#`                    | Lines starting with this character are skipped.        |
-| `trim`            | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`                 | Trim surrounding whitespace from every field.          |
-| `header`          | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`                 | Treat the first row as column names.                   |
-| `datetime-column` | column reference                                   | auto                   | Column parsed as the datetime X axis.                  |
-| `datetime-format` | datetime template                                  | auto (ISO-8601)        | Explicit timestamp template for `datetime-column`.     |
-| `zone`            | `UTC`/`Z`, `+HH`, `+HHMM`, `+HH:MM`, `-HH[:MM]`    | `UTC`                  | Zone applied when a timestamp carries no offset.       |
-| `epoch`           | `seconds`/`s`, `millis`/`ms`                       | — (parse as text)      | Read `datetime-column` as Unix epoch in this unit.     |
-| `x`               | column reference                                   | auto                   | Column used as the X axis.                             |
-| `x-kind`          | `continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical` | auto | Axis kind; classified from the data when omitted. |
-| `y`               | comma-separated column references                  | auto (first available) | Columns plotted as Y series.                           |
-| `ohlc`            | comma-separated column references, exactly four in open, high, low, close order | — | Parse a datetime-indexed OHLC bar series instead of Y series. |
-| `volume`          | column reference                                   | —                      | Volume column for the OHLC bars; requires `ohlc`.      |
-| `exclude`         | comma-separated column references                  | —                      | Columns dropped before Y selection.                    |
-| `number-locale`   | BCP-47 locale such as `ru-RU`; empty resets to `.` | —                      | Decimal-separator locale for numeric cells.            |
-| `on-error`        | `abort`, `ignore`                                  | `abort`                | Fail on the first malformed row, or skip it.           |
+1. **Dataset-only.** With no mapping options and no unambiguous automatic case, the file is parsed and validated, the dataset is registered (or reused) and no graphical view is created or changed. The dataset table switches to it, opens, and receives keyboard focus; the structural focus path stays unchanged (or absent when no view existed). The message says the dataset was added/reused and that no view was created. `view=` cannot target a dataset-only open and is rejected. A parse or validation error is a command error, not dataset-only.
+2. **Strict automatic visualization.** With no mapping options, visualization happens only for two documented cases:
+   - one numeric column with a discrete row-index X and one value series;
+   - a two-column table with one recognized datetime column and exactly one numeric column (datetime X and one series).
+
+   Everything else is dataset-only: two numeric columns without time, a time column with several numeric columns, OHLC-like columns without explicit `ohlc=`, ambiguous column kinds or non-strict headers.
+3. **Explicit mapping.** Any mapping option (`x=`, `x-kind=`, `y=`, `ohlc=`, `volume=`, `exclude=`, `datetime-column=`) makes the mapping explicit; the command requires `y=` or `ohlc=` and performs no guessing. Parsing options (`delimiter`, `comment`, `trim`, `header`, `datetime-format`, `zone`, `epoch`, `number-locale`, `on-error`) configure how the table is parsed and may be combined with automatic or explicit mapping; when only parsing options are present, the automatic rule applies. `datetime-column=` belongs to mapping (it chooses the datetime source column as X); the datetime format/zone/epoch rules remain parsing options.
+
+`profile=<name>` applies a saved parsing profile and is exclusive with inline options. A saved profile stores both sections; if its mapping is non-empty it is treated as explicit mapping, otherwise the automatic rule applies. `profile-save <name>` saves the active profile (set by an `open` with inline options or `profile=`); bare `open` has no active profile. Unknown options, zones, epoch units, axis kinds, `on-error` values, places and splits are rejected.
+
+**Profile and placement options**
+
+| Option    | Values                                                                 | Default   | Meaning                                                                |
+| :-------- | :--------------------------------------------------------------------- | :-------- | :--------------------------------------------------------------------- |
+| `profile` | saved profile name                                                     | —         | Apply a stored profile; exclusive with inline parsing/mapping options. |
+| `place`   | `replace` (only accepted value in 0.1.0; `new` is rejected until 2.12) | `replace` | Replace the focused view or the explicit `view=` target.               |
+| `split`   | `left`, `right`, `top`, `bottom` (rejected until 2.12)                 | —         | Reserved placement side for a future new view.                         |
+
+**Parsing options**
+
+| Option            | Values                                          | Default           | Meaning                                                         |
+| :---------------- | :---------------------------------------------- | :---------------- | :-------------------------------------------------------------- |
+| `delimiter`       | one character, `\t` (tab), or `space`           | auto-detect       | Field separator; `space` splits on whitespace.                  |
+| `comment`         | one character; empty disables comments          | `#`               | Lines starting with this character are skipped.                 |
+| `trim`            | boolean                                         | `true`            | Trim surrounding whitespace from every field.                   |
+| `header`          | boolean                                         | `true`            | Treat the first row as column names.                            |
+| `datetime-format` | datetime template                               | auto (ISO-8601)   | Explicit timestamp template for the datetime X source.          |
+| `zone`            | `UTC`/`Z`, `+HH`, `+HHMM`, `+HH:MM`, `-HH[:MM]` | `UTC`             | Zone applied when a timestamp carries no offset.                |
+| `epoch`           | `seconds`/`s`, `millis`/`ms`                    | — (parse as text) | Read the datetime X column as Unix epoch in this unit.          |
+| `number-locale`   | BCP-47 locale such as `ru-RU`; empty resets     | —                 | Decimal-separator locale for numeric cells.                     |
+| `on-error`        | `abort`, `ignore`                               | `abort`           | Fail on the first malformed row, or skip it with a row summary. |
+
+**Mapping options**
+
+| Option            | Values                                                                               | Default                 | Meaning                                                                       |
+| :---------------- | :----------------------------------------------------------------------------------- | :---------------------- | :---------------------------------------------------------------------------- |
+| `datetime-column` | column reference                                                                     | auto                    | Datetime source column used as X (its parsing rules stay in parsing options). |
+| `x`               | column reference                                                                     | auto (first column, or row index for the single-column case) | Source column used as X.                 |
+| `x-kind`          | `continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical` | auto                    | Axis kind for X; classified from data when omitted.                           |
+| `y`               | comma-separated column references                                                    | auto (one value column) | Columns plotted as Y series; duplicates and the X column are rejected.        |
+| `ohlc`            | comma-separated column references, exactly four in open, high, low, close order      | —                       | Parse a datetime-indexed OHLC bar series instead of Y series.                 |
+| `volume`          | column reference                                                                     | —                       | Volume column for OHLC bars; requires `ohlc=`.                                |
+| `exclude`         | comma-separated column references                                                    | —                       | Columns ignored by automatic/mapped selection.                                |
+
+`ohlc=` and `y=` cannot be combined; `volume=` requires `ohlc=`; `ohlc=` requires a datetime X axis (set `datetime-column=`, `epoch=`, or `x-kind=continuous-datetime` as needed). `profile=` is an option accepted by `open` alongside placement options; it cannot be combined with inline parsing/mapping options.
+
+**Placement and replacement (0.1.0).** `place=replace` is the only accepted placement and is the default; `view=<id>` must reference an existing view (validated before any dataset/side effect, including dataset-only files). Visualization into an existing focused view replaces its contents and keeps focus on it; `view=<id>` replaces that view without moving focus. If no view exists, the root view (`View id` 1) is created and focused. Replacement resets every dataset-derived part of the target view: series, viewport, annotations, and the table state (hidden columns and search); the view's chart style is preserved. The table switches to the opened dataset. `place=new` and `split=` are rejected until task 2.12 (`split=` must be one of `left`, `right`, `top`, `bottom`, otherwise it is an unknown split). Dataset-only open leaves view contents unchanged and updates the table state to the opened dataset.
 
 ```text
-open data/btcusd.csv
-open data/btcusd.csv delimiter=";" header=true y=open,close number-locale=ru-RU
-open data/btcusd.csv profile=btc-daily
-open data/btc.csv ohlc=open,high,low,close volume=volume
+open data/daily.csv x=time y=close
+open "data/my file.csv" delimiter=; header=false
+open data/table.csv
+open data/btc.csv x=time ohlc=open,high,low,close volume=volume
 open data/btc.csv datetime-column=time epoch=seconds ohlc=2,3,4,5 volume=6
+open data/btc.csv profile=btc-daily
+open data/day2.csv x=time y=close view=2
 ```
 
-Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). Unknown options, zones, epoch units, axis kinds, and `on-error` values are rejected.
+Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). `profile-save` requires an active profile; `profile-list` prints `no saved profiles` or the names; `profile-delete` removes the named profile and clears the active profile when it was that profile.
 
 ### Viewport & Navigation
 
-| Command  | Alias | Syntax                               | Description                                                                     |
-| :------- | :---- | :----------------------------------- | :------------------------------------------------------------------------------ |
-| `range`  | `r`   | `range <min> <max> [axis=<id>]`      | Set the visible range of one axis explicitly.                                   |
-| `zoom`   | `z`   | `zoom <factor> [axis=<id>]`          | Zoom the selected axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
-| `pan`    | `p`   | `pan <dx> [dy] [axis=<id>]`          | Shift the viewport by logical delta `dx` (and optional `dy`).                   |
-| `fit`    | —     | `fit [axes=<id>[,<id>...]]`          | Auto-fit the selected axes to the visible series as drawn.                      |
-| `range-mode` | — | `range-mode axis=<id> mode=<auto\|manual>` | Switch one axis between an automatic and a manual range.                  |
+| Command | Alias | Syntax                                      | Description                                                            |
+| :------ | :---- | :------------------------------------------ | :--------------------------------------------------------------------- |
+| `range` | `r`   | `range <min> <max> [axis=<id>] [view=<id>]` | Set a manual visible range on one axis.                                |
+| `zoom`  | `z`   | `zoom <factor> [axis=<id>] [view=<id>]`     | Zoom one axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
+| `pan`   | `p`   | `pan <dx> [dy] [axis=<id>] [view=<id>]`     | Shift the viewport by logical delta `dx` and optional `dy`.            |
+| `fit`   | —     | `fit [axes=<list>] [view=<id>]`             | Fit the selected axes to the drawn series and make them automatic.     |
+| `pin`   | —     | `pin [axis=<id>] [view=<id>]`               | Freeze the current visible axis range as manual without refitting.     |
 
-**Options — `range`, `zoom`, `pan`, `fit`, `range-mode`**
+**Selectors — `range`, `zoom`, `pan`, `fit`, `pin`**
 
-| Option | Values                                                 | Default                                     | Meaning                           |
-| :----- | :----------------------------------------------------- | :------------------------------------------ | :-------------------------------- |
-| `axis` | `x`, `left`, `right`                                   | `x` for `range`/`zoom`; `right` for Y `pan` | Single axis the value applies to. |
-| `axes` | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`                                       | Axes fitted by `fit`.             |
-| `mode` | `auto`, `manual`                                       | —                                           | Range mode set by `range-mode`.   |
+| Selector | Values                                                                                                | Default                                           | Meaning                           |
+| :------- | :---------------------------------------------------------------------------------------------------- | :------------------------------------------------ | :-------------------------------- |
+| `axis`   | `bottom`, `top`, `left`, `right`, `x`, `y`, `all` (single id or group resolving to one existing axis) | `x` for `range`/`zoom`/`pin`; `right` for `pan` Y | Single axis the value applies to. |
+| `axes`   | comma-separated sides/groups `bottom`, `top`, `left`, `right`, `x`, `y`, `all`                        | `all`                                             | Axes fitted by `fit`.             |
+| `view`   | one `View id`                                                                                         | focused view                                      | Target view without moving focus. |
 
-`axis=` takes exactly one id and `axes=` takes a comma-separated list; a command accepts one or the other, never both. For `pan`, `dx` always moves X while `dy` moves the right value axis unless `axis=left` selects the left one; `axis=x` with `dy`, and any `axis=` without `dy`, are rejected.
+A command accepts either `axis=` or `axes=`, never both, and only the selectors it documents (`range`, `zoom`, `pan`, `pin` take `axis` and `view`; `fit` takes `axes` and `view`); any other option or selector is rejected. On a timestamp X axis, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`); quote a value that contains a space. `pan` on X also accepts a duration made of `s`, `m`, `h`, `d` or `w` segments (`30m`, `1d5h32m`, `-2h30m`); a bare number stays Unix seconds. Y values are always plain numbers; a duration token on a numeric X axis is rejected with `expected a number`.
 
-`fit` fits the presentation that is actually drawn, not just the raw columns: only visible series are included, `bars` and `area` extend to their `base`, and stacked `bars`/`area` use the running sums. Every selected axis returns to its automatic range, so each value axis fits the series assigned to it. `range`, `zoom` and a non-zero `pan` component switch only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X. `range-mode` switches one axis between `auto` and `manual` without moving its current visible range. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) or a restored session pins a value axis until a `fit` that includes it.
+For `pan`, `dx` always moves X while `dy` moves the right value axis unless `axis=left` selects the left one; `axis=x` with `dy`, and any `axis=` without `dy`, are rejected. `pan 1 -2 axis=left` moves X by 1 and the left value axis by -2.
 
-On a timestamp X axis, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`); quote a value that contains a space. `pan` on X also accepts a duration made of `s`, `m`, `h`, `d` or `w` segments (`30m`, `1d5h32m`, `-2h30m`); a bare number stays Unix seconds. Y values are always plain numbers; a duration token on a numeric X axis is rejected with `expected a number`.
+Symmetric axis rules from §2 apply: `bottom` and `x` are the horizontal axis; `top` has no axis and is rejected; `axis=y` resolves to the single right axis on OHLC and is rejected on generic views; `axis=all` is rejected by single-axis selectors. On OHLC datasets only `x`/`bottom` and `right` exist: `axis=left` returns a descriptive error, `fit axes=all` and `fit axes=y` fit the right axis (plus X for `all`), `fit axes=left` is rejected, and `fit` accepts `axes=bottom,right` etc. Empty list items and unknown axes are rejected.
 
-Mouse parity: double-clicking the plot fits the view, double-clicking an axis fits that axis; the fit uses the same auto-range air as `fit` (3% horizontal, 10% vertical). `Shift`+wheel or `Shift`+drag over a value axis pans that axis (left/right on a `Plot`, the right price axis on OHLC), and `Shift`+drag over the X axis pans the time axis.
+`range` checks finite bounds with `min < max` before changes. `zoom` requires `factor > 0` and scales the current visible range about its center. Both set the targeted axis to manual. A non-zero `pan` component likewise switches only the targeted axis to manual; panning by X never changes a Y mode, and a Y pan never changes X.
 
-Auto ranges leave 10% vertical and 3% horizontal air on both engines. An explicit `range`, `zoom` or `pan` pins the axis and shows exactly the requested bounds; the Chart restores its margins only when the axis returns to `auto`. If the whole OHLC span cannot fit at the minimum candle width, the 3% inset may be clamped on one side.
+`fit` is the **only** command that returns axes to automatic mode and refits them; it never asks for confirmation. It fits the presentation that is actually drawn, not just raw columns: only visible series are included, `bars` and `area` extend to their `base`, and stacked `bars`/`area` use the running sums. Every selected axis returns to automatic mode and its fitted range. `pin` sets the targeted axis to manual while keeping its current visible bounds unchanged; it does not refit. `range`, `zoom`, `pin` and `fit` have no `mode=` option; an unknown option such as `mode=auto` is rejected as an ordinary unknown option. `pin` is distinct from the future axis-range clamp task (3.16): `pin` changes only the range mode, while a clamp will restrict how far pan/zoom can move.
+
+Auto ranges leave 10% vertical and 3% horizontal air on the plot engines; core fitting adds 3% breathing room per side. An explicit `range`, `zoom`, `pan` (on the moved component) or `pin` leaves the axis manual and shows its requested bounds; the Chart restores its margins only when `fit` returns the axis to automatic. If the whole OHLC span cannot fit at the minimum candle width, the 3% inset may be clamped on one side.
+
+Mouse parity: double-clicking the plot fits the view, double-clicking an axis fits that axis; the fit uses the same auto-range air as `fit` (3% horizontal, 10% vertical). `Shift`+wheel or `Shift`+drag over a value axis pans that axis (left/right on a `Plot`, the right price axis on OHLC), and `Shift`+drag over the X axis pans the time axis. Pan and zoom never re-fit; `fit` is the explicit refit. A vertical pan (`pan … dy`) leaves a value axis manual until a `fit` that includes it.
 
 ```text
-range 1700000000 1710000000
+range 0 100
 range 2024-01-02 2024-01-03
-range 2024-01-02T00:00:00 2024-01-03T00:00:00
-range 0 10 axis=left
-zoom 2 axis=left
+range "2024-01-02 03:04:05" "2024-01-03 03:04:05"
+range 0 10 axis=right
+range 0 10 axis=bottom
+zoom 2
+zoom 0.5 axis=left
 pan 5 -3
 pan 1d
 pan 1d5h32m
 pan -2h30m
-pan 2 axis=left
+pan 1 2 axis=left
 fit
 fit axes=left,right
-range-mode axis=right mode=manual
-range-mode axis=x mode=auto
+fit axes=x,right
+pin
+pin axis=right
 ```
 
 ### Logical Annotations
 
-| Command             | Alias | Syntax                                        | Description                                               |
-| :------------------ | :---- | :-------------------------------------------- | :-------------------------------------------------------- |
-| `vline`             | `vl`  | `vline <x> [label=<text>] [axis=x]`           | Place a vertical marker line at logical coordinate `x`.   |
-| `hline`             | `hl`  | `hline <y> [label=<text>] [axis=left\|right]` | Place a horizontal marker line at logical coordinate `y`. |
-| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>] [axis=x]`      | Highlight a logical X interval `[x1, x2]`.                |
-| `clear-annotations` | `ca`  | `clear-annotations`                           | Remove all user annotations from the active state.        |
+| Command             | Alias | Syntax                                                  | Description                                               |
+| :------------------ | :---- | :------------------------------------------------------ | :-------------------------------------------------------- |
+| `vline`             | `vl`  | `vline <x> [label=<text>] [axis=<id>] [view=<id>]`      | Place a vertical marker line at logical coordinate `x`.   |
+| `hline`             | `hl`  | `hline <y> [label=<text>] [axis=<id>] [view=<id>]`      | Place a horizontal marker line at logical coordinate `y`. |
+| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>] [axis=<id>] [view=<id>]` | Highlight a logical X interval `[x1, x2]`.                |
+| `clear-annotations` | `ca`  | `clear-annotations [view=<id>]`                         | Remove all user annotations from the target view.         |
 
-**Options — `vline`, `hline`, `zone`**
+**Options and selectors — `vline`, `hline`, `zone`, `clear-annotations`**
 
-| Option  | Values                                              | Default      | Meaning                                   |
-| :------ | :-------------------------------------------------- | :----------- | :---------------------------------------- |
-| `label` | text; quote it when it has spaces                   | none         | Annotation caption shown with the marker. |
-| `axis`  | `x` for `vline`/`zone`; `left`, `right` for `hline` | `x`, `right` | Axis the annotation is anchored to.       |
+| Key     | Kind                              | Values and rules               | Default                                     | Meaning                                   |
+| :------ | :-------------------------------- | :----------------------------- | :------------------------------------------ | :---------------------------------------- |
+| `label` | option (`vline`/`hline`/`zone`)   | text; quote when it has spaces | none                                        | Annotation caption shown with the marker. |
+| `axis`  | selector (`vline`/`hline`/`zone`) | `vline`/`zone`: `x` or `bottom` only; `hline`: `left`, `right`, or `y` when it resolves to one axis (right on OHLC; rejected on generic) | `x` for `vline`/`zone`; `right` for `hline` | Axis the annotation is anchored to. |
+| `view`  | selector                          | one `View id`                  | focused view                                | Target view; never moves focus.           |
 
-`vline` and `zone` mark the horizontal axis, so `axis=x` is their only accepted value. `hline` defaults to the right value axis and rejects `axis=x`. On a timestamp X axis, `vline` and `zone` accept ISO-8601 datetimes in the same forms as `range`.
+`vline` and `zone` mark the horizontal axis, so `axis=x` or `axis=bottom` is their only accepted value; other sides/groups are rejected. `hline` defaults to the right value axis, accepts `left`/`right`, accepts `axis=y` only when it resolves to one axis (on OHLC it targets right; on a generic view `y` matches both value axes and is rejected), rejects `x`/`bottom`/`top`/`all`, and reports the unavailable left axis on OHLC. On a timestamp X axis, `vline` and `zone` accept ISO-8601 datetimes in the same forms as `range`. `zone` requires `x1 < x2`. `clear-annotations` accepts only `view=`, clears annotations on the target view, and takes no other options or positionals.
 
 ```text
 vline 42 label=Breakout
-vline 42 axis=x
+vline 42 axis=bottom
 vline 2024-01-02T09:30:00 label=Open
 hline 3 axis=left
 hline 1.25 label=Resistance axis=right
 zone 100 200 label="Entry zone"
 zone 2024-01-02 2024-01-03 label="Day one"
+clear-annotations
+clear-annotations view=2
 ```
 
 ### Chart & Series
 
-| Command | Alias | Syntax                                                   | Description                                  |
-| :------ | :---- | :------------------------------------------------------- | :------------------------------------------- |
-| `chart` | `c`   | `chart [axes=<selector>] [series=<ref>] [key=value ...]` | Set chart-level and per-series presentation. |
+| Command | Alias | Syntax                                                               | Description                                  |
+| :------ | :---- | :------------------------------------------------------------------- | :------------------------------------------- |
+| `chart` | `c`   | `chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]` | Set chart-level and per-series presentation. |
 
-**Options — `chart`**
+**Selectors — `chart`**
 
-`chart` takes no positional arguments: every presentation setting is `key=value`. The keys have two scopes:
+`chart` takes no positional arguments and requires at least one option. Chart-level keys (`axis`, `axis-line`, `grid`, `volume`) control the target view's chart style; series-level keys (`mark`, `color`, `line-width`, `marker-size`, `line-style`, `fill-alpha`, `base`, `step`, `y-axis`, `log`, `stack`, `visible`, `band`) change how one or more loaded series are drawn. Chart- and series-level keys may be combined in one command; series-level keys resolve to `series=` when given, otherwise to the sole series. All values, targets and compatibility rules are validated before any state changes.
 
-- **chart-level** (`axis`, `axis-line`, `grid`) control the focused view's axis chrome, scoped by the `axes=` selector;
-- **series-level** (`mark`, `color`, `line-width`, `line-style`, `marker-size`, `fill-alpha`, `base`, `step`, `y-axis`, `log`, `stack`, `visible`, `band`) change how one loaded series is drawn.
+| Selector  | Multi-target | Values                                                                     | Default      | Meaning                                                                            |
+| :-------- | :----------- | :------------------------------------------------------------------------- | :----------- | :--------------------------------------------------------------------------------- |
+| `axes`    | yes          | sides/groups `bottom`, `top`, `left`, `right`, `x`, `y`, `all`             | `all`        | Scopes `axis`, `axis-line` and `grid`; must accompany at least one of those three. |
+| `series`  | yes          | `Series id` or unique view display name; comma-separated list              | sole series on the view (or the sole series matching `dataset=`) | Target of series-level keys; requires at least one series-level key. |
+| `dataset` | no           | `Dataset id` or unique display name among datasets used by the target view | —            | Limits series selection to that dataset; requires at least one series-level key.   |
+| `view`    | no           | one `View id`                                                              | focused view | Target view without moving focus.                                                  |
 
-Series-level keys target one loaded series. `series=` is an exact unique series name or a 1-based series number (the same rule as column references), and may be omitted only when exactly one series is loaded; series-level keys require an opened dataset. Chart- and series-level keys may be combined in one command when `series=` is present and at least one series-level key is given. All values are validated before any state changes.
+`pane=` is rejected (`chart: selector `pane=` is not supported by this command`) until pane-level operations exist. Any other unknown option or selector is rejected.
 
-Chart-level options:
+`dataset=` resolves among datasets participating in the target view; a dataset id not used by the view, an unknown name, or a duplicated name is an error. With `dataset=` and no `series=`, the command applies to the series from that dataset; if only one series matches it is selected automatically, otherwise the command is rejected listing the names. With `series=` and no `dataset=`, references resolve across all series of the view. For `series=`, a whole number is a view-scoped `Series id`, otherwise the value must be an exact unique display name among the view's series; ambiguous names, unknown names and out-of-range numbers are rejected. With `dataset=` and `series=`, every referenced series must belong to that dataset. Duplicate references collapse to the first occurrence. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
-| Option      | Values                                                 | Default | Meaning                                                |
-| :---------- | :----------------------------------------------------- | :------ | :----------------------------------------------------- |
-| `axes`      | `all`, `x`, `left`, `right`, `y`; comma-separated list | `all`   | Axis selector for the chart-level keys that follow.    |
-| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`)          | `auto`  | Ticks and labels on the selected axes.                 |
-| `axis-line` | same                                                   | `auto`  | Axis line only, independent of ticks, labels and grid. |
-| `volume`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)                 | `true`  | OHLC only: draw the volume bars.                       |
-| `grid`      | same                                                   | `auto`  | Grid lines on the selected axes.                       |
+**Chart-level options**
 
-`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes. `volume=` is OK only for an OHLC dataset and cannot be combined with `axes=` alone. `x` targets the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes; `all` targets every axis. `top`/`bottom` are not accepted while the plot has a single horizontal axis (a second X axis is deferred to multi-X, see [tasks/stage-3.md](tasks/stage-3.md) §3.7). The selector is case-insensitive, and an unknown value is rejected with the allowed set.
+| Option      | Values                                        | Default | Meaning                                                |
+| :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
+| `axes`      | `bottom`, `top`, `left`, `right`, `x`, `y`, `all`; comma-separated list | `all` | Axis selector for the chart-level keys (`axis`, `axis-line`, `grid`). |
+| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on the selected axes.                 |
+| `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
+| `volume`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)        | `true`  | OHLC only: draw the volume overlay.                    |
+| `grid`      | same                                          | `auto`  | Grid lines on the selected axes.                       |
+
+`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes (`all`). `volume=` is chart-level, not axis-scoped: it is valid only for an OHLC dataset and cannot accompany `axes=` alone (another axis chart key is required alongside it). `x` and `bottom` target the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes on a generic view and the right axis on OHLC; `all` targets every existing axis. `top` is rejected with `no axis on the top side`; `left` on OHLC is rejected (`left value axis not available`); numbered side axes are not accepted. Axis values in a comma list follow the Multi-target rule; duplicates collapse to the first occurrence.
 
 `auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on the selected axes, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels.
 
-`grid` follows the vendor plot's single horizontal grid: `axes=x` toggles only the vertical grid, while `axes=left`, `axes=right` and `axes=y` all set the shared horizontal grid, so they target both value axes. `axes=all` sets both directions. The chart style is view state, so `open` does not reset it; every command validates all values, including `axes=`, before any state changes.
+`grid` follows the vendor plot's single horizontal grid: `axes=x` toggles only the vertical grid, while `axes=left`, `axes=right` and `axes=y` all set the shared horizontal grid, so they target both value axes. `axes=all` sets both directions. The chart style is view state, so `open` replacement preserves it; every command validates all values, including `axes=`, before any state changes.
 
-**Multi-target selectors.** A comma-separated `axes=` or `series=` list follows the **Multi-target** rule in §2 (`chart axes=x,right axis-line=true`, `chart series=1,2 mark=bars visible=false`). Because any Y selector drives the shared horizontal `grid`, `axes=x,right grid=false` clears the vertical grid and both Y grids.
+**Series-level options**
 
-Series-level options:
+| Option        | Values                                                    | Default     | Meaning                                                                          |
+| :------------ | :-------------------------------------------------------- | :---------- | :------------------------------------------------------------------------------- |
+| `series`      | unique series name or `Series id`; comma-separated list   | sole series | Target of the series-level keys.                                                 |
+| `mark`        | `line`, `area`, `scatter`, `bars`, `candles`, `ohlc-bars` | `line` (X–Y), `candles` (OHLC) | Mark kind; `candles`/`ohlc-bars` are OHLC-only.               |
+| `color`       | `#rrggbb` or `#up,#down`; `color=` clears both            | palette     | Explicit series color(s); an empty side keeps its current color.                 |
+| `line-width`  | finite number `> 0`                                       | `2.0`       | Stroke width of lines/area edges; rejected on `scatter`; ignored by `bars`.      |
+| `marker-size` | finite number `> 0`                                       | vendor      | Scatter dot diameter; `scatter` only.                                            |
+| `line-style`  | `solid`, `dashed`, `dotted`                               | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.                       |
+| `fill-alpha`  | finite number in `0.0..=1.0`                              | `0.25` area, `1.0` others | Opacity of fills: `area`, `bars`, `scatter`; ignored by `line`.    |
+| `base`        | finite number                                             | `0`         | Base line `area`/`bars` grow from; ignored when stacked and by `line`/`scatter`. |
+| `step`        | `true`/`false` (+ `1`/`0`, `yes`/`no`)                    | `false`     | Draw `line`/`area` edges as steps instead of straight segments.                  |
+| `y-axis`      | `left`, `right`                                           | `right`     | Value axis the series is measured against (generic views).                       |
+| `log`         | `true`/`false` (+ `1`/`0`, `yes`/`no`)                    | `false`     | Logarithmic value axis on this series' side.                                     |
+| `stack`       | name; empty clears                                        | overlay     | Bars/area stack group; same name and mark kind add from 0.                       |
+| `visible`     | `true`/`false` (+ `1`/`0`, `yes`/`no`)                    | `true`      | Draw the series.                                                                 |
+| `band`        | finite number `0 < band <= 1`                             | vendor      | Bar slot fraction; unset keeps the vendor gap.                                   |
 
-| Option       | Values                                 | Default     | Meaning                                                            |
-| :----------- | :------------------------------------- | :---------- | :----------------------------------------------------------------- |
-| `series`     | unique series name or 1-based index; comma-separated list | sole series | Target of the series-level keys.                |
-| `mark`       | `line`, `area`, `scatter`, `bars`, `candles`, `ohlc-bars` | `line` (X–Y), `candles` (OHLC) | Mark kind; `candles`/`ohlc-bars` are OHLC-only. |
-| `color`      | `#rrggbb` or `#up,#down`; `color=` clears both | palette | Explicit series color(s); an empty side keeps its current color. |
-| `line-width` | finite number `> 0`                    | `2.0`       | Stroke width of lines/area edges; ignored by `bars`/`scatter`.     |
-| `marker-size` | finite number `> 0`                   | vendor      | Scatter dot diameter; `scatter` only.                              |
-| `line-style` | `solid`, `dashed`, `dotted`            | `solid`     | Dash of lines and area edges; ignored by `bars`/`scatter`.         |
-| `fill-alpha` | finite number in `0.0..=1.0`           | `0.25` area, `1.0` others | Opacity of fills: `area`, `bars`, `scatter`; ignored by `line`. |
-| `base`       | finite number                          | `0`         | Base line `area`/`bars` grow from; ignored when stacked and by `line`/`scatter`. |
-| `step`       | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Draw `line`/`area` edges as steps instead of straight segments.    |
-| `y-axis`     | `left`, `right`                        | `right`     | Value axis the series is measured against.                         |
-| `log`        | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `false`     | Logarithmic value axis on this series' side.                       |
-| `stack`      | name; empty clears                     | overlay     | Bars/area stack group; same name and mark kind add from 0.         |
-| `visible`    | `true`/`false` (+ `1`/`0`, `yes`/`no`) | `true`      | Draw the series.                                                   |
-| `band`       | finite number `0 < band <= 1`          | vendor      | Bar slot fraction; unset keeps the vendor gap.                     |
-
-**Key support by mark.** `XY` = generic `Plot`; `OHLC` = market chart; `XY+OHLC` = both; `—` = not applicable/rejected; `XY*` = accepted on Plot but stored without a visual effect.
+**Key support by mark.** `XY` = generic `Plot`; `OHLC` = market chart; `XY+OHLC` = both; `—` = not applicable/rejected on that engine; `XY*` = accepted on Plot and stored without a visual effect.
 
 | Option        | scatter    | line       | area       | bars       | candles    | ohlc-bars  |
 | :------------ | :--------- | :--------- | :--------- | :--------- | :--------- | :--------- |
 | `color`       | XY+OHLC    | XY+OHLC    | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
-| `line-width`  | —          | XY+OHLC    | XY+OHLC    | —          | —          | —          |
+| `line-width`  | —          | XY+OHLC    | XY+OHLC    | XY*        | —          | —          |
 | `marker-size` | XY+OHLC    | —          | —          | —          | —          | —          |
 | `line-style`  | XY*        | XY+OHLC    | XY+OHLC    | XY*        | —          | —          |
 | `fill-alpha`  | XY+OHLC    | XY*        | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
@@ -269,30 +344,26 @@ Series-level options:
 | `visible`     | XY+OHLC    | XY+OHLC    | XY+OHLC    | XY+OHLC    | OHLC       | OHLC       |
 | `volume`      | OHLC       | OHLC       | OHLC       | OHLC       | OHLC       | OHLC       |
 
-`XY*` is stored but has no visual effect for that mark (for example, `stack` on a line); on OHLC the same key is rejected by mark instead. `volume` is chart-level and independent of `mark` (it applies only to OHLC datasets, which are the only ones with volume).
-
-`series=` follows the column-reference rule: an exact unique name wins, otherwise a whole number is a 1-based series number. An ambiguous name, an unknown name, and an out-of-range number are rejected. With no `series=` and several loaded series the command is rejected and lists their names; a bare `series=` needs at least one series option. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
+`XY*` is stored but has no visual effect for that mark (for example, `stack` on a line); on OHLC the same key is rejected by mark instead. `y-axis`, `stack` and `band` are rejected on OHLC for every mark. `line-width` on `scatter` is rejected on both engines (`use marker-size`), and `marker-size` is rejected outside `scatter`. `volume` is chart-level and independent of `mark` (it applies only to OHLC datasets, which are the only ones with volume).
 
 `stack` is applied by the bar and area renderers: visible series with the same `stack` name and the same mark kind accumulate (positive and negative values separate), and a later series in the stack sits on top. It is a no-op on `line` and `scatter` marks, which store the name but are not stacked, so stacking is currently visible only on `bars` and `area`. Setting `stack` on a `line`/`scatter` series is still stored (so switching to `mark=bars`/`area` later applies it), but the status message flags it as `inactive until mark=bars|area`.
 
 A stack always grows from `0`: `base` is ignored for stacked series (and the status message flags it when `base` or `stack` is set). A series belongs to at most one stack group at a time (setting a new name replaces the old). Stack floors follow the dataset series order, not the order in `series=`; user-defined draw and stack ordering is part of the Stage 4 layer-ordering task (see [../ROADMAP.md](../ROADMAP.md)).
 
-
-`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`); the fill is the up color above the base and the down color below it. `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.25`, while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges and are ignored by `bars` and `scatter` (bars have no outline and dots use icons); per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 3.20.
+`area` fills between the series and a base line of `0` (the vendor `base_value`, overridable with `base=`); the fill is the up color above the base and the down color below it. `fill-alpha` is the single fill-opacity key for every fill mark: `area` defaults to `0.25`, while `bars` and `scatter` default to `1.0`; `line` has no fill and ignores it. For `area` the edge stays opaque (the vendor fades only the fill); for bars and dots the alpha sits on the fill color. `base` also sets where `bars` start; it is ignored by `line` and `scatter`, and ignored when stacked. `step=true` draws `line` and `area` edges as horizontal-then-vertical steps; the vendor offers only straight or step, not smooth/spline interpolation. `line-width` and `line-style` apply to `line` and `area` edges; on a generic `Plot` they are accepted and stored for other marks without a visual effect (`line-width` on `scatter` is rejected with a hint to use `marker-size`), and on OHLC inapplicable marks are rejected. Per-mark border width/style is a planned vendor patch, see [../ROADMAP.md](../ROADMAP.md) task 3.20.
 
 `chart color=` sets the up color; the optional second value after a comma sets the down color (`color=#26a269,#c01c28`). An empty side keeps the current color (`color=#up` changes only up; `color=,#down` changes only down); only a fully empty `color=` clears both. On OHLC candles the two colors are the up/down candle colors and the volume bars follow the same hues at the theme's translucent volume alpha; on a line/area mark the up color is the line and a down color applies to an area fill below the base. `fill-alpha` sets the candle body/wick opacity, and the close-projection `area`/`bars`/`scatter` fills (it is ignored by `line`, as on Plot); `base` sets the close `area`/`bars` baseline and is ignored by `line`/`scatter`/candles.
 
-`chart mark=candles` is the OHLC default; `mark=ohlc-bars` draws classic OHLC bars from the same data; `mark=line`, `area`, `scatter` and `bars` draw the close projection instead (with native line/area/histogram/points rendering). The volume series stays visible across mark switches. `candles`/`ohlc-bars` are rejected on X–Y datasets.
+`chart mark=candles` is the OHLC default; `mark=ohlc-bars` draws classic OHLC bars from the same data (`mark=ohlc` is accepted as a token synonym for `ohlc-bars`); `mark=line`, `area`, `scatter` and `bars` draw the close projection instead (with native line/area/histogram/points rendering). The volume overlay stays visible across mark switches. `candles`/`ohlc-bars` are rejected on X–Y datasets (`only available for OHLC datasets`).
 
 `histogram` is not a `mark` kind: derived `counts` over an X source and a separate distribution view are planned after 0.1.0 (see [../ROADMAP.md](../ROADMAP.md) Stage 3 and [tasks/stage-3.md](tasks/stage-3.md) tasks 3.13–3.15).
 
-**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with volume on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
+**OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with a volume overlay on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
 
 - `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay on the primary pane; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection.
-- `chart` accepts the chart-level `axis`/`axis-line`/`grid`/`volume` keys and the series-level `mark`/`color`/`fill-alpha`/`base`/`visible` keys, scoped by `axes=`/`series=`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `base` applies to close `area`/`bars`; `visible=false` hides the drawn mark without dropping the data. Volume stays drawn across mark switches; `volume=false` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
-- `line-width`, `line-style`, `step`, `y-axis`, `log`, `stack` and `band` are not supported on OHLC datasets and return `not applicable to OHLC datasets`; the command is rejected before any state changes.
-- The market chart has only the right value axis. `range`, `zoom`, `pan` and `range-mode` work on `axis=x` and `axis=right`; `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`/`axes=y` by fitting the right axis, while an explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis.
-- Cursor/crosshair modes are the separate pre-release task; the snapping crosshair is not part of this parity slice.
+- `chart` accepts chart-level `axis`/`axis-line`/`grid`/`volume` and series-level keys on OHLC with these rules: `mark`, `color`, `fill-alpha`, `visible` and `log` apply to every OHLC mark; `line-width`, `line-style` and `step` apply only to close `mark=line|area`; `base` applies only to close `mark=area|bars`; `marker-size` applies only to `mark=scatter`. Inapplicable keys return a mark-specific error; `y-axis`, `stack` and `band` are rejected for every OHLC mark with `not applicable to OHLC datasets`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `visible=false` hides the drawn mark without dropping the data. Volume stays drawn across mark switches; `volume=false` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
+- The market chart has only the right value axis. `range`, `zoom`, `pan`, `pin` work on `axis=x`/`bottom` and `axis=right` (and `axis=y` resolves to right); `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`, `axes=x`, `axes=right` and `axes=y` (right only), while explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis; `axes=top` is rejected. `hline` accepts `right` and `y` (right); `left` is rejected.
+- Cursor/crosshair modes are the separate pre-release task (2.13); the snapping crosshair is not part of this parity slice.
 
 X navigation (`range`/`zoom`/`pan` on X) and `fit` keep working. A deferred Chart capability is an explicit limitation here, never a silent no-op.
 
@@ -315,74 +386,96 @@ chart series=close mark=bars band=0.6
 chart series=close color=#26a269,#c01c28
 chart series=close color=,#c01c28
 chart series=close fill-alpha=0.4
-chart series=close mark=candles
-chart series=close mark=ohlc-bars
+chart series=ohlc mark=candles
+chart series=ohlc mark=ohlc-bars
 chart volume=false
 chart axes=x axis-line=true
-chart series=volume visible=false
+chart view=2 dataset=daily series=close mark=area
 chart series=close color=
 ```
 
 ### Introspection & Control
 
-| Command  | Alias  | Syntax                  | Description                                                          |
-| :------- | :----- | :---------------------- | :------------------------------------------------------------------- |
-| `status` | `info` | `status`                | Report dataset, axis, point count, viewport bounds, and annotations. |
-| `table`  | `t`    | `table [key=value ...]` | Toggle the read-only data-table panel.                               |
-| `help`   | `?`    | `help [command]`        | List available commands or show one command in detail.               |
-| `quit`   | `q`    | `quit`                  | Exit the application or terminate `stdin` batch execution.           |
+| Command  | Alias  | Syntax                                  | Description                                                          |
+| :------- | :----- | :-------------------------------------- | :------------------------------------------------------------------- |
+| `status` | `info` | `status`                                | Report datasets, focus, axis, point count, viewport and annotations. |
+| `table`  | `t`    | `table [dataset=<ref>] [key=value ...]` | Toggle or configure the read-only dataset table panel.               |
+| `help`   | `?`    | `help [command]`                        | List available commands or show one command in detail.               |
+| `quit`   | `q`    | `quit`                                  | Exit the application or terminate `stdin` batch execution.           |
 
-**Options — `table`**
+**Selectors and options — `table`**
 
-Bare `table` toggles the panel; any option implies the panel is shown. Options are validated before any state changes, and legacy positional forms (`table numbers`, `table pad 2`) are rejected.
+Bare `table` toggles the panel; any option or `dataset=` implies the panel is shown. Options and selectors are validated before any state changes; legacy positional forms (`table numbers`, `table pad 2`) are rejected. View selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`, `group=`, `panel=`) are rejected: the table is a dataset-addressed UI panel, not a graphical view.
 
-| Option    | Values                                             | Default | Meaning                                                                      |
-| :-------- | :------------------------------------------------- | :------ | :--------------------------------------------------------------------------- |
-| `numbers` | `true`/`false`, `1`/`0`, `yes`/`no`                | `true`  | Show the 1-based original row-number gutter.                                 |
-| `pad`     | integer `>= 1`                                     | `2`     | Blank character cells between columns.                                       |
-| `hide`    | comma-separated column references; empty shows all | none    | Replace the hidden-column set; columns not listed stay visible.              |
-| `search`  | text; empty clears; quote to include spaces        | empty   | Replace the row filter with a case-insensitive substring over visible cells. |
+| Key       | Kind     | Values                                              | Default | Meaning                                                                      |
+| :-------- | :------- | :-------------------------------------------------- | :------ | :--------------------------------------------------------------------------- |
+| `dataset` | selector | `Dataset id` or unique display name; empty rejected | last opened dataset | Dataset shown in the table panel. Selecting another dataset resets hidden columns and search; it does not change view focus. |
+| `numbers` | option   | `true`/`false`, `1`/`0`, `yes`/`no`                 | `true`  | Show the 1-based original row-number gutter.                                 |
+| `pad`     | option   | integer `>= 1`                                      | `2`     | Blank character cells between columns.                                       |
+| `hide`    | option   | comma-separated column references; empty shows all  | none    | Replace the hidden-column set; columns not listed stay visible.              |
+| `search`  | option   | text; empty clears; quote to include spaces         | empty   | Replace the row filter with a case-insensitive substring over visible cells. |
+
+`hide=` is declarative: it replaces any previous set, including columns hidden through the header click or column menu, and requires a dataset in the table; an empty item or unknown/ambiguous column rejects the command. `search=` works without a dataset filter requirement and is independent of column visibility. The hidden-column set and search string are core state, so the panel, the CLI, and future MCP read and write the same values. `open` selects the opened dataset in the table and clears both hidden columns and search with the rest of the table state.
+
+`status` is global and takes no options, positionals or selectors; `help` takes an optional command name and no options/selectors; `quit` takes no arguments or selectors.
 
 ```text
+table
+table dataset=2
+table dataset=daily hide=open numbers=false
 table numbers=false pad=3 hide=time,volume search=breakout
 table search="open high"
 table search=
 ```
 
-The hidden-column set and the search string are core state, so the panel, the CLI, and future MCP read and write the same values. `open` clears both with the rest of the table state. `hide=` is declarative: it replaces any previous set, including columns hidden through the header click or column menu, and requires an opened dataset.
-
 ### Output Conventions
 
-`status` prints one `field: value` per line in the order `dataset`, `axis`, `data`, `points`, `annotations`, `viewport`; both `data` and `viewport` use `x [min, max] y [min, max]`. On a timestamp X axis the X bounds are printed as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers. An OHLC dataset reports `axis: continuous-datetime`, the time-indexed market axis model, and its `view` line marks the unavailable left axis as `left n/a on OHLC`. `help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds the option summary, aliases, and category. Unknown commands print an `error:` line followed by a separated `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands).
+`status` prints one `field: value` per line in this order:
+
+| Field         | Content                                                                                      |
+| :------------ | :------------------------------------------------------------------------------------------- |
+| `dataset`     | Dataset path of the focused view, or `<none>`.                                               |
+| `datasets`    | Registered datasets as `id=name path` entries separated by `; `, with ` displayed` appended when the dataset feeds series in the focused view or is shown in the open table panel; `<none>` when empty. |
+| `focus`       | Compact focus coordinates (`v:<id>`, optional `p:<id>` for a non-primary pane), or `<none>`. |
+| `axis`        | Axis kind (`continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical`) of the focused view, or `<none>`. |
+| `series`      | Loaded series names in mapping order; omitted when there are none.                           |
+| `data`        | Exact domain bounds as `x [min, max] y [min, max]`; omitted when no data is loaded.          |
+| `points`      | Loaded point count.                                                                          |
+| `annotations` | Number of user annotations on the focused view.                                              |
+| `viewport`    | Current logical viewport as `x [min, max] y [min, max]`.                                     |
+| `view`        | Per-axis modes and ranges; an OHLC view prints `left n/a on OHLC`.                           |
+
+On a timestamp X axis, X bounds in `data`, `viewport` and `view` are printed as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers.
+
+`help` groups commands by category and aligns syntax and description into two columns; `help <command>` adds positionals, options, selectors, examples, aliases and category, all generated from `CommandSpec`. Unknown commands return `unknown command: <name>` from the core; the terminal CLI prints `error: <message>` followed by a separate `hint:` line pointing to `-h/--help` (CLI usage) and `help` (DSL commands). `help <unknown>` returns an error beginning `help: unknown command`. The GUI shows the returned error in the status bar.
 
 ## 4. Terminal CLI (`vvv-app`) Contract
 
 - **Bare `vvv` opens the GUI.** Every other invocation is headless: it executes commands, prints their results to `stdout`, exits, and never opens a window.
-- **Single command:** `vvv open data/btcusd.csv` loads the file, prints `opened ...`, and exits. This is useful in scripts and for validating a path; to inspect the data visually run bare `vvv` and use `:open`.
+- **Single command:** `vvv open data/btcusd.csv` runs the command, prints its message, and exits. Headless state is fresh per invocation; multiple commands that share state go through `exec`, `-c` or `--stdin`.
   ```sh
   vvv open data/btcusd.csv
   ```
-- **Multiple commands via `exec`:** `exec` takes one command line per argument and runs them in order.
+- **Multiple commands via `exec`:** `exec` takes one command line per argument and runs them in order in one state.
   ```sh
-  vvv exec "open data/btcusd.csv" "range 100 500" "status"
+  vvv exec "open data/btcusd.csv x=time y=close" "range 100 500" "status"
   ```
 - **One command line via `-c` / `--command`:**
   ```sh
-  vvv -c "vline 42 label=Breakout"
+  vvv -c "open data/sample.csv x=x y=y"
   ```
-- **Batch / pipe via `stdin`:** the input is a command script (one command per line, `#` comments allowed), not a saved session.
+- **Batch / pipe via `stdin`:** the input is a command script (one command per line, `#` comments allowed), not a session file. A script stops at the first error.
   ```sh
   vvv --stdin << 'EOF'
-  open data/sample.csv
+  open data/sample.csv x=x y=y
   vline 42 label="Breakout"
-  save data/sample.session.vvv
   status
   EOF
   ```
 - **`--headless`** is accepted before any command form for explicitness; commands are headless whether or not it is present.
-- **GUI entry point:** run bare `vvv` and open a dataset with `:open <path>`. There is no `vvv <file>` GUI shortcut and no `--session` flag in Stage 1; the stateful entry point becomes the Session file (`vvv <session-file>`) once the session model exists.
-- **Path-like positional hint:** `vvv data.csv` returns a hint to run `vvv` and `:open data.csv`, or to run `vvv open data.csv`, instead of reporting a bare unknown command.
-- **Unknown commands** suggest the command list: `unknown command: exe; run `help` to list commands`.
+- **GUI entry point:** run bare `vvv` and open a dataset with `:open <path>`. There is no `vvv <file>` GUI shortcut and no `--session` flag; a stateful session-file entry point (`vvv <session-file>`) belongs to Stage 4 sessions (task 4.13).
+- **Path-like positional hint:** `vvv data.csv` returns a hint to run `vvv` and open it with `:open data.csv`, or to run `vvv open data.csv`, instead of reporting a bare unknown command.
+- **Unknown commands:** the core returns `unknown command: <name>`; the CLI prints `error: unknown command: <name>` to `stderr` and a separate ``hint: run `vvv --help` for CLI usage, or `vvv help` for the command list`` line. No special hints exist for commands that are not in the catalog.
 - **Exit codes:** `0` when all commands succeed; non-zero on parse/execution failure (printing the error message to `stderr`).
 
 ## 5. In-GUI Command Prompt (`vvv-ui`)
@@ -390,28 +483,30 @@ The hidden-column set and the search string are core state, so the panel, the CL
 The command bar is the `vvv-ui` presentation of the same engine. Its layout, states, candidate popup, detail card, and key handling are specified in [command-bar-ui.md](command-bar-ui.md); this section summarizes the contract.
 
 1. **Modal Command Bar (`:`):**
-   - Pressing `:` when the chart has focus opens the command line. `:` is the single activation key.
-   - `Esc` cancels and closes the prompt without modifying state; `Enter` executes the line and records it in session command history (`Up` / `Down` cycles history).
+   - Pressing `:` when the chart has focus opens the command line. `:` is the single activation key; it moves the transient keyboard focus to the input without changing the structural focus path.
+   - `Esc` cancels and closes the prompt without modifying state; `Enter` executes the line against the existing focus path and records it in session command history (`Up` / `Down` cycles history).
+   - A line may contain several commands separated by `;` outside quotes; they run in order, each outcome is shown, errors do not stop the line, and `quit` does.
 2. **Candidate Popup and Detail Card:**
    - As the user types after `:`, a multi-column candidate popup appears above the bottom panel. Level-1 entries show only canonical command names; aliases, syntax, and descriptions live in the Level-2 detail card.
-   - Candidates are filtered against `vvv_core::command::catalog()` by prefix first, then substring match across canonical names and aliases.
+   - Candidates are filtered against `vvv_core::command::catalog()` (`CommandSpec` list) by prefix first, then substring match across canonical names and aliases.
    - `Tab` / `Shift+Tab` (also `Ctrl+N` / `Ctrl+P`) select the next/previous candidate and substitute its canonical name into the input. There is no separate accept step: continue with a space and arguments, or press `Enter`.
-3. **Status and Help:**
-   - The status bar shows the last command outcome and live chart context; it does not permanently display key-binding hints.
-   - `?` / `help` provides the command and key reference when needed.
+   - The Level-2 card is rendered from the highlighted `CommandSpec`: summary, syntax args, aliases and the availability reason; option details stay in `help <command>`.
+3. **Availability and Help:**
+   - Availability comes from `CommandSpec::availability` / `CommandSpec::unavailable_reason(&CoreState)` (`Always`, `NeedsAnnotations`, `NeedsProfile`); unavailable commands stay visible and dimmed and execution still validates in the core.
+   - The status bar shows the last command outcome, compact focus coordinates, and live chart context; it does not permanently display key-binding hints.
+   - `help` details and the command reference are generated from the same `CommandSpec` metadata.
 
-## 6. Stage 1 Implementation Boundaries
+## 6. Current Implementation Boundaries
 
-For Stage 1 Task 4 (_Unified command surface_), keep the scope tight:
-
-- Implement the command AST, parser, static catalog, and `CoreState::execute` / `execute_script` in `vvv-core` with unit tests covering valid commands, aliases, quoted arguments, comments, and error cases.
-- Wire CLI argument and `--stdin` batch execution in `vvv-app` with headless integration tests; bare `vvv` alone launches the GUI.
-- Provide the prompt state/filtering helper (or minimal `egui` command-bar widget) in `vvv-ui` backed by the `vvv-core` catalog, without building full side panels yet.
-- File I/O in `open` / `save` may use lightweight state/stub hooks if Stage 1 Task 6 (CSV loader) is not yet implemented, keeping the command signatures stable.
+- **Core:** `vvv-core` implements the command AST, parser (`parse`, `split_sequence`), `CommandSpec` catalog with metadata, and `CoreState::execute` / `execute_sequence` / `execute_script`, including focus/address resolution, dataset registry, per-view series list, parsing profiles, dataset table and presentation. Unit and integration tests cover valid commands, aliases, quoting, comments, selectors, open modes, datasets, axes, range/fit/pin and error cases.
+- **CLI:** `vvv-app` wires argument commands, `-c`/`--command`, `exec`, `--stdin` and bare-GUI launch against the same engine; headless integration tests cover the CLI paths.
+- **GUI:** `vvv-ui` provides the prompt state/filtering helpers and temporary overlays (Level-1/Level-2) backed by the `CommandSpec` catalog, with focus coordinates in the status/command bar.
+- **File I/O:** CSV loading, parsing-profile stores and dataset tables are implemented directly; there are no stub file-I/O hooks for `open`.
+- **Deferred:** session file format and persistence belong to Stage 4 (task 4.13); reserved names (`layout`, `series-add`, `counts`, `screenshot`, `cursor`, `reset`) are not in the catalog yet; `pane=` addressing arrives with 2.12; `views` is not introduced.
 
 ## 7. Approved Command-Model Decisions
 
-These decisions are implemented in the catalog above: `fit` replaced the old auto-fit `reset`, and the `axis=`/`axes=` selectors are available. The hard `reset` in §7.3 remains a future task.
+These decisions are implemented in the catalog above and in `vvv-core` (2.11.3): flat selectors, the default focus target, global-vs-targeted rules, `range`/`fit`/`pin`, symmetric axis names, the dataset registry and dataset table, strict `open` modes, and `CommandSpec` metadata. The hard `reset` in §7.3 remains a future task.
 
 ### 7.1 Axis selectors
 
@@ -419,16 +514,16 @@ Axes are first-class targets, but the verb stays short. Two selectors encode int
 
 | Selector              | Arity       | Used by        | Meaning                                      |
 | :-------------------- | :---------- | :------------- | :------------------------------------------- |
-| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `range-mode`, `vline`, `hline`, `zone` | The single concrete side axis (`bottom`, `top`, `left`, `right`), or a group `x`/`y` that resolves to exactly one existing axis. |
+| `axis=<id>`           | exactly one | `range`, `zoom`, `pan` (Y component), `pin`, `vline`, `hline`, `zone` | The single concrete side axis (`bottom`, `top`, `left`, `right`), or a group `x`/`y` that resolves to exactly one existing axis. |
 | `axes=<id>[,<id>...]` | one or more | `chart`, `fit` | Apply the same setting to every listed axis. |
 
 Rules:
 
 - A command accepts either `axis=` or `axes=`, never both.
-- `axis=` rejects a comma list; `axes=` accepts a comma-separated list.
+- `axis=` rejects a comma list; `axes=` accepts a comma-separated list and collapses duplicate axes to the first occurrence.
 - `chart` keeps `axes=`; `fit` uses `axes=`; single-value view and annotation commands use `axis=`.
-- Defaults: horizontal commands use `x` (the single horizontal axis wherever it is placed); Y commands default to `right`.
-- Axis identifiers are symmetric for X and Y: concrete sides `bottom`, `top`, `left`, `right`; groups `x` = `bottom` + `top`, `y` = `left` + `right`, and `all` = every existing axis. There are at most four axes per view/chart pane, one per side; numbered side axes such as `left2`, `right2`, `top2` are not planned. `bottom` and `top` are placement sides, not a "main" axis: the single logical X axis may sit at either side and is addressed by `x` regardless of placement. Different series units are handled by a linear transform or percentage/indexed normalization, not by extra axes. In `axis=`, a group token is accepted only when it resolves to one existing axis; otherwise use a concrete side or `axes=`.
+- Defaults: horizontal commands use `x` (the single horizontal axis wherever it is placed); `pan` Y defaults to `right`.
+- Axis identifiers are symmetric for X and Y: concrete sides `bottom`, `top`, `left`, `right`; groups `x` = `bottom` + `top`, `y` = `left` + `right`, and `all` = every existing axis. There are at most four axes per view/chart pane, one per side; numbered side axes such as `left2`, `right2`, `top2`, `bottom2` are not planned. `bottom` and `top` are placement sides, not a "main" axis: the single logical X axis may sit at either side and is addressed by `x` regardless of placement. Different series units are handled by a linear transform or percentage/indexed normalization, not by extra axes. In `axis=`, a group token is accepted only when it resolves to one existing axis; otherwise use a concrete side or `axes=`. Currently the horizontal axis is on the bottom (`bottom`/`x`), `top` has no axis and is rejected, and on OHLC the left axis is unavailable (`axis=left` is rejected; `axis=y` resolves to `right`).
 
 ```text
 chart axes=x,right grid=false
@@ -437,14 +532,16 @@ range 0 10 axis=right
 range 0 10 axis=bottom
 hline 1.25 axis=left
 vline 42 axis=x
+pin axis=right
 ```
 
-### 7.2 Range and mode commands
+### 7.2 Range, fit and pin commands
 
-- `fit [axes=...]` auto-fits the selected axes (default: all). It never asks for confirmation.
-- `range`, `zoom` and `pan` set the targeted axis to manual. `pan` by X never changes a Y mode.
-- `range-mode axis=<id> mode=auto|manual` switches one axis explicitly without changing its current range. Switching to manual keeps the current visible range; switching to auto hands the axis back to the data.
-- Range modes are per axis and persisted with the viewport in sessions.
+- `fit [axes=...]` auto-fits the selected axes (default: all) and returns them to automatic mode. It never asks for confirmation. It is the only command that returns an axis to automatic mode and refits.
+- `range <min> <max> [axis=]` sets an explicit manual range; `zoom` and `pan` set only the targeted axis to manual. `pan` by X never changes a Y mode, and a Y pan never changes X.
+- `pin [axis=]` freezes the current visible range of the targeted axis as manual without changing its bounds and without refitting. It is distinct from the future axis-range clamp (task 3.16): `pin` changes only the mode, while a clamp will constrain how far pan/zoom may move.
+- `range`, `zoom`, `fit`, `pin` and `pan` have no `mode=` option; any unknown option is rejected as an ordinary unknown option.
+- Range modes are per axis and live in core state now; they will be persisted with the viewport in sessions.
 - `auto` currently means the vendor `AxisRange::Auto` over all visible data. Fitting Y to only the data inside the current X viewport is a separate future mode (`auto-window`, see [ROADMAP.md](../ROADMAP.md)).
 
 ### 7.3 Destructive commands and `reset`
@@ -457,4 +554,4 @@ vline 42 axis=x
   - headless/script/agent input: fail with an actionable hint to rerun with `confirm=true` instead of blocking on a prompt.
 - `confirm=true` is an explicit opt-in, not a replacement for validation; a rejected command still changes nothing.
 
-Implementation status: the catalog above implements `fit`, per-axis `auto`/`manual`, and the `axis=`/`axes=` selectors. The hard `reset` and the other destructive commands in §7.3 remain future work.
+Implementation status: the catalog above implements `fit`, per-axis automatic/manual behavior through `fit` and `pin`, and the `axis=`/`axes=` selectors. The hard `reset` and the other destructive commands in §7.3 remain future work.
