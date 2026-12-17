@@ -176,20 +176,173 @@ fn explicit_mapping_requires_y_or_ohlc() {
 }
 
 #[test]
-fn place_new_and_split_are_rejected() {
+fn open_places_new_views_by_default_and_focuses_them() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    assert_eq!(one.get(), 1);
+    assert_eq!(state.layout(), SplitSide::Right);
+
+    state.execute(&format!(
+        "{} x=date y=close",
+        open_command(&fixture("timestamp.csv"))
+    ))?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    assert_eq!(two.get(), 2);
+    assert_eq!(state.focus_coordinates(), "v:2");
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, two]);
+    assert_eq!(state.view_series_for(one).len(), 1);
+    assert_eq!(state.view_series_for(two).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn open_explicit_split_updates_layout_and_places_relative_to_focus() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+
+    state.execute(&format!(
+        "{} x=date y=close place=new split=left",
+        open_command(&fixture("timestamp.csv"))
+    ))?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    assert_eq!(state.layout(), SplitSide::Left);
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, one]);
+
+    state.execute("layout split=bottom")?;
+    assert_eq!(state.layout(), SplitSide::Bottom);
+    state.execute(&format!(
+        "{} x=x y=y place=new",
+        open_command(&fixture("simple.csv"))
+    ))?;
+    let three = state.focus_path().view.ok_or("view three")?;
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, three, one]);
+    Ok(())
+}
+
+#[test]
+fn open_rejects_invalid_placement_combinations() -> TestResult {
     let path = quote(&fixture("simple.csv").to_string_lossy());
     let mut state = CoreState::new();
-    for line in [
-        format!("open {path} x=x y=y place=new"),
-        format!("open {path} x=x y=y split=right"),
-        format!("open {path} x=x y=y place=replace split=bottom"),
-        format!("open {path} x=x y=y place=sideways"),
-        format!("open {path} x=x y=y split=centre"),
+    state.execute(&format!("open {path} x=x y=y"))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+
+    for (line, needle) in [
+        (format!("open {path} x=x y=y view=1"), "place=replace"),
+        (
+            format!("open {path} x=x y=y place=new view=1"),
+            "place=new cannot be combined with view=",
+        ),
+        (
+            format!("open {path} x=x y=y split=right"),
+            "split= requires explicit place=new",
+        ),
+        (
+            format!("open {path} x=x y=y place=replace split=bottom"),
+            "split= requires explicit place=new",
+        ),
+        (
+            format!("open {path} x=x y=y place=sideways"),
+            "unknown place",
+        ),
+        (format!("open {path} x=x y=y split=centre"), "unknown split"),
     ] {
-        assert!(state.execute(&line).is_err(), "accepted `{line}`");
+        let error = state.execute(&line).expect_err(&line);
+        assert!(error.to_string().contains(needle), "`{line}`: {error}");
     }
-    assert!(state.datasets().is_empty());
-    assert!(state.focus_path().view.is_none());
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one]);
+    Ok(())
+}
+
+#[test]
+fn open_dataset_only_rejects_placement_keys() -> TestResult {
+    let path = quote(&fixture("simple.csv").to_string_lossy());
+    for options in ["place=new", "place=replace", "split=right", "view=1"] {
+        let mut state = CoreState::new();
+        if options == "view=1" {
+            state.create_view();
+        }
+        let error = state
+            .execute(&format!("open {path} {options}"))
+            .expect_err(options);
+        assert!(
+            error.to_string().contains("dataset-only"),
+            "{options}: {error}"
+        );
+        assert_eq!(
+            state.focus_path().view,
+            if options == "view=1" {
+                ViewId::new(1)
+            } else {
+                None
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn layout_command_sets_global_side_without_moving_focus() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let focus = state.focus_path().clone();
+    assert_eq!(state.layout(), SplitSide::Right);
+
+    let output = state.execute("layout")?;
+    assert_eq!(output.message, "layout: right");
+    state.execute("layout split=top")?;
+    assert_eq!(state.layout(), SplitSide::Top);
+    assert_eq!(state.focus_path(), &focus);
+    assert_eq!(state.focus_path().view, Some(one));
+
+    for line in [
+        "layout place=new",
+        "layout split=center",
+        "layout split=left view=1",
+        "layout split=left pane=1",
+        "layout right",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+    assert_eq!(state.layout(), SplitSide::Top);
+    Ok(())
+}
+
+#[test]
+fn dataset_entry_mapping_is_not_overwritten_by_reuse() -> TestResult {
+    let dataset = temp_file("reuse-mapping", "csv");
+    std::fs::write(&dataset, "x,a,b\n1,10,100\n2,20,200\n")?;
+    let path = quote(&dataset.to_string_lossy());
+    let mut state = CoreState::new();
+    state.execute(&format!("open {path} x=x y=a"))?;
+    assert_eq!(
+        state.datasets()[0]
+            .dataset
+            .series_names()
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+    state.execute(&format!("open {path} x=x y=b"))?;
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(
+        state.datasets()[0]
+            .dataset
+            .series_names()
+            .collect::<Vec<_>>(),
+        ["a"],
+        "reuse for another view keeps the registered mapping"
+    );
+    assert_eq!(
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["b"])
+    );
+    assert!(state.datasets()[0].name().contains("reuse-mapping"));
+    let _ = std::fs::remove_file(&dataset);
+    Ok(())
 }
 
 #[test]
@@ -247,7 +400,7 @@ fn view_selector_replaces_without_moving_focus() -> TestResult {
     assert_eq!(state.focus_path().view, Some(two));
 
     let output = state.execute(&format!(
-        "{} view={}",
+        "{} place=replace view={}",
         open_command(&fixture("timestamp.csv")),
         one.get()
     ))?;

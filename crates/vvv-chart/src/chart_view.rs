@@ -10,14 +10,14 @@
 //! logical coordinates, so pan, zoom and prepends need no layer rebuild.
 
 use ferrochart_core::chart::{ChartDataView, ChartOptions};
-use ferrochart_core::data::{LayerPluginId, SeriesId, ValueColumns};
+use ferrochart_core::data::{LayerPluginId, PaneId, SeriesId, ValueColumns};
 use ferrochart_core::frame::{Frame, Invalidation, SeriesKind};
 use ferrochart_core::geom::SizeCss;
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
-use vvv_core::ViewState;
+use vvv_core::{ViewState, VolumeMode};
 
 mod annotations;
 mod data;
@@ -30,7 +30,12 @@ mod tests;
 pub struct ChartView {
     chart: Chart,
     candle: SeriesId,
-    volume: SeriesId,
+    volume: Option<SeriesId>,
+    volume_pane: Option<PaneId>,
+    /// Applied volume mode and height fraction; a manual separator drag is
+    /// kept while this pair does not change.
+    volume_config: Option<(VolumeMode, f32)>,
+    has_volume: bool,
     /// Close projection of the bars, for the non-candle marks.
     close_columns: Option<ValueColumns>,
     /// The line-like series drawn when the mark is not `candles`.
@@ -46,10 +51,11 @@ pub struct ChartView {
     applied_revision: Option<u64>,
     /// Core view matching the last applied or read-back live view.
     synced_view: Option<ViewState>,
-    /// The annotation overlay, rebuilt only on a new revision pair.
-    annotations_layer: Option<LayerPluginId>,
-    /// `(annotations revision, data revision)` of the installed layer.
-    annotations_revision: Option<(u64, u64)>,
+    /// The annotation overlay layers, one per pane, rebuilt on a revision or
+    /// pane-set change.
+    annotations_layers: Vec<LayerPluginId>,
+    /// `(annotations revision, data revision, pane set)` of the installed layers.
+    annotations_revision: Option<(u64, u64, Vec<PaneId>)>,
 }
 
 impl ChartView {
@@ -64,14 +70,16 @@ impl ChartView {
             ..ChartOptions::default()
         });
         let candle = chart.add_candlestick()?;
-        let volume = chart.add_volume(candle)?;
         // Auto X keeps the same 3% air as the Plot; `fit` and a double-click
         // both use this single engine-side margin.
         chart.set_fit_margin(0.03);
         Ok(Self {
             chart,
             candle,
-            volume,
+            volume: None,
+            volume_pane: None,
+            volume_config: None,
+            has_volume: false,
             close_columns: None,
             close_series: None,
             ohlc_columns: None,
@@ -80,14 +88,14 @@ impl ChartView {
             presentation_revision: None,
             applied_revision: None,
             synced_view: None,
-            annotations_layer: None,
+            annotations_layers: Vec::new(),
             annotations_revision: None,
         })
     }
 
-    /// The volume series attached to the candles.
+    /// The volume series, or `None` when hidden or the data has no volume.
     #[must_use]
-    pub fn volume(&self) -> SeriesId {
+    pub fn volume(&self) -> Option<SeriesId> {
         self.volume
     }
 

@@ -286,6 +286,33 @@ fn keyboard_navigation_moves_the_visible_range() -> TestResult {
 }
 
 #[test]
+fn two_plot_views_apply_sync_without_echo() -> TestResult {
+    let series = numeric_series();
+    let data = dataset(&series);
+    let mut a = PlotView::new();
+    let mut b = PlotView::new();
+    a.set_data(&data, 1)?;
+    b.set_data(&data, 1)?;
+    let state = ViewState {
+        x: AxisView::manual(10.0, 20.0),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    a.apply_core_view_state(state, 1)?;
+    b.apply_core_view_state(state, 1)?;
+    assert_eq!(a.take_engine_view_state(), None);
+    assert_eq!(b.take_engine_view_state(), None);
+
+    a.plot_mut().set_view(AxisId::X, 12.0, 22.0)?;
+    let live = a.take_engine_view_state().ok_or("no read-back")?;
+    assert_eq!(live.x.mode, vvv_core::ViewMode::Manual);
+    b.apply_core_view_state(live, 2)?;
+    assert_eq!(b.take_engine_view_state(), None, "apply echoed back");
+    assert_eq!(a.live_view_state().x, b.live_view_state().x);
+    Ok(())
+}
+
+#[test]
 fn engine_view_is_read_back_once() -> TestResult {
     let series = numeric_series();
     let mut view = PlotView::new();

@@ -79,11 +79,13 @@ Independent of the GUI and of any specific chart backend.
 
 The split follows the axis model in [spec.md](spec.md): use `Plot` for continuous numeric/date, X–Y and categorical charts; use `Chart` for the discrete, bar-indexed market axis with OHLC/volume and financial drawing tools.
 
-Contract with the core: pass prepared columns once (avoid rebuilding mark data per frame), change only the viewport through `Plot::set_view` / `Chart::time_scale` / `handle_input`, and return navigation, hover and click events to the core/shell. One `Plot` or `Chart` stays alive per renderer so layer caches and internal LOD state remain valid.
+Contract with the core: pass prepared columns once (avoid rebuilding mark data per frame), change only the viewport through `Plot::set_view` / `Chart::time_scale` / `handle_input`, and return navigation, hover and click events to the core/shell. One `Plot` or `Chart` stays alive per renderer so layer caches and internal LOD state remain valid. Each view owns one `ChartRenderer` (holding one `PlotView` and one `ChartView`); multiple renderers share GPU resources through the public `ChartGpu`, so adding views does not duplicate device-side setup.
+
+**Multiple views and panes (2.12).** One `Plot` hosts several marks/series with independent left/right axes and per-series visibility. One OHLC `ChartView` draws volume as an overlay, in a separate pane, or off; a volume pane shares the chart time scale and has its own right price scale. Core annotations render in every pane (`vline`/`zone`), while `hline` and labels render only in the main pane. Separate graphical views synchronize through the core `ViewState` (not the vendor `SyncGroup`): X synchronizes between views with a compatible X `AxisKind`, while value axes stay independent. The source is the view whose live engine state is recorded; its enabled axes propagate to peers and peers are never read back, so there is no echo or feedback loop. `SyncScope { x, left, right }` is stored per view as the extension point for future selective axis sync. The UI arranges views by the global `layout` side and routes input to the view under the cursor/focus.
 
 **Presentation state.** `vvv-core` owns the view-level `ChartStyle` and each series' `Presentation`; core setters bump a monotonic `presentation_revision`. The chart layer compares `(data_revision, presentation_revision)` and, when either changed, re-applies axis and mark options once, rebuilding mark data only for a new `data_revision` (and replacing a mark at the same index when its kind switches). `ChartView` follows the same split: a new `data_revision` replaces the OHLC columns, while a presentation-only revision updates `SeriesOptions` (color, `visible`) and `Appearance` (`price_axis`, `time_axis`, `grid`). Pan/zoom still changes only the viewport and never re-enters the data path.
 
-Annotations are a first-party `LayerPlugin` overlay on the market `Chart` (the primary pane) as well as plot rules on `Plot`; both read the core `Annotation` model in logical coordinates, so pan/zoom and prepends need no data rebuild.
+Annotations are a first-party `LayerPlugin` overlay on the market `Chart` (all panes for `vline`/`zone`, main pane for `hline`/labels) as well as plot rules on `Plot`; both read the core `Annotation` model in logical coordinates, so pan/zoom and prepends need no data rebuild.
 
 Host decision: the UI host is `egui`/`eframe`; `ferrochart-winit` is deliberately not vendored. Rationale and the `egui` vs `winit` comparison: [ferrochart-audit.ru.md](ferrochart-audit.ru.md) (RU).
 
@@ -123,7 +125,8 @@ A thin wrapper over the same set of core/CLI operations, not separate business l
 - Concrete working cache and session file formats
 - Screenshot-overlay rendering: the engine has no image-underlay draw command; the layer will be first-party (`vvv-chart`) or composed in `egui`, anchored via `Plot::value_to_px` / `px_to_value`
 - Streaming disk reads on pan (start with "series in RAM + LOD")
-- Generic-`Plot` multi-panel synchronization (several `Plot` instances or `Chart` panes)
+- Selective axis synchronization commands and persisted sync configuration (`SyncScope` flags are stored per view; 2.12 synchronizes X only and has no sync command)
+- Cross-dataset series on one view (task 3.11); indicator panes (beyond volume)
 - A left value axis on the market `Chart`: the vendor exposes only the right price scale, so OHLC commands reject `axis=left` and `fit axes=left` until that becomes vendor work
 
 ## Related Documents

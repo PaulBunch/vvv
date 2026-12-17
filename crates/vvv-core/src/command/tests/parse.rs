@@ -179,7 +179,7 @@ fn find_matches_aliases_case_insensitively() {
     assert_eq!(find("INFO").map(|spec| spec.name), Some("status"));
     assert_eq!(find("?").map(|spec| spec.name), Some("help"));
     assert!(find("missing").is_none());
-    for absent in ["save", "load-session", "views", "layout", "series-add"] {
+    for absent in ["save", "load-session", "views", "counts", "screenshot"] {
         assert!(find(absent).is_none(), "`{absent}` must not exist");
     }
 }

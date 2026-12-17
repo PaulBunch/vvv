@@ -29,7 +29,7 @@ use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
-use ferrochart_render_wgpu::{GpuContext, WgpuRenderer};
+use ferrochart_render_wgpu::{GpuContext, SharedResources, WgpuRenderer};
 use ferrochart_text::TextEngine;
 use vvv_core::{Annotation, ChartStyle, Dataset, ViewState};
 
@@ -53,6 +53,57 @@ pub enum Backend {
 enum BackendImpl {
     Wgpu(Box<WgpuRenderer>),
     Cpu(Box<CpuRenderer>),
+}
+
+/// Shared offscreen `wgpu` resources for several [`ChartRenderer`]s.
+///
+/// Each renderer keeps its own offscreen target and layer caches; the
+/// pipelines and glyph atlases are shared, so a multi-view host creates one
+/// [`ChartGpu`] and a renderer per view.
+#[derive(Debug)]
+pub struct ChartGpu {
+    ctx: GpuContext,
+    shared: SharedResources,
+}
+
+impl ChartGpu {
+    /// Builds shared offscreen resources from the host's `wgpu` objects.
+    #[must_use]
+    pub fn new(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
+        let ctx = GpuContext {
+            instance,
+            adapter,
+            device,
+            queue,
+        };
+        let shared = SharedResources::offscreen(&ctx);
+        Self { ctx, shared }
+    }
+
+    /// The shared `wgpu` device.
+    #[must_use]
+    pub fn device(&self) -> &wgpu::Device {
+        &self.ctx.device
+    }
+
+    /// A renderer with its own offscreen target and caches on the shared
+    /// resources, using the Lilex mono font.
+    #[must_use]
+    pub fn renderer(&self) -> ChartRenderer {
+        let renderer = with_mono_font(WgpuRenderer::offscreen_shared(&self.ctx, &self.shared));
+        ChartRenderer {
+            backend: BackendImpl::Wgpu(Box::new(renderer)),
+            device: Some(self.ctx.device.clone()),
+            plot: PlotView::new(),
+            chart: None,
+            active: ActiveView::Plot,
+        }
+    }
 }
 
 /// Owns the selected renderer and the reused [`PlotView`].
@@ -114,13 +165,7 @@ impl ChartRenderer {
         #[cfg(not(target_arch = "wasm32"))]
         if prefer_gpu && let Ok(ctx) = GpuContext::headless() {
             let device = ctx.device.clone();
-            let mut renderer = WgpuRenderer::offscreen(&ctx);
-            if let Ok(id) = renderer
-                .text_engine_mut()
-                .add_font(crate::MONO_FONT.to_vec())
-            {
-                renderer.text_engine_mut().set_default_font(id);
-            }
+            let renderer = with_mono_font(WgpuRenderer::offscreen(&ctx));
             return Self {
                 backend: BackendImpl::Wgpu(Box::new(renderer)),
                 device: Some(device),
@@ -149,13 +194,7 @@ impl ChartRenderer {
             device: device.clone(),
             queue,
         };
-        let mut renderer = WgpuRenderer::offscreen(&ctx);
-        if let Ok(id) = renderer
-            .text_engine_mut()
-            .add_font(crate::MONO_FONT.to_vec())
-        {
-            renderer.text_engine_mut().set_default_font(id);
-        }
+        let renderer = with_mono_font(WgpuRenderer::offscreen(&ctx));
         Self {
             backend: BackendImpl::Wgpu(Box::new(renderer)),
             device: Some(device),
@@ -457,6 +496,18 @@ impl ChartRenderer {
                 .ok_or(RenderError::InvalidSize),
         }
     }
+}
+
+/// Installs Lilex as the default text-engine font, keeping the bundled
+/// ASCII/symbol subset as the fallback for glyphs Lilex lacks.
+fn with_mono_font(mut renderer: WgpuRenderer) -> WgpuRenderer {
+    if let Ok(id) = renderer
+        .text_engine_mut()
+        .add_font(crate::MONO_FONT.to_vec())
+    {
+        renderer.text_engine_mut().set_default_font(id);
+    }
+    renderer
 }
 
 /// Lilex answers `FontId(0)`; the bundled ASCII/symbol subset stays the

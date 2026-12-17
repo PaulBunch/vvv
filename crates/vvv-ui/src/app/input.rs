@@ -4,6 +4,8 @@
 //! Input bridge: command-line execution and the `egui` event translation that
 //! the engines consume. Navigation math itself stays in the engines.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 
 use ferrochart_core::geom::{Css, PointCss};
@@ -12,7 +14,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_core::{CoreState, KeyboardFocus};
+use vvv_core::{CoreState, KeyboardFocus, ViewId};
 
 use super::VvvApp;
 
@@ -55,6 +57,364 @@ impl VvvApp {
         if ctx.input(|input| input.key_pressed(egui::Key::Questionmark)) {
             self.run_line("help");
         }
+    }
+
+    /// Routes this frame's `egui` events to the view under the pointer, the
+    /// captured drag view, or the focused view for keyboard input.
+    pub(super) fn collect_view_events(
+        &mut self,
+        ctx: &egui::Context,
+        rects: &[(ViewId, egui::Rect)],
+        pixels_per_point: f32,
+    ) -> BTreeMap<ViewId, Vec<InputEvent>> {
+        let mut out: BTreeMap<ViewId, Vec<InputEvent>> = BTreeMap::new();
+        if self.prompt.is_active() {
+            if let Some(view) = self.capture.take() {
+                out.entry(view)
+                    .or_default()
+                    .push(InputEvent::PointerCancel { id: 0 });
+            }
+            for surface in self.surfaces.values_mut() {
+                surface.pointer_inside = false;
+            }
+            if let Some(empty) = self.empty.as_mut() {
+                empty.pointer_inside = false;
+            }
+            return out;
+        }
+
+        let time_ms = ctx.input(|input| input.time * 1000.0);
+        let wants_keyboard = ctx.egui_wants_keyboard_input();
+        let rect_of = |view: ViewId| {
+            rects
+                .iter()
+                .find(|(id, _)| *id == view)
+                .map(|(_, rect)| *rect)
+        };
+        let hit = |pos: egui::Pos2| {
+            rects
+                .iter()
+                .find(|(_, rect)| rect.contains(pos))
+                .map(|(view, _)| *view)
+        };
+
+        ctx.input(|input| {
+            let pointer = input.pointer.hover_pos();
+            for event in &input.events {
+                if wants_keyboard && matches!(event, egui::Event::Key { .. }) {
+                    continue;
+                }
+                match event {
+                    egui::Event::PointerMoved(_) => {
+                        let mods = map_modifiers(input.modifiers);
+                        if let Some(cap) = self.capture {
+                            if let (Some(rect), Some(surface)) =
+                                (rect_of(cap), self.surfaces.get_mut(&cap))
+                            {
+                                let mut captured = true;
+                                map_chart_event(
+                                    event,
+                                    rect,
+                                    pixels_per_point,
+                                    time_ms,
+                                    mods,
+                                    pointer,
+                                    &mut captured,
+                                    &mut surface.pointer_inside,
+                                    out.entry(cap).or_default(),
+                                );
+                            }
+                            for (view, _) in rects {
+                                if *view == cap {
+                                    continue;
+                                }
+                                if let Some(surface) = self.surfaces.get_mut(view)
+                                    && surface.pointer_inside
+                                {
+                                    surface.pointer_inside = false;
+                                    out.entry(*view).or_default().push(InputEvent::PointerLeave);
+                                }
+                            }
+                        } else {
+                            for (view, rect) in rects {
+                                let Some(surface) = self.surfaces.get_mut(view) else {
+                                    continue;
+                                };
+                                let mut captured = false;
+                                map_chart_event(
+                                    event,
+                                    *rect,
+                                    pixels_per_point,
+                                    time_ms,
+                                    mods,
+                                    pointer,
+                                    &mut captured,
+                                    &mut surface.pointer_inside,
+                                    out.entry(*view).or_default(),
+                                );
+                            }
+                        }
+                    }
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        ..
+                    } => {
+                        if map_button(*button).is_none() {
+                            continue;
+                        }
+                        let mods = map_modifiers(input.modifiers);
+                        if *pressed && self.capture.is_none() {
+                            let Some(view) = hit(*pos) else {
+                                continue;
+                            };
+                            let Some(rect) = rect_of(view) else {
+                                continue;
+                            };
+                            let _ = self.core.activate_view(view);
+                            self.table_state.focused = false;
+                            if self.core.keyboard_focus() == KeyboardFocus::Table {
+                                self.core.set_keyboard_focus(KeyboardFocus::Chart);
+                            }
+                            let Some(surface) = self.surfaces.get_mut(&view) else {
+                                continue;
+                            };
+                            let mut captured = false;
+                            map_chart_event(
+                                event,
+                                rect,
+                                pixels_per_point,
+                                time_ms,
+                                mods,
+                                pointer,
+                                &mut captured,
+                                &mut surface.pointer_inside,
+                                out.entry(view).or_default(),
+                            );
+                            if captured {
+                                self.capture = Some(view);
+                            }
+                        } else if let Some(cap) = self.capture {
+                            let Some(rect) = rect_of(cap) else {
+                                self.capture = None;
+                                continue;
+                            };
+                            let Some(surface) = self.surfaces.get_mut(&cap) else {
+                                self.capture = None;
+                                continue;
+                            };
+                            let mut captured = true;
+                            map_chart_event(
+                                event,
+                                rect,
+                                pixels_per_point,
+                                time_ms,
+                                mods,
+                                pointer,
+                                &mut captured,
+                                &mut surface.pointer_inside,
+                                out.entry(cap).or_default(),
+                            );
+                            if !captured {
+                                self.capture = None;
+                            }
+                        } else if !*pressed {
+                            let Some(view) = hit(*pos) else {
+                                continue;
+                            };
+                            let Some(rect) = rect_of(view) else {
+                                continue;
+                            };
+                            let Some(surface) = self.surfaces.get_mut(&view) else {
+                                continue;
+                            };
+                            let mut captured = false;
+                            map_chart_event(
+                                event,
+                                rect,
+                                pixels_per_point,
+                                time_ms,
+                                mods,
+                                pointer,
+                                &mut captured,
+                                &mut surface.pointer_inside,
+                                out.entry(view).or_default(),
+                            );
+                        }
+                    }
+                    egui::Event::PointerGone => {
+                        if let Some(cap) = self.capture.take() {
+                            if let (Some(rect), Some(surface)) =
+                                (rect_of(cap), self.surfaces.get_mut(&cap))
+                            {
+                                let mut captured = true;
+                                map_chart_event(
+                                    event,
+                                    rect,
+                                    pixels_per_point,
+                                    time_ms,
+                                    Modifiers::default(),
+                                    pointer,
+                                    &mut captured,
+                                    &mut surface.pointer_inside,
+                                    out.entry(cap).or_default(),
+                                );
+                            }
+                            for (view, _) in rects {
+                                if *view == cap {
+                                    continue;
+                                }
+                                if let Some(surface) = self.surfaces.get_mut(view)
+                                    && surface.pointer_inside
+                                {
+                                    surface.pointer_inside = false;
+                                    out.entry(*view).or_default().push(InputEvent::PointerLeave);
+                                }
+                            }
+                        } else {
+                            for (view, rect) in rects {
+                                let Some(surface) = self.surfaces.get_mut(view) else {
+                                    continue;
+                                };
+                                if !surface.pointer_inside {
+                                    continue;
+                                }
+                                let mut captured = false;
+                                map_chart_event(
+                                    event,
+                                    *rect,
+                                    pixels_per_point,
+                                    time_ms,
+                                    Modifiers::default(),
+                                    pointer,
+                                    &mut captured,
+                                    &mut surface.pointer_inside,
+                                    out.entry(*view).or_default(),
+                                );
+                            }
+                        }
+                    }
+                    egui::Event::MouseWheel { .. } | egui::Event::Zoom(_) => {
+                        if let Some(pos) = pointer
+                            && let Some(view) = hit(pos)
+                            && let Some(rect) = rect_of(view)
+                            && let Some(surface) = self.surfaces.get_mut(&view)
+                        {
+                            let mods = map_modifiers(input.modifiers);
+                            let mut captured = self.capture == Some(view);
+                            map_chart_event(
+                                event,
+                                rect,
+                                pixels_per_point,
+                                time_ms,
+                                mods,
+                                pointer,
+                                &mut captured,
+                                &mut surface.pointer_inside,
+                                out.entry(view).or_default(),
+                            );
+                        }
+                    }
+                    egui::Event::Key { .. } => {
+                        let Some(view) = self.core.focus_path().view else {
+                            continue;
+                        };
+                        let Some(rect) = rect_of(view) else {
+                            continue;
+                        };
+                        let Some(surface) = self.surfaces.get_mut(&view) else {
+                            continue;
+                        };
+                        let mods = map_modifiers(input.modifiers);
+                        let mut captured = self.capture == Some(view);
+                        map_chart_event(
+                            event,
+                            rect,
+                            pixels_per_point,
+                            time_ms,
+                            mods,
+                            pointer,
+                            &mut captured,
+                            &mut surface.pointer_inside,
+                            out.entry(view).or_default(),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if input
+                .pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+                && let Some(pos) = pointer
+                && let Some(view) = hit(pos)
+                && let Some(rect) = rect_of(view)
+            {
+                out.entry(view).or_default().push(InputEvent::DoubleClick {
+                    pos: map_pos(pos, rect, pixels_per_point),
+                    button: Button::Left,
+                });
+            }
+        });
+        out
+    }
+
+    /// Legacy single-rect collector used by mapping tests.
+    #[cfg(test)]
+    pub(super) fn collect_chart_events(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        pixels_per_point: f32,
+    ) -> Vec<InputEvent> {
+        if self.prompt.is_active() {
+            return Vec::new();
+        }
+        if let Some(view) = self
+            .core
+            .focus_path()
+            .view
+            .or_else(|| self.core.view_ids().next())
+        {
+            let mut routed = self.collect_view_events(ctx, &[(view, rect)], pixels_per_point);
+            return routed.remove(&view).unwrap_or_default();
+        }
+        let mut events = Vec::new();
+        let mut capture = false;
+        let mut inside = false;
+        let time_ms = ctx.input(|input| input.time * 1000.0);
+        let wants_keyboard = ctx.egui_wants_keyboard_input();
+        ctx.input(|input| {
+            let mods = map_modifiers(input.modifiers);
+            let pointer = input.pointer.hover_pos();
+            for event in &input.events {
+                if wants_keyboard && matches!(event, egui::Event::Key { .. }) {
+                    continue;
+                }
+                map_chart_event(
+                    event,
+                    rect,
+                    pixels_per_point,
+                    time_ms,
+                    mods,
+                    pointer,
+                    &mut capture,
+                    &mut inside,
+                    &mut events,
+                );
+            }
+            if input
+                .pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+                && let Some(pos) = pointer.filter(|pos| rect.contains(*pos))
+            {
+                events.push(InputEvent::DoubleClick {
+                    pos: map_pos(pos, rect, pixels_per_point),
+                    button: Button::Left,
+                });
+            }
+        });
+        events
     }
 }
 

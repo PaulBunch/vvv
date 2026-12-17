@@ -13,6 +13,7 @@ mod data;
 mod exec;
 mod options;
 mod query;
+mod series;
 mod syntax;
 mod viewport;
 

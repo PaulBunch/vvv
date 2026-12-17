@@ -139,6 +139,119 @@ fn auto_x_leaves_air_around_the_bars() -> TestResult {
     Ok(())
 }
 
+fn long_view() -> Result<ChartView, Box<dyn std::error::Error>> {
+    let n = 60;
+    let bars = OhlcBars {
+        time: (0..n).map(|i| i as f64 * 60.0).collect(),
+        open: vec![100.0; n],
+        high: vec![105.0; n],
+        low: vec![95.0; n],
+        close: vec![101.0; n],
+        volume: None,
+    };
+    let mut named = NamedSeries::new("ohlc", Series::with_ohlc(bars));
+    named.presentation.mark = vvv_core::MarkKind::Candles;
+    let data = Dataset::new("test", vec![named]);
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    view.set_data(&data, 1)?;
+    Ok(view)
+}
+
+#[test]
+fn fractional_manual_x_round_trips_through_seconds() -> TestResult {
+    let mut view = long_view()?;
+    let state = ViewState {
+        x: AxisView::manual(330.0, 870.0),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 10)?);
+    assert_eq!(view.take_engine_view_state(), None);
+    view.build_frame(0.0, &MonoMeasurer);
+    let live = view.take_engine_view_state().ok_or("no read-back")?;
+    assert_eq!(live.x.mode, ViewMode::Manual);
+    assert!((live.x.min - 330.0).abs() < 1e-3, "x min {}", live.x.min);
+    assert!((live.x.max - 870.0).abs() < 1e-3, "x max {}", live.x.max);
+    assert_eq!(view.take_engine_view_state(), None);
+    Ok(())
+}
+
+#[test]
+fn fractional_x_pan_and_sync_do_not_drift() -> TestResult {
+    let mut a = long_view()?;
+    let mut b = long_view()?;
+    a.build_frame(0.0, &MonoMeasurer);
+    b.build_frame(0.0, &MonoMeasurer);
+    let state = ViewState {
+        x: AxisView::manual(330.0, 870.0),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(a.apply_view(state, 1)?);
+    assert!(b.apply_view(state, 1)?);
+    a.build_frame(0.0, &MonoMeasurer);
+    b.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(a.take_engine_view_state(), None);
+    assert_eq!(b.take_engine_view_state(), None);
+
+    a.handle_input(InputEvent::Key {
+        key: Key::ArrowLeft,
+        pressed: true,
+        mods: Modifiers::default(),
+    });
+    let moved = a
+        .take_engine_view_state()
+        .ok_or("pan produced no read-back")?;
+    assert_eq!(moved.x.mode, ViewMode::Manual);
+    assert!(
+        moved.x.min < 330.0,
+        "pan did not move left: {}",
+        moved.x.min
+    );
+    b.apply_view(moved, 2)?;
+    assert_eq!(b.take_engine_view_state(), None, "sync echoed back");
+    b.build_frame(0.0, &MonoMeasurer);
+    let a_range = a.chart.time_scale().visible_range();
+    let b_range = b.chart.time_scale().visible_range();
+    assert!(
+        (a_range.0 - b_range.0).abs() < 1e-6,
+        "x drift {} vs {}",
+        a_range.0,
+        b_range.0
+    );
+    assert!(
+        (a_range.1 - b_range.1).abs() < 1e-6,
+        "x drift {} vs {}",
+        a_range.1,
+        b_range.1
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_time_index_view_is_a_no_op() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    let state = ViewState {
+        x: AxisView::manual(0.0, 100.0),
+        left: AxisView::auto(),
+        right: AxisView::auto(),
+    };
+    assert!(view.apply_view(state, 1)?);
+    assert_eq!(view.take_engine_view_state(), None);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(view.take_engine_view_state(), None);
+    let auto = ViewState {
+        x: AxisView::auto(),
+        ..ViewState::default()
+    };
+    assert!(view.apply_view(auto, 2)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(view.take_engine_view_state(), None);
+    Ok(())
+}
+
 #[test]
 fn view_is_read_back_once() -> TestResult {
     let mut view = view()?;

@@ -227,6 +227,187 @@ fn table_dataset_selector_switches_the_shown_dataset() -> Result<(), Box<dyn std
 }
 
 #[test]
+fn layout_reports_and_sets_the_global_side() -> Result<(), Box<dyn std::error::Error>> {
+    let output = vvv()
+        .args([
+            "exec",
+            "layout",
+            "layout split=right",
+            "layout split=bottom",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert_eq!(stdout.matches("layout: right").count(), 2, "{stdout}");
+    assert!(stdout.contains("layout: bottom"), "{stdout}");
+    assert!(output.stderr.is_empty());
+
+    for line in [
+        "layout split=center",
+        "layout split=left view=1",
+        "layout place=new",
+        "layout right",
+    ] {
+        let output = vvv().args(["exec", line]).output()?;
+        assert!(!output.status.success(), "{line} must fail");
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stderr.contains("error:"), "{line}: {stderr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn open_defaults_to_place_new_and_focuses_the_new_view() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    let output = vvv()
+        .args(["exec", open.as_str(), open.as_str(), "status"])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("focus: v:2"), "{stdout}");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn open_place_replace_on_explicit_view_keeps_focus() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let ohlc = fixture("ohlc.csv");
+    let open_series = format!("{} x=x y=y", open_command(&series));
+    let open_ohlc = format!(
+        "{} ohlc=open,high,low,close volume=volume",
+        open_command(&ohlc)
+    );
+    let replace_one = format!("{} x=x y=y place=replace view=1", open_command(&series));
+    let output = vvv()
+        .args([
+            "exec",
+            open_series.as_str(),
+            open_ohlc.as_str(),
+            replace_one.as_str(),
+            "status",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("focus: v:2"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("dataset: {}", ohlc.display())),
+        "{stdout}"
+    );
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn open_placement_errors_are_reported() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    for (extra, needle) in [
+        ("split=bottom", "split= requires explicit place=new"),
+        (
+            "place=new view=1",
+            "place=new cannot be combined with view=",
+        ),
+        ("view=1", "place=replace"),
+    ] {
+        let bad = format!("{} x=x y=y {extra}", open_command(&series));
+        let output = vvv().args(["exec", open.as_str(), bad.as_str()]).output()?;
+        assert!(!output.status.success(), "{extra} must fail");
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stderr.contains(needle), "{extra}: {stderr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn series_add_uses_registered_dataset_and_rejects_duplicates()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ohlc = fixture("ohlc.csv");
+    let open = format!("{} datetime-column=time y=close", open_command(&ohlc));
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "series-add dataset=1 datetime-column=time y=open",
+            "status",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("added open (2) to view 1"), "{stdout}");
+    assert!(stdout.contains("series: close, open"), "{stdout}");
+    assert!(output.stderr.is_empty());
+
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    let output = vvv()
+        .args(["exec", open.as_str(), "series-add dataset=1 x=x y=y"])
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("already on view 1"), "{stderr}");
+    Ok(())
+}
+
+#[test]
+fn chart_volume_pane_size_and_pane_selector_errors() -> Result<(), Box<dyn std::error::Error>> {
+    let ohlc = fixture("ohlc.csv");
+    let open = format!(
+        "{} ohlc=open,high,low,close volume=volume",
+        open_command(&ohlc)
+    );
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "chart volume=pane",
+            "chart volume-size=0.4",
+            "chart pane=1 series=1 mark=line",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("chart volume pane"), "{stdout}");
+    assert!(stdout.contains("volume-size 0.4"), "{stdout}");
+    assert!(output.stderr.is_empty());
+
+    let output = vvv()
+        .args(["exec", open.as_str(), "chart pane=2 grid=false"])
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("pane 2 is not available"), "{stderr}");
+
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "chart volume=pane",
+            "chart pane=2 grid=false",
+        ])
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains("chart-level options are not applicable to pane 2"),
+        "{stderr}"
+    );
+
+    let output = vvv()
+        .args(["exec", open.as_str(), "range 0 1 pane=1"])
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains("selector `pane=` is not supported"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
 fn removed_commands_are_unknown() -> Result<(), Box<dyn std::error::Error>> {
     for command in ["save", "load-session"] {
         let output = vvv().args(["exec", command]).output()?;

@@ -74,7 +74,7 @@ The session focus path lives in `CoreState` (in 0.1.0 it collapses to the active
 | Selector   | Arity          | Meaning                                                                                                                                                                                                            |
 | :--------- | :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `view=`    | one numeric id | Target an existing view by its stable session-scoped `View id`; when omitted, use the focused view. `view=` never moves focus; an unknown or malformed id is an error with no fallback. Global commands reject it. |
-| `pane=`    | reserved       | Chart pane selector inside an OHLC view. No current command has pane-level operations, so every current command rejects `pane=`; secondary panes and pane-addressed commands arrive with 2.12.                     |
+| `pane=`    | one numeric id | Chart pane selector inside an OHLC view (`1` primary; `2` the volume pane when `volume=pane` and real volume data exists). In 2.12 only `chart` accepts `pane=`; every other command rejects it.                   |
 | `axis=`    | exactly one id | One concrete side (`bottom`, `top`, `left`, `right`) or a group (`x`, `y`, `all`) that resolves to exactly one existing axis. A comma list is rejected.                                                            |
 | `axes=`    | comma list     | One or more concrete sides or groups; `x` = `bottom` + `top`, `y` = `left` + `right`, `all` = every existing axis. Duplicates collapse to the first occurrence. `axis=` and `axes=` are mutually exclusive.        |
 | `series=`  | comma list     | One or more references to series present on the target view: a view-scoped `Series id` (whole number) or exact display name. Requires a graphical view. Duplicates collapse; ambiguous names or out-of-range ids reject the command. With `dataset=`, every referenced series must belong to that dataset. |
@@ -84,14 +84,14 @@ Axis naming is symmetric: concrete sides are `bottom`, `top`, `left`, `right`; g
 
 **Global vs targeted commands.**
 
-- Global commands: `profile-save`, `profile-list`, `profile-delete`, `status`, `table`, `help`, `quit`. They have no view target and reject view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`, `group=`, `panel=`); `dataset=` is accepted only by `table` (dataset-addressed) and rejected by the other global commands.
+- Global commands: `profile-save`, `profile-list`, `profile-delete`, `layout`, `status`, `table`, `help`, `quit`. They have no view target and reject view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`, `group=`, `panel=`); `dataset=` is accepted only by `table` (dataset-addressed) and rejected by the other global commands.
 - `open` is a data-and-view command: it registers a dataset and places a result in a view or in the dataset table (§3).
-- Targeted commands: `range`, `zoom`, `pan`, `fit`, `pin`, `vline`, `hline`, `zone`, `clear-annotations`, `chart`. Without a selector they target the focused view; `view=` addresses another view without moving focus.
+- Targeted commands: `range`, `zoom`, `pan`, `fit`, `pin`, `vline`, `hline`, `zone`, `clear-annotations`, `chart`, `series-add`. Without a selector they target the focused view; `view=` addresses another view without moving focus.
 - A command rejects any selector it cannot apply; an unsupported selector is an error, never a silent no-op. `group=` and `panel=` are reserved for Stage 4 and are rejected now.
 
 ### Column references
 
-Several options take a column: `open` uses this rule for `x`, `y`, `ohlc`, `volume`, `exclude`, and `datetime-column`; `table hide=` uses it for every item. One rule applies everywhere:
+Several options take a column: `open` and `series-add` use this rule for `x`, `y`, `ohlc`, `volume`, `exclude`, and `datetime-column`; `table hide=` uses it for every item. One rule applies everywhere:
 
 - An exact column name that matches exactly one column wins. A name shared by two or more columns is ambiguous and rejected; use the column number instead.
 - Otherwise a whole number is a **1-based** column number (`1` is the first column).
@@ -101,27 +101,28 @@ Numeric references are 1-based in every command.
 
 ## 3. Command Catalog
 
-The catalog currently has 18 active commands grouped into five categories. Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands with options or selectors have detail blocks below the table.
+The catalog currently has 20 active commands grouped into five categories. Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands with options or selectors have detail blocks below the table.
 
 `help` lists the catalog grouped by category with aligned syntax and descriptions; `help <command>` renders the detail from `CommandSpec` metadata: syntax, summary, positionals, options, selectors, examples, aliases and category. The `vvv-core` catalog and this section are kept in sync.
 
-Reserved but **not active** names: `layout` (view/tab-group layout, 2.12/4.15), `series-add` (2.12/3.11), `counts` (3.13), `screenshot` (3.17), `cursor` (2.13), `reset` (4.14). The name `views` is not introduced. These names are absent from the catalog and return an ordinary unknown-command error.
+Reserved but **not active** names: `counts` (3.13), `screenshot` (3.17), `cursor` (2.13), `reset` (4.14). The name `views` is not introduced. These names are absent from the catalog and return an ordinary unknown-command error.
 
 ### Datasets, series and ids
 
 - **Dataset registry.** Every opened dataset is registered in `CoreState` with a session-scoped `Dataset id` (`1`, `2`, ...), path, content fingerprint, parsing profile, parsed dataset and table. `Dataset id` is never reused after a dataset leaves the registry; gaps are allowed. The display name is the file stem and may repeat; `dataset=` accepts a `Dataset id` or an exact unique display name.
-- **Dataset identity.** Identity is `path + fingerprint + parsing options`. Reopening the same file with the same parsing options reuses the registered dataset and its `Dataset id`; opening it with different parsing options creates a new dataset with a new `Dataset id`. Mapping options (`x=`, `y=`, `ohlc=`, ...) are not part of dataset identity: applying another mapping reuses the dataset id and updates the view series and parsed/table projection.
+- **Dataset identity.** Identity is `path + fingerprint + parsing options`. Reopening the same file with the same parsing options reuses the registered dataset and its `Dataset id`; opening it with different parsing options creates a new dataset with a new `Dataset id`. Mapping options (`x=`, `y=`, `ohlc=`, ...) are not part of dataset identity: applying another mapping reuses the dataset id and materializes the new mapping for the target view. A reused dataset keeps its registered table and initial dataset; each view owns its own materialized data and series list.
 - **View series list.** Each graphical view holds a minimal series list; every series gets a view-scoped `Series id` (`1`, `2`, ...). `Series id` is stable while the series remains on that view and is reused after the view is replaced or a series leaves. A view's display names are separate and may repeat; `series=` accepts a `Series id` or an exact unique display name among the view's series.
 - **Dataset table.** The table panel is bound to a dataset, not to the focused graphical view. It shows the last opened dataset by default; `table dataset=<ref>` selects another session dataset explicitly.
 
 ### Data & Session
 
-| Command          | Alias | Syntax                        | Description                                                                     |
-| :--------------- | :---- | :---------------------------- | :------------------------------------------------------------------------------ |
-| `open`           | `o`   | `open <path> [key=value ...]` | Open a local CSV dataset; visualize only when unambiguous or explicitly mapped. |
-| `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name.                                   |
-| `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles.                                                    |
-| `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile.                                                 |
+| Command          | Alias | Syntax                                      | Description                                                                     |
+| :--------------- | :---- | :------------------------------------------ | :------------------------------------------------------------------------------ |
+| `open`           | `o`   | `open <path> [key=value ...]`               | Open a local CSV dataset; visualize only when unambiguous or explicitly mapped. |
+| `layout`         | —     | `layout [split=<left\|right\|top\|bottom>]` | Set the global view layout and placement side.                                  |
+| `profile-save`   | `ps`  | `profile-save <name>`                       | Save the active parsing profile under a name.                                   |
+| `profile-list`   | `pl`  | `profile-list`                              | List saved parsing profiles.                                                    |
+| `profile-delete` | `pd`  | `profile-delete <name>`                     | Delete a saved parsing profile.                                                 |
 
 **`open` modes**
 
@@ -133,17 +134,18 @@ Reserved but **not active** names: `layout` (view/tab-group layout, 2.12/4.15), 
    - a two-column table with one recognized datetime column and exactly one numeric column (datetime X and one series).
 
    Everything else is dataset-only: two numeric columns without time, a time column with several numeric columns, OHLC-like columns without explicit `ohlc=`, ambiguous column kinds or non-strict headers.
+   
 3. **Explicit mapping.** Any mapping option (`x=`, `x-kind=`, `y=`, `ohlc=`, `volume=`, `exclude=`, `datetime-column=`) makes the mapping explicit; the command requires `y=` or `ohlc=` and performs no guessing. Parsing options (`delimiter`, `comment`, `trim`, `header`, `datetime-format`, `zone`, `epoch`, `number-locale`, `on-error`) configure how the table is parsed and may be combined with automatic or explicit mapping; when only parsing options are present, the automatic rule applies. `datetime-column=` belongs to mapping (it chooses the datetime source column as X); the datetime format/zone/epoch rules remain parsing options.
 
 `profile=<name>` applies a saved parsing profile and is exclusive with inline options. A saved profile stores both sections; if its mapping is non-empty it is treated as explicit mapping, otherwise the automatic rule applies. `profile-save <name>` saves the active profile (set by an `open` with inline options or `profile=`); bare `open` has no active profile. Unknown options, zones, epoch units, axis kinds, `on-error` values, places and splits are rejected.
 
 **Profile and placement options**
 
-| Option    | Values                                                                 | Default   | Meaning                                                                |
-| :-------- | :--------------------------------------------------------------------- | :-------- | :--------------------------------------------------------------------- |
-| `profile` | saved profile name                                                     | —         | Apply a stored profile; exclusive with inline parsing/mapping options. |
-| `place`   | `replace` (only accepted value in 0.1.0; `new` is rejected until 2.12) | `replace` | Replace the focused view or the explicit `view=` target.               |
-| `split`   | `left`, `right`, `top`, `bottom` (rejected until 2.12)                 | —         | Reserved placement side for a future new view.                         |
+| Option    | Values                           | Default                              | Meaning                                                                                |
+| :-------- | :------------------------------- | :----------------------------------- | :------------------------------------------------------------------------------------- |
+| `profile` | saved profile name               | —                                    | Apply a stored profile; exclusive with inline parsing/mapping options.                 |
+| `place`   | `new`, `replace`                 | `new`                                | `new` creates a focused view; `replace` replaces the focused view or explicit `view=`. |
+| `split`   | `left`, `right`, `top`, `bottom` | current `layout` (initially `right`) | Placement side for `place=new`; requires explicit `place=new`.                         |
 
 **Parsing options**
 
@@ -173,7 +175,7 @@ Reserved but **not active** names: `layout` (view/tab-group layout, 2.12/4.15), 
 
 `ohlc=` and `y=` cannot be combined; `volume=` requires `ohlc=`; `ohlc=` requires a datetime X axis (set `datetime-column=`, `epoch=`, or `x-kind=continuous-datetime` as needed). `profile=` is an option accepted by `open` alongside placement options; it cannot be combined with inline parsing/mapping options.
 
-**Placement and replacement (0.1.0).** `place=replace` is the only accepted placement and is the default; `view=<id>` must reference an existing view (validated before any dataset/side effect, including dataset-only files). Visualization into an existing focused view replaces its contents and keeps focus on it; `view=<id>` replaces that view without moving focus. If no view exists, the root view (`View id` 1) is created and focused. Replacement resets every dataset-derived part of the target view: series, viewport, annotations, and the table state (hidden columns and search); the view's chart style is preserved. The table switches to the opened dataset. `place=new` and `split=` are rejected until task 2.12 (`split=` must be one of `left`, `right`, `top`, `bottom`, otherwise it is an unknown split). Dataset-only open leaves view contents unchanged and updates the table state to the opened dataset.
+**Placement and replacement (2.12).** With a visualization, `place=new` is the default: it creates a new view (the root `View id` 1 when no view exists) and always focuses it. `place=replace` replaces the focused view, or the explicit `view=<id>` target without moving focus; `view=<id>` must reference an existing view and requires an explicit `place=replace` (`view=` without `place=` is an error, and `place=new` with `view=` is an error). If `place=replace` targets no existing view, the root view is created and focused. `split=` is accepted only with an explicit `place=new` (with `place=replace` or without `place=`, it is an error); the default side is the current `layout` (initially `right`). An explicit `split=` also updates the global `layout` and places the new view before or after the focused view (`left`/`top` before, `right`/`bottom` after). Replacement resets every dataset-derived part of the target view: series, viewport, annotations, and the table state (hidden columns and search); the view's chart style and sync scope are preserved. The table switches to the opened dataset. Dataset-only open rejects `view=`, `place=` and `split=`, leaves view contents unchanged and updates the table state to the opened dataset.
 
 ```text
 open data/daily.csv x=time y=close
@@ -182,10 +184,12 @@ open data/table.csv
 open data/btc.csv x=time ohlc=open,high,low,close volume=volume
 open data/btc.csv datetime-column=time epoch=seconds ohlc=2,3,4,5 volume=6
 open data/btc.csv profile=btc-daily
-open data/day2.csv x=time y=close view=2
+open data/day2.csv x=time y=close place=replace view=2
 ```
 
 Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). `profile-save` requires an active profile; `profile-list` prints `no saved profiles` or the names; `profile-delete` removes the named profile and clears the active profile when it was that profile.
+
+**`layout` (global).** `layout [split=left|right|top|bottom]` sets the one global layout/placement side (default `right`) and reports `layout: <side>`. It is global: positionals, view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`), `place=` and unknown keys are rejected; it never changes focus. In 2.12 one side applies to the whole view area: `left`/`right` arrange views horizontally in `view_ids()` order and `top`/`bottom` arrange them as a vertical column. With 0 or 1 views the command sets the side for future opens; an explicit `split=` on `open place=new` also updates this global side.
 
 ### Viewport & Navigation
 
@@ -272,9 +276,10 @@ clear-annotations view=2
 
 ### Chart & Series
 
-| Command | Alias | Syntax                                                               | Description                                  |
-| :------ | :---- | :------------------------------------------------------------------- | :------------------------------------------- |
-| `chart` | `c`   | `chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]` | Set chart-level and per-series presentation. |
+| Command      | Alias | Syntax                                                                           | Description                                                      |
+| :----------- | :---- | :------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| `chart`      | `c`   | `chart [axes=<selector>] [series=<ref>] [pane=<id>] [view=<id>] [key=value ...]` | Set chart-level and per-series presentation.                     |
+| `series-add` | —     | `series-add [view=<id>] dataset=<id\|name> [mapping ...]`                        | Add series from a registered dataset without rereading the file. |
 
 **Selectors — `chart`**
 
@@ -286,22 +291,24 @@ clear-annotations view=2
 | `series`  | yes          | `Series id` or unique view display name; comma-separated list              | sole series on the view (or the sole series matching `dataset=`) | Target of series-level keys; requires at least one series-level key. |
 | `dataset` | no           | `Dataset id` or unique display name among datasets used by the target view | —            | Limits series selection to that dataset; requires at least one series-level key.   |
 | `view`    | no           | one `View id`                                                              | focused view | Target view without moving focus.                                                  |
+| `pane`    | no           | `1` (primary) or `2` (volume pane when available)                          | primary pane | Chart pane selector; accepted only by `chart` in 2.12 on OHLC views.               |
 
-`pane=` is rejected (`chart: selector `pane=` is not supported by this command`) until pane-level operations exist. Any other unknown option or selector is rejected.
+`pane=` is accepted only by `chart` in 2.12; every other command rejects it (`<command>: selector `pane=` is not supported by this command`). On a generic view `chart` rejects `pane=` (`pane= is only available on OHLC views`). `pane=1` addresses the primary pane. `pane=2` is available only when `volume=pane` and the OHLC data has real volume data; otherwise it returns an availability error (`chart: pane 2 is not available on the target view`). `pane=` must accompany at least one option applicable to that pane; in 2.12 pane 2 has no view series and no chart-level options of its own, so series-level and chart-level options on `pane=2` are rejected rather than ignored. `chart` with `pane=` and no applicable operation is rejected. Any other unknown option or selector is rejected.
 
 `dataset=` resolves among datasets participating in the target view; a dataset id not used by the view, an unknown name, or a duplicated name is an error. With `dataset=` and no `series=`, the command applies to the series from that dataset; if only one series matches it is selected automatically, otherwise the command is rejected listing the names. With `series=` and no `dataset=`, references resolve across all series of the view. For `series=`, a whole number is a view-scoped `Series id`, otherwise the value must be an exact unique display name among the view's series; ambiguous names, unknown names and out-of-range numbers are rejected. With `dataset=` and `series=`, every referenced series must belong to that dataset. Duplicate references collapse to the first occurrence. `log=true` is rejected when any visible series on that Y side has non-positive values, naming the offending series.
 
 **Chart-level options**
 
-| Option      | Values                                        | Default | Meaning                                                |
-| :---------- | :-------------------------------------------- | :------ | :----------------------------------------------------- |
-| `axes`      | `bottom`, `top`, `left`, `right`, `x`, `y`, `all`; comma-separated list | `all` | Axis selector for the chart-level keys (`axis`, `axis-line`, `grid`). |
-| `axis`      | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto`  | Ticks and labels on the selected axes.                 |
-| `axis-line` | same                                          | `auto`  | Axis line only, independent of ticks, labels and grid. |
-| `volume`    | `true`/`false` (+ `1`/`0`, `yes`/`no`)        | `true`  | OHLC only: draw the volume overlay.                    |
-| `grid`      | same                                          | `auto`  | Grid lines on the selected axes.                       |
+| Option        | Values                                                                                | Default   | Meaning                                                                     |
+| :------------ | :------------------------------------------------------------------------------------ | :-------- | :-------------------------------------------------------------------------- |
+| `axes`        | `bottom`, `top`, `left`, `right`, `x`, `y`, `all`; comma-separated list               | `all`     | Axis selector for the chart-level keys (`axis`, `axis-line`, `grid`).       |
+| `axis`        | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`)                                         | `auto`    | Ticks and labels on the selected axes.                                      |
+| `axis-line`   | same                                                                                  | `auto`    | Axis line only, independent of ticks, labels and grid.                      |
+| `volume`      | `overlay`, `pane`, `off`, plus `true`/`1`/`yes` → `overlay`, `false`/`0`/`no` → `off` | `overlay` | OHLC only: draw volume as an overlay, in its own pane, or hidden.           |
+| `volume-size` | finite number `0.05..=0.5`                                                            | `0.25`    | OHLC only: fraction of the visible height used by volume (overlay or pane). |
+| `grid`        | same                                                                                  | `auto`    | Grid lines on the selected axes.                                            |
 
-`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes (`all`). `volume=` is chart-level, not axis-scoped: it is valid only for an OHLC dataset and cannot accompany `axes=` alone (another axis chart key is required alongside it). `x` and `bottom` target the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes on a generic view and the right axis on OHLC; `all` targets every existing axis. `top` is rejected with `no axis on the top side`; `left` on OHLC is rejected (`left value axis not available`); numbered side axes are not accepted. Axis values in a comma list follow the Multi-target rule; duplicates collapse to the first occurrence.
+`axes=` is a selector, not a presentation value: it scopes the chart-level keys in the same command and must accompany at least one of `axis`, `axis-line` or `grid`. With `axes=` absent every chart-level key applies to all axes (`all`). `volume=` and `volume-size=` are chart-level, not axis-scoped: they are valid only for an OHLC dataset and cannot accompany `axes=` alone (another axis chart key is required alongside them). `x` and `bottom` target the horizontal axis; `left` and `right` target that value axis; `y` targets both value axes on a generic view and the right axis on OHLC; `all` targets every existing axis. `top` is rejected with `no axis on the top side`; `left` on OHLC is rejected (`left value axis not available`); numbered side axes are not accepted. Axis values in a comma list follow the Multi-target rule; duplicates collapse to the first occurrence.
 
 `auto` restores the derived behavior: the grid follows the axis kind (on for numeric and date axes, off for category axes), labels are shown, and a value axis with no visible series stays hidden. `true`/`false` force the setting on the selected axes, including an otherwise auto-hidden unused side. Axis lines stay hidden under `auto`; `axis-line=true` draws them, and the line is independent of ticks and labels, so `axis=false` with `axis-line=true` draws the line without labels.
 
@@ -360,8 +367,8 @@ A stack always grows from `0`: `base` is ignored for stacked series (and the sta
 
 **OHLC datasets.** A dataset opened with `ohlc=` is parsed as OHLC bars and renders candles with a volume overlay on the time-indexed market chart. Annotations, presentation and value-axis commands work as on a `Plot`, with these documented limits:
 
-- `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay on the primary pane; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection.
-- `chart` accepts chart-level `axis`/`axis-line`/`grid`/`volume` and series-level keys on OHLC with these rules: `mark`, `color`, `fill-alpha`, `visible` and `log` apply to every OHLC mark; `line-width`, `line-style` and `step` apply only to close `mark=line|area`; `base` applies only to close `mark=area|bars`; `marker-size` applies only to `mark=scatter`. Inapplicable keys return a mark-specific error; `y-axis`, `stack` and `band` are rejected for every OHLC mark with `not applicable to OHLC datasets`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `visible=false` hides the drawn mark without dropping the data. Volume stays drawn across mark switches; `volume=false` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
+- `vline`, `hline` and `zone` are drawn by a first-party logical-coordinate overlay; the core `Annotation` model remains the single source of truth and the overlay does not participate in the engine's drawing undo/selection. `vline` and `zone` render in every pane; `hline` and annotation labels render only in the main pane.
+- `chart` accepts chart-level `axis`/`axis-line`/`grid`/`volume`/`volume-size` and series-level keys on OHLC with these rules: `mark`, `color`, `fill-alpha`, `visible` and `log` apply to every OHLC mark; `line-width`, `line-style` and `step` apply only to close `mark=line|area`; `base` applies only to close `mark=area|bars`; `marker-size` applies only to `mark=scatter`. Inapplicable keys return a mark-specific error; `y-axis`, `stack` and `band` are rejected for every OHLC mark with `not applicable to OHLC datasets`. `mark=candles` (the default) draws candles and volume; `mark=ohlc-bars` draws OHLC bars; `mark=line|area|scatter|bars` draws the close projection (area fills to `base`, not to the pane bottom). `color` sets the up and optional down color (see above); `fill-alpha` applies to candle bodies/wicks and close `area`/`bars`/`scatter` fills (`line` ignores it); `visible=false` hides the drawn mark without dropping the data. Volume renders as an overlay in the primary pane (`volume=overlay`), its own pane below the price pane (`volume=pane`), or not at all (`volume=off`); boolean synonyms map to overlay/off. `volume=pane` requires real volume data; OHLC data without a volume column rejects it with `chart: volume=pane requires volume data`. `volume-size` sets the fraction of the visible height used by volume (`0.05..=0.5`, default `0.25`) for both overlay and separate pane. A volume pane shares the chart time scale and has its own right price scale; it exists only when real volume data is present. Volume stays drawn across mark switches; `volume=off` hides it independently. `axis-line=false` hides the price or time axis line independently of its labels and gutter; under `auto` the axis lines are hidden, as on Plot.
 - The market chart has only the right value axis. `range`, `zoom`, `pan`, `pin` work on `axis=x`/`bottom` and `axis=right` (and `axis=y` resolves to right); `axis=left` returns a descriptive error. `fit` keeps working on `axes=all`, `axes=x`, `axes=right` and `axes=y` (right only), while explicit `fit axes=left` is rejected. `chart`'s `axes=y` targets the right axis; `axes=top` is rejected. `hline` accepts `right` and `y` (right); `left` is rejected.
 - Cursor/crosshair modes are the separate pre-release task (2.13); the snapping crosshair is not part of this parity slice.
 
@@ -392,7 +399,40 @@ chart volume=false
 chart axes=x axis-line=true
 chart view=2 dataset=daily series=close mark=area
 chart series=close color=
+chart volume=pane volume-size=0.35
+chart volume=overlay
+chart pane=1 series=1 mark=line
 ```
+
+**`series-add`**
+
+`series-add [view=<id>] dataset=<id|name> [x=<col>] [x-kind=<kind>] y=<col>[,<col>...]` adds generic/Plot series from an already registered dataset to a view; the OHLC form uses `ohlc=<o,h,l,c> [volume=<col>]`. `exclude=` and `datetime-column=` are accepted mapping keys. `dataset=` is required and resolves by `Dataset id` or unique display name among session datasets. `view=` targets an existing view without moving focus; an unknown view is an error.
+
+| Key / selector    | Kind     | Values                                                                               | Default      | Meaning                                                 |
+| :---------------- | :------- | :----------------------------------------------------------------------------------- | :----------- | :------------------------------------------------------ |
+| `view`            | selector | one `View id`                                                                        | focused view | Target view without moving focus.                       |
+| `dataset`         | selector | `Dataset id` or unique display name among session datasets                           | — (required) | Registered dataset supplying the series.                |
+| `x`               | mapping  | column reference                                                                     | auto         | Source column used as X.                                |
+| `x-kind`          | mapping  | `continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical` | auto         | Axis kind for X.                                        |
+| `y`               | mapping  | comma-separated column references                                                    | —            | Generic/Plot Y series; requires the non-OHLC form.      |
+| `ohlc`            | mapping  | comma-separated column references, exactly four in open, high, low, close order      | —            | OHLC bars for a Chart view; requires a datetime X axis. |
+| `volume`          | mapping  | column reference                                                                     | —            | Volume column for OHLC bars; requires `ohlc=`.          |
+| `exclude`         | mapping  | comma-separated column references                                                    | —            | Columns ignored by mapped selection.                    |
+| `datetime-column` | mapping  | column reference                                                                     | auto         | Datetime source column used as X.                       |
+
+Parsing options (`delimiter`, `header`, `trim`, `comment`, `datetime-format`, `zone`, `epoch`, `number-locale`, `on-error`, `profile`) are rejected: `series-add` reads only the registered `DatasetEntry.table` plus the dataset's parsing profile and never rereads the file. Selectors other than `view=` and `dataset=` (`pane=`, `axis=`, `axes=`, `series=`, `group=`, `panel=`) are rejected. In 2.12 a non-empty view shows one dataset (cross-dataset series are task 3.11); mixing OHLC bars and non-OHLC series on one view is rejected. An exact duplicate (same dataset and same series name/column) is rejected atomically. Each new series gets the smallest free view-scoped `Series id`; the new series are added synchronously to the view's series list and materialized data, with default presentation (OHLC marks default to candles), and focus does not change. The success message names the added series and ids, e.g. `added b (2) to view 1`.
+
+```text
+series-add dataset=1 x=x y=b
+series-add view=2 dataset=daily x=time y=open,high
+series-add dataset=1 ohlc=open,high,low,close volume=volume
+```
+
+### Views, Layout and Synchronization (2.12)
+
+- **Layout.** `layout` and `open place=new` share one global side (`left|right|top|bottom`, default `right`). `left`/`right` arrange views in a horizontal row in `view_ids()` order; `top`/`bottom` arrange them in a vertical column. In the UI views are laid out by this side; with 0–1 views the side is stored for future opens.
+- **Synchronization.** Separate graphical views synchronize X only: it is always enabled for graphical views with a compatible X `AxisKind`; left and right value axes stay independent. The source is the view whose live state is recorded (`CoreState::record_engine_view_state_for`); its enabled axes propagate to compatible peers, and peers are never read back, so there is no echo or feedback loop. `SyncScope { x, left, right }` is stored per view as an extension for future selective axis synchronization; no sync management command exists in 2.12.
+- **UI input routing.** Pointer/wheel/pinch input goes to the view under the cursor; a drag stays with the view that captured it; keyboard input goes to the focused view; a click activates a view; an open command prompt blocks views from receiving input.
 
 ### Introspection & Control
 
@@ -502,11 +542,12 @@ The command bar is the `vvv-ui` presentation of the same engine. Its layout, sta
 - **CLI:** `vvv-app` wires argument commands, `-c`/`--command`, `exec`, `--stdin` and bare-GUI launch against the same engine; headless integration tests cover the CLI paths.
 - **GUI:** `vvv-ui` provides the prompt state/filtering helpers and temporary overlays (Level-1/Level-2) backed by the `CommandSpec` catalog, with focus coordinates in the status/command bar.
 - **File I/O:** CSV loading, parsing-profile stores and dataset tables are implemented directly; there are no stub file-I/O hooks for `open`.
-- **Deferred:** session file format and persistence belong to Stage 4 (task 4.13); reserved names (`layout`, `series-add`, `counts`, `screenshot`, `cursor`, `reset`) are not in the catalog yet; `pane=` addressing arrives with 2.12; `views` is not introduced.
+- **Views and layout (2.12):** `CoreState` owns multiple views, the global layout side, per-view series/data/chart style/sync scope, `layout`, `series-add`, `open place=new`/`place=replace`/`split=` and `chart` pane/volume options. `vvv-ui` renders one `ChartRenderer` per view with shared GPU resources (`ChartGpu`) and routes input by pointer/focus.
+- **Deferred:** session file format and persistence belong to Stage 4 (task 4.13); reserved names (`counts`, `screenshot`, `cursor`, `reset`) are not in the catalog yet; `pane=` is accepted only by `chart` in 2.12; cross-dataset series in one view are task 3.11; selective axis sync commands are future work (`SyncScope` flags are stored per view, only X syncs); `views` is not introduced.
 
 ## 7. Approved Command-Model Decisions
 
-These decisions are implemented in the catalog above and in `vvv-core` (2.11.3): flat selectors, the default focus target, global-vs-targeted rules, `range`/`fit`/`pin`, symmetric axis names, the dataset registry and dataset table, strict `open` modes, and `CommandSpec` metadata. The hard `reset` in §7.3 remains a future task.
+These decisions are implemented in the catalog above and in `vvv-core` (2.11.3, extended by 2.12): flat selectors, the default focus target, global-vs-targeted rules, `range`/`fit`/`pin`, symmetric axis names, the dataset registry and dataset table, strict `open` modes, and `CommandSpec` metadata. Task 2.12 adds `layout`, `series-add`, `open` placement defaults, `chart` pane/volume modes and X-only core `ViewState` synchronization. The hard `reset` in §7.3 remains a future task.
 
 ### 7.1 Axis selectors
 

@@ -6,11 +6,12 @@
 use ferrochart_core::Error;
 use ferrochart_core::appearance::{Appearance, GridLines};
 use ferrochart_core::chart::{SeriesData, SeriesOptions};
-use ferrochart_core::data::ValueColumns;
+use ferrochart_core::data::{SeriesId, ValueColumns};
 use ferrochart_core::frame::SeriesKind;
 use ferrochart_core::geom::{Css, Rgba};
+use ferrochart_core::pane::PaneOptions;
 use ferrochart_core::price_scale::{PriceScaleMode, ScaleSide};
-use vvv_core::{ChartStyle, Dataset, MarkKind};
+use vvv_core::{ChartStyle, Dataset, MarkKind, Presentation, VolumeMode};
 
 use super::ChartView;
 use super::annotations::line_dash;
@@ -56,6 +57,7 @@ impl ChartView {
             let Some(bars) = dataset.series.iter().find_map(|named| named.series.bars()) else {
                 return Ok(false);
             };
+            self.has_volume = bars.volume.is_some();
             let time: Vec<i64> = bars
                 .time
                 .iter()
@@ -127,15 +129,7 @@ impl ChartView {
                 // as the theme's own volume colors do. It follows the series
                 // visibility and the chart-level volume switch, not the mark,
                 // so it stays under a close projection or OHLC-bars mark.
-                let translucent = |c: vvv_core::Color| Rgba::hex(c.to_rgb24()).with_alpha(110);
-                let mut volume = *self
-                    .chart
-                    .series_options(self.volume)
-                    .ok_or(Error::UnknownId)?;
-                volume.color = presentation.color.map(translucent);
-                volume.down_color = presentation.down_color.map(translucent);
-                volume.visible = presentation.visible && style.volume;
-                self.chart.set_series_options(self.volume, volume)?;
+                self.sync_volume(presentation, style.volume, style.volume_size)?;
 
                 // `mark=ohlc-bars` uses its own native `OhlcBar` series,
                 // created lazily and dropped when another mark takes over.
@@ -273,8 +267,107 @@ impl ChartView {
                 padding,
             });
             self.presentation_revision = Some(presentation_revision);
+        } else if data_changed
+            && let Some(presentation) = dataset
+                .series
+                .iter()
+                .find(|named| named.series.bars().is_some())
+                .map(|named| &named.presentation)
+        {
+            let default = ChartStyle::default();
+            let (mode, size) = self
+                .volume_config
+                .unwrap_or((default.volume, default.volume_size));
+            self.sync_volume(presentation, mode, size)?;
         }
 
         Ok(true)
     }
+
+    /// Places the volume series for the chart style: overlay in the main pane,
+    /// its own pane, or hidden. Re-creates the series when its pane changes
+    /// (the vendor cannot move a series between panes).
+    fn sync_volume(
+        &mut self,
+        presentation: &Presentation,
+        mode: VolumeMode,
+        size: f32,
+    ) -> Result<(), Error> {
+        let size = if size.is_finite() {
+            size.clamp(0.05, 0.5)
+        } else {
+            0.25
+        };
+        let main = self.chart.main_pane();
+        // `Off` hides an overlay volume in place; a volume pane is dropped.
+        let in_main = self.volume.and_then(|id| self.chart.series_pane(id)) == Some(main);
+        let want_pane = mode == VolumeMode::Pane && self.has_volume;
+        let want_series = self.has_volume && (mode != VolumeMode::Off || in_main);
+        let mut pane_created = false;
+        if want_pane && self.volume_pane.is_none() {
+            let pane = self.chart.add_pane(PaneOptions {
+                stretch_factor: size,
+            });
+            self.volume_pane = Some(pane);
+            pane_created = true;
+        }
+        let target = if !want_series {
+            None
+        } else if want_pane {
+            self.volume_pane
+        } else {
+            Some(main)
+        };
+        if let Some(id) = self.volume {
+            let current = self.chart.series_pane(id);
+            if !want_series || current != target {
+                let _ = self.chart.remove_series(id);
+                self.volume = None;
+            }
+        }
+        if !want_pane && let Some(pane) = self.volume_pane.take() {
+            let _ = self.chart.remove_pane(pane);
+        }
+        if want_series
+            && self.volume.is_none()
+            && let Some(pane) = target
+        {
+            let options = volume_options(self.candle, presentation, mode);
+            let id = self.chart.add_series(pane, SeriesKind::Volume, options)?;
+            self.volume = Some(id);
+        } else if let Some(id) = self.volume {
+            let options = volume_options(self.candle, presentation, mode);
+            self.chart.set_series_options(id, options)?;
+        }
+        let config = (mode, size);
+        if self.volume_config != Some(config) || pane_created {
+            if want_pane {
+                if let Some(pane) = self.volume_pane {
+                    self.chart.set_pane_stretch(main, 1.0 - size)?;
+                    self.chart.set_pane_stretch(pane, size)?;
+                }
+            } else if mode == VolumeMode::Overlay
+                && let Some(scale) = self.chart.volume_scale(main)
+            {
+                scale.set_margins(1.0 - size, 0.0)?;
+            }
+        }
+        self.volume_config = Some(config);
+        Ok(())
+    }
+}
+
+/// Volume options follow the candle colors but stay translucent, as the theme's
+/// own volume colors do.
+fn volume_options(
+    source: SeriesId,
+    presentation: &Presentation,
+    mode: VolumeMode,
+) -> SeriesOptions {
+    let translucent = |c: vvv_core::Color| Rgba::hex(c.to_rgb24()).with_alpha(110);
+    let mut options = SeriesOptions::volume_of(source);
+    options.color = presentation.color.map(translucent);
+    options.down_color = presentation.down_color.map(translucent);
+    options.visible = presentation.visible && mode != VolumeMode::Off;
+    options
 }

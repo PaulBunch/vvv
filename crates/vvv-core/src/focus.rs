@@ -20,6 +20,9 @@ use crate::CoreState;
 /// Primary chart pane id (the first pane) of an OHLC view.
 pub const PRIMARY_PANE: PaneId = PaneId(1);
 
+/// Volume pane id of an OHLC view with volume shown in a pane.
+pub const VOLUME_PANE: PaneId = PaneId(2);
+
 /// Stable session-scoped numeric Chart pane id (`1`, `2`, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

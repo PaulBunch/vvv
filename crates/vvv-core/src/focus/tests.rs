@@ -16,7 +16,10 @@ fn quote(path: &str) -> String {
 }
 
 fn open_series(state: &mut CoreState) -> TestResult {
-    state.execute(&format!("open {} x=x y=y", quote(&fixture("simple.csv"))))?;
+    state.execute(&format!(
+        "open {} x=x y=y place=replace",
+        quote(&fixture("simple.csv"))
+    ))?;
     Ok(())
 }
 

@@ -3,15 +3,18 @@
 
 //! Chart-level and per-series presentation command.
 
+use crate::focus::PRIMARY_PANE;
 use crate::state::ViewContent;
 use crate::{
-    CoreState, DatasetEntry, DatasetId, LineStyle, MarkKind, Presentation, SeriesId, YAxis,
+    CoreState, DatasetEntry, DatasetId, LineStyle, MarkKind, PaneId, Presentation, SeriesId,
+    VolumeMode, YAxis,
 };
 
 use super::options::{
     ChartKey, ColorUpdate, apply_chart_axis_style, parse_axes_list, parse_band, parse_color_option,
     parse_fill_alpha, parse_finite_number, parse_line_width, parse_marker_size, parse_option_bool,
-    parse_option_tristate, split_strict_list, tri_state_label, validate_log_conflicts,
+    parse_option_tristate, parse_volume_mode, parse_volume_size, split_strict_list,
+    tri_state_label, validate_log_conflicts,
 };
 use super::syntax::{Command, CommandError, CommandOutput};
 
@@ -34,6 +37,8 @@ impl CoreState {
             "axis-line",
             "grid",
             "volume",
+            "volume-size",
+            "pane",
             "view",
             "series",
             "dataset",
@@ -70,7 +75,9 @@ impl CoreState {
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
-        let mut volume: Option<bool> = None;
+        let mut volume: Option<VolumeMode> = None;
+        let mut volume_size: Option<f32> = None;
+        let mut pane_ref: Option<&str> = None;
         let mut series_ref: Option<Vec<String>> = None;
         let mut dataset_ref: Option<String> = None;
         let mut mark: Option<MarkKind> = None;
@@ -95,7 +102,9 @@ impl CoreState {
                     axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
                 }
                 "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
-                "volume" => volume = Some(parse_option_bool("chart", "volume", value)?),
+                "volume" => volume = Some(parse_volume_mode(value)?),
+                "volume-size" => volume_size = Some(parse_volume_size(value)?),
+                "pane" => pane_ref = Some(value.as_str()),
                 "series" => {
                     if value.trim().is_empty() {
                         return Err(CommandError::execution(
@@ -156,8 +165,41 @@ impl CoreState {
             Some(value) => Some(parse_axes_list("chart", value, on_ohlc)?),
             None => None,
         };
+        let pane = pane_ref
+            .map(|raw| {
+                PaneId::parse(raw)
+                    .map_err(|error| CommandError::execution(format!("chart: {error}")))
+            })
+            .transpose()?;
+        if let Some(pane) = pane {
+            if !on_ohlc {
+                return Err(CommandError::execution(
+                    "chart: pane= is only available on OHLC views",
+                ));
+            }
+            if !self.view_panes(view).contains(&pane) {
+                return Err(CommandError::execution(format!(
+                    "chart: pane {pane} is not available on the target view"
+                )));
+            }
+        }
 
         if on_ohlc {
+            if volume == Some(VolumeMode::Pane) {
+                let has_volume = self.view_data_for(view).is_some_and(|dataset| {
+                    dataset.series.iter().any(|named| {
+                        named
+                            .series
+                            .bars()
+                            .is_some_and(|bars| bars.volume.is_some())
+                    })
+                });
+                if !has_volume {
+                    return Err(CommandError::execution(
+                        "chart: volume=pane requires volume data",
+                    ));
+                }
+            }
             let blocked: Vec<&str> = OHLC_BLOCKED_KEYS
                 .iter()
                 .copied()
@@ -208,6 +250,10 @@ impl CoreState {
             return Err(CommandError::execution(
                 "chart: volume is only available for OHLC datasets",
             ));
+        } else if volume_size.is_some() {
+            return Err(CommandError::execution(
+                "chart: volume-size is only available for OHLC datasets",
+            ));
         } else if let Some(kind) = mark
             && matches!(kind, MarkKind::Candles | MarkKind::OhlcBars)
         {
@@ -218,7 +264,7 @@ impl CoreState {
         }
 
         let has_axis_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
-        let has_chart_keys = has_axis_chart_keys || volume.is_some();
+        let has_chart_keys = has_axis_chart_keys || volume.is_some() || volume_size.is_some();
         let has_series_keys = mark.is_some()
             || color.is_some()
             || line_width.is_some()
@@ -247,6 +293,23 @@ impl CoreState {
             return Err(CommandError::execution(
                 "chart: axes= needs at least one chart option (axis, axis-line, grid)",
             ));
+        }
+        if let Some(pane) = pane {
+            if !has_chart_keys && !has_series_keys {
+                return Err(CommandError::execution(
+                    "chart: pane= needs at least one option applicable to that pane",
+                ));
+            }
+            if pane != PRIMARY_PANE {
+                return Err(CommandError::execution(if has_series_keys {
+                    format!(
+                        "chart: pane {pane} has no view series; OHLC series belong to pane {}",
+                        PRIMARY_PANE.get()
+                    )
+                } else {
+                    format!("chart: chart-level options are not applicable to pane {pane}")
+                }));
+            }
         }
         if !has_chart_keys && !has_series_keys {
             return Err(CommandError::execution(format!(
@@ -278,7 +341,11 @@ impl CoreState {
         }
         if let Some(value) = volume {
             style.volume = value;
-            chart_items.push(format!("volume {value}"));
+            chart_items.push(format!("volume {}", value.as_str()));
+        }
+        if let Some(value) = volume_size {
+            style.volume_size = value;
+            chart_items.push(format!("volume-size {value}"));
         }
 
         let mut series_apply: Vec<(usize, Presentation, String)> = Vec::new();

@@ -10,12 +10,18 @@ use std::path::{Path, PathBuf};
 use crate::csv::{ParseSummary, ProfileParse};
 use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
-use crate::state::{DatasetEntry, DatasetId, ViewContent, ViewSeries};
+use crate::state::{DatasetEntry, DatasetId, SplitSide, SyncScope, ViewContent, ViewSeries};
 use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewState};
 
 use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
 use super::viewport::fitted;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaceMode {
+    Replace,
+    New,
+}
 
 enum Prepared {
     Visualize {
@@ -73,35 +79,26 @@ impl CoreState {
             }
         }
 
-        if let Some(value) = place {
-            match value.to_ascii_lowercase().as_str() {
-                "replace" => {}
-                "new" => {
-                    return Err(CommandError::execution(
-                        "open: place=new is not supported until 2.12",
-                    ));
-                }
+        let place_mode = match place {
+            None => None,
+            Some(value) => Some(match value.to_ascii_lowercase().as_str() {
+                "replace" => PlaceMode::Replace,
+                "new" => PlaceMode::New,
                 _ => {
                     return Err(CommandError::execution(format!(
-                        "open: unknown place `{value}`; expected replace"
+                        "open: unknown place `{value}`; expected replace or new"
                     )));
                 }
-            }
-        }
-        if let Some(value) = split {
-            match value.to_ascii_lowercase().as_str() {
-                "left" | "right" | "top" | "bottom" => {
-                    return Err(CommandError::execution(
-                        "open: split= is not supported until 2.12",
-                    ));
-                }
-                _ => {
-                    return Err(CommandError::execution(format!(
-                        "open: unknown split `{value}`; expected left, right, top or bottom"
-                    )));
-                }
-            }
-        }
+            }),
+        };
+        let split_side = match split {
+            None => None,
+            Some(value) => Some(SplitSide::from_token(value).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "open: unknown split `{value}`; expected left, right, top or bottom"
+                ))
+            })?),
+        };
 
         let resolved_view = view_selector
             .map(|raw| {
@@ -124,7 +121,7 @@ impl CoreState {
             let explicit = !profile.mapping.is_empty();
             (profile.clone(), explicit, Some(profile))
         } else if !inline.is_empty() {
-            let profile = profile_from_options(&inline)?;
+            let profile = profile_from_options("open", &inline)?;
             let explicit = inline.keys().any(|key| {
                 matches!(
                     key.as_str(),
@@ -254,9 +251,9 @@ impl CoreState {
                 new_entry,
                 summary,
             } => {
-                if resolved_view.is_some() {
+                if resolved_view.is_some() || place_mode.is_some() || split_side.is_some() {
                     return Err(CommandError::execution(
-                        "open: dataset-only open cannot target a view; pass explicit mapping",
+                        "open: dataset-only open cannot use view=, place= or split=; pass explicit mapping",
                     ));
                 }
                 let (dataset_id, added) = if let Some(id) = existing {
@@ -310,10 +307,33 @@ impl CoreState {
                 let dataset_id = existing
                     .or_else(|| new_entry.as_ref().map(|entry| entry.id))
                     .ok_or_else(|| CommandError::execution("open: missing dataset id"))?;
-                let target_existing = resolved_view.or_else(|| self.focus.focused_view());
-                let chart_style = target_existing
+                let effective_place = place_mode.unwrap_or(PlaceMode::New);
+                if view_selector.is_some() && place_mode.is_none() {
+                    return Err(CommandError::execution(
+                        "open: view= requires explicit place=replace (default placement is place=new)",
+                    ));
+                }
+                if matches!(place_mode, Some(PlaceMode::New)) && view_selector.is_some() {
+                    return Err(CommandError::execution(
+                        "open: place=new cannot be combined with view=; use place=replace to target an existing view",
+                    ));
+                }
+                if split_side.is_some() && !matches!(place_mode, Some(PlaceMode::New)) {
+                    return Err(CommandError::execution(
+                        "open: split= requires explicit place=new",
+                    ));
+                }
+                let replace_target = if matches!(effective_place, PlaceMode::Replace) {
+                    resolved_view.or_else(|| self.focus.focused_view())
+                } else {
+                    None
+                };
+                let chart_style = replace_target
                     .and_then(|view| self.content(view))
                     .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
+                let sync = replace_target
+                    .and_then(|view| self.content(view))
+                    .map_or_else(SyncScope::default, |content| content.sync);
                 let series: Vec<ViewSeries> = dataset
                     .series
                     .iter()
@@ -326,13 +346,10 @@ impl CoreState {
                     })
                     .collect();
 
-                let (dataset_id, added) = if let Some(id) = existing {
-                    if let Some(entry) = self.datasets.iter_mut().find(|entry| entry.id == id) {
-                        entry.profile = recipe.clone();
-                        entry.dataset = dataset.clone();
-                        entry.table = table.clone();
-                    }
-                    (id, false)
+                let dataset_id = if let Some(id) = existing {
+                    // Reuse keeps the registered dataset and its initial mapping;
+                    // the view owns its own materialized mapping.
+                    id
                 } else {
                     let Some(mut entry) = new_entry else {
                         return Err(CommandError::execution("open: missing dataset entry"));
@@ -343,13 +360,33 @@ impl CoreState {
                     let id = entry.id;
                     self.datasets.push(entry);
                     self.next_dataset_id = self.next_dataset_id.max(id.get().saturating_add(1));
-                    (id, true)
+                    id
                 };
-                let _ = added;
 
-                let view = match target_existing {
-                    Some(id) => id,
-                    None => self.create_view(),
+                let view = match effective_place {
+                    PlaceMode::Replace => match replace_target {
+                        Some(id) => id,
+                        None => self.create_view(),
+                    },
+                    PlaceMode::New => {
+                        let focused_index = self
+                            .focus
+                            .focused_view()
+                            .and_then(|id| self.focus.view_ids().position(|view| view == id));
+                        let side = split_side.unwrap_or(self.layout);
+                        if split_side.is_some() {
+                            self.layout = side;
+                        }
+                        let new_id = self.create_view();
+                        if let Some(index) = focused_index {
+                            let target_index = match side {
+                                SplitSide::Right | SplitSide::Bottom => index + 1,
+                                SplitSide::Left | SplitSide::Top => index,
+                            };
+                            let _ = self.move_view(new_id, target_index);
+                        }
+                        new_id
+                    }
                 };
                 let content = ViewContent {
                     series,
@@ -357,6 +394,7 @@ impl CoreState {
                     chart_style,
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
+                    sync,
                 };
                 self.views.insert(view, content);
                 let _ = self
@@ -393,6 +431,24 @@ impl CoreState {
         self.profile_store
             .clone()
             .unwrap_or_else(crate::profile_store::path)
+    }
+
+    pub(super) fn command_layout(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["split"])?;
+        let side = match command.options.get("split") {
+            Some(value) => SplitSide::from_token(value).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "layout: unknown split `{value}`; expected left, right, top or bottom"
+                ))
+            })?,
+            None => SplitSide::Right,
+        };
+        self.layout = side;
+        Ok(CommandOutput::new(format!("layout: {}", side.as_str())))
     }
 
     pub(super) fn command_profile_save(

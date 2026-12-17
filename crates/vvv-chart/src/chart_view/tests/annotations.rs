@@ -6,10 +6,10 @@
 use ferrochart_core::testing::MonoMeasurer;
 use vvv_core::{
     Anchor, Annotation, AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, Series, ViewState,
-    YAxis,
+    VolumeMode, YAxis,
 };
 
-use super::support::{TestResult, annotation_lines, view};
+use super::support::{TestResult, annotation_lines, dataset, view};
 
 #[test]
 fn annotations_draw_lines_rects_and_labels() -> TestResult {
@@ -108,6 +108,109 @@ fn annotations_survive_a_prepend() -> TestResult {
     assert!(view.apply_view(state, 4)?);
     view.build_frame(0.0, &MonoMeasurer);
     assert!(annotation_lines(&view) > 0, "annotation lost after prepend");
+    Ok(())
+}
+
+#[test]
+fn annotations_draw_in_every_pane_with_labels_on_main() -> TestResult {
+    let mut view = view()?;
+    let style = ChartStyle {
+        volume: VolumeMode::Pane,
+        volume_size: 0.25,
+        ..ChartStyle::default()
+    };
+    view.set_data_styled(&dataset(), 1, 1, style)?;
+    let annotations = vec![
+        Annotation::VerticalLine {
+            x: Anchor::Continuous(120.0),
+            label: Some("vline".to_string()),
+        },
+        Annotation::HorizontalLine {
+            y: 110.0,
+            axis: YAxis::Right,
+            label: Some("hline".to_string()),
+        },
+        Annotation::Zone {
+            x1: Anchor::Continuous(60.0),
+            x2: Anchor::Continuous(240.0),
+            label: Some("zone".to_string()),
+        },
+    ];
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(view.chart.panes().count(), 2);
+    // A vline in both panes and an hline only in main.
+    assert_eq!(
+        annotation_lines(&view),
+        3,
+        "expected two vlines and one hline"
+    );
+    let frame = view.frame();
+    let zone_color = crate::theme::GRUVBOX_DARK.annotation.with_alpha(0x1F);
+    let zones = frame
+        .pools
+        .rects
+        .iter()
+        .filter(|r| r.color == zone_color)
+        .count();
+    assert_eq!(zones, 2, "zone missing from a pane");
+    let labels = |needle: &str| {
+        frame
+            .pools
+            .text_runs
+            .iter()
+            .filter(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+            .count()
+    };
+    assert_eq!(labels("vline"), 1, "vline label duplicated");
+    assert_eq!(labels("hline"), 1, "hline label duplicated");
+    assert_eq!(labels("zone"), 1, "zone label duplicated");
+    Ok(())
+}
+
+#[test]
+fn pane_switch_rebuilds_annotation_layers_without_new_revisions() -> TestResult {
+    let mut view = view()?;
+    let annotations = vec![
+        Annotation::VerticalLine {
+            x: Anchor::Continuous(120.0),
+            label: Some("vline".to_string()),
+        },
+        Annotation::HorizontalLine {
+            y: 110.0,
+            axis: YAxis::Right,
+            label: Some("hline".to_string()),
+        },
+    ];
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    let pane_style = ChartStyle {
+        volume: VolumeMode::Pane,
+        volume_size: 0.25,
+        ..ChartStyle::default()
+    };
+    view.set_data_styled(&dataset(), 1, 2, pane_style)?;
+    // Same annotation and data revisions, but the pane set changed.
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(
+        annotation_lines(&view),
+        3,
+        "annotation layers not rebuilt for two panes"
+    );
+
+    let off = ChartStyle {
+        volume: VolumeMode::Off,
+        ..pane_style
+    };
+    view.set_data_styled(&dataset(), 1, 3, off)?;
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(view.chart.panes().count(), 1);
+    assert_eq!(
+        annotation_lines(&view),
+        2,
+        "secondary annotation layer leaked after pane removal"
+    );
     Ok(())
 }
 

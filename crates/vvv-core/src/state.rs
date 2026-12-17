@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::focus::{FocusState, KeyboardFocus, ViewId};
+use crate::focus::{FocusState, KeyboardFocus, PRIMARY_PANE, PaneId, VOLUME_PANE, ViewId};
 use crate::profile::ParsingProfile;
 use crate::{
     Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, Presentation, Series,
-    TableColumns, TableData, ViewAxis, ViewState, Viewport,
+    TableColumns, TableData, ViewAxis, ViewState, Viewport, VolumeMode,
 };
 
 /// Default spaces between data-table columns.
@@ -83,6 +83,72 @@ impl fmt::Display for SeriesId {
     }
 }
 
+/// Which view axes synchronize when a live engine viewport is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncScope {
+    /// Synchronize the horizontal X axis.
+    pub x: bool,
+    /// Synchronize the left value axis.
+    pub left: bool,
+    /// Synchronize the right value axis.
+    pub right: bool,
+}
+
+impl Default for SyncScope {
+    fn default() -> Self {
+        Self {
+            x: true,
+            left: false,
+            right: false,
+        }
+    }
+}
+
+/// Side of the layout or of a new view relative to the focused view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitSide {
+    /// Left side (before the focused view).
+    Left,
+    /// Right side (after the focused view).
+    #[default]
+    Right,
+    /// Top side (before the focused view).
+    Top,
+    /// Bottom side (after the focused view).
+    Bottom,
+}
+
+impl SplitSide {
+    /// Stable token used by `layout`, `open` and stored settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    /// Parses the stable token produced by [`SplitSide::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token.to_ascii_lowercase().as_str() {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "top" => Some(Self::Top),
+            "bottom" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for SplitSide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// One registered session dataset and its parsed table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DatasetEntry {
@@ -94,7 +160,7 @@ pub struct DatasetEntry {
     pub fingerprint: String,
     /// Parsing recipe recorded for this dataset.
     pub profile: ParsingProfile,
-    /// Parsed series for the last applied mapping.
+    /// Parsed series from the initial mapping; per-view mappings live on views.
     pub dataset: Dataset,
     /// Raw table snapshot and mapped-column metadata.
     pub table: TableData,
@@ -142,6 +208,7 @@ pub(crate) struct ViewContent {
     pub(crate) chart_style: ChartStyle,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
+    pub(crate) sync: SyncScope,
 }
 
 static EMPTY_TABLE: TableData = TableData {
@@ -170,6 +237,7 @@ pub struct CoreState {
     pub(crate) show_row_numbers: bool,
     pub(crate) table_pad: Option<usize>,
     pub(crate) table_search: String,
+    pub(crate) layout: SplitSide,
     pub(crate) focus: FocusState,
     pub(crate) keyboard_focus: KeyboardFocus,
     pub(crate) keyboard_focus_return: Vec<KeyboardFocus>,
@@ -195,6 +263,7 @@ impl Default for CoreState {
             show_row_numbers: true,
             table_pad: None,
             table_search: String::new(),
+            layout: SplitSide::default(),
             focus: FocusState::default(),
             keyboard_focus: KeyboardFocus::default(),
             keyboard_focus_return: Vec::new(),
@@ -220,6 +289,63 @@ impl CoreState {
     #[must_use]
     pub fn dataset(&self, id: DatasetId) -> Option<&DatasetEntry> {
         self.datasets.iter().find(|entry| entry.id == id)
+    }
+
+    /// Current global view layout/placement side.
+    #[must_use]
+    pub fn layout(&self) -> SplitSide {
+        self.layout
+    }
+
+    /// Existing views in layout order.
+    pub fn view_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        self.focus.view_ids()
+    }
+
+    /// Materialized data of an explicit view, if the view exists.
+    #[must_use]
+    pub fn view_data_for(&self, view: ViewId) -> Option<&Dataset> {
+        self.views.get(&view).map(|content| &content.data)
+    }
+
+    /// Logical chart panes available on an OHLC view.
+    ///
+    /// The primary pane always exists on an OHLC view; the volume pane exists
+    /// when the view has volume data and its volume mode is `Pane`.
+    #[must_use]
+    pub fn view_panes(&self, view: ViewId) -> Vec<PaneId> {
+        let Some(content) = self.content(view) else {
+            return Vec::new();
+        };
+        if !content.data.has_bars() {
+            return Vec::new();
+        }
+        let mut panes = vec![PRIMARY_PANE];
+        let has_volume = content.data.series.iter().any(|named| {
+            named
+                .series
+                .bars()
+                .is_some_and(|bars| bars.volume.is_some())
+        });
+        if content.chart_style.volume == VolumeMode::Pane && has_volume {
+            panes.push(VOLUME_PANE);
+        }
+        panes
+    }
+
+    /// Synchronization scope of an explicit view.
+    #[must_use]
+    pub fn view_sync_scope_for(&self, view: ViewId) -> SyncScope {
+        self.views
+            .get(&view)
+            .map_or_else(SyncScope::default, |content| content.sync)
+    }
+
+    /// Replaces the synchronization scope of an explicit view.
+    pub fn set_view_sync_scope_for(&mut self, view: ViewId, scope: SyncScope) {
+        if let Some(content) = self.views.get_mut(&view) {
+            content.sync = scope;
+        }
     }
 
     /// Series resolved on the focused view, in mapping order.
@@ -450,10 +576,66 @@ impl CoreState {
         }
     }
 
-    /// Mirrors the chart engine's per-axis modes and ranges on the focused view.
-    pub fn record_engine_view_state(&mut self, view: ViewState) {
-        if let Some(content) = self.focused_content_mut() {
-            content.view = view;
+    /// Mirrors the chart engine's per-axis modes and ranges on the focused view
+    /// and synchronizes enabled axes to compatible peer views.
+    pub fn record_engine_view_state(&mut self, state: ViewState) {
+        if let Some(view) = self.focus.focused_view() {
+            self.record_engine_view_state_for(view, state);
+        }
+    }
+
+    /// Writes a view's live engine state and propagates its enabled axes to
+    /// compatible graphic peer views (non-empty data with the same X
+    /// [`AxisKind`]).
+    ///
+    /// Peers are never read back, so recording a peer cannot echo or oscillate.
+    /// The viewport revision is bumped only when a peer axis actually changes.
+    pub fn record_engine_view_state_for(&mut self, view: ViewId, state: ViewState) {
+        let Some(source) = self.views.get(&view) else {
+            return;
+        };
+        let scope = source.sync;
+        let kind = source
+            .data
+            .first_series()
+            .map(Series::axis_kind)
+            .filter(|_| !source.data.series.is_empty());
+        let peers: Vec<ViewId> = match kind {
+            None => Vec::new(),
+            Some(kind) => self
+                .views
+                .iter()
+                .filter(|(id, content)| {
+                    **id != view
+                        && content.data.first_series().is_some()
+                        && content.data.first_series().map(Series::axis_kind) == Some(kind)
+                })
+                .map(|(id, _)| *id)
+                .collect(),
+        };
+        let mut changed = false;
+        for peer_id in peers {
+            let Some(peer) = self.views.get_mut(&peer_id) else {
+                continue;
+            };
+            if scope.x && peer.view.x != state.x {
+                peer.view.x = state.x;
+                changed = true;
+            }
+            if scope.left && peer.view.left != state.left {
+                peer.view.left = state.left;
+                changed = true;
+            }
+            if scope.right && peer.view.right != state.right {
+                peer.view.right = state.right;
+                changed = true;
+            }
+        }
+        if let Some(source) = self.views.get_mut(&view) {
+            source.view = state;
+        }
+        if changed {
+            self.viewport_revision = self.viewport_revision.wrapping_add(1);
         }
     }
 

@@ -20,7 +20,8 @@ impl CoreState {
     }
 
     /// Whether the target view holds OHLC bars.
-    pub(super) fn view_is_ohlc(&self, view: ViewId) -> bool {
+    #[must_use]
+    pub fn view_is_ohlc(&self, view: ViewId) -> bool {
         self.content(view)
             .is_some_and(|content| content.data.has_bars())
     }

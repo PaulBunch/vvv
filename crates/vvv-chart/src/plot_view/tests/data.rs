@@ -99,6 +99,54 @@ fn multiple_series_get_one_mark_and_palette_color_each() -> TestResult {
 }
 
 #[test]
+fn multiple_marks_use_independent_axes_and_visibility() -> TestResult {
+    let mut left = NamedSeries::new("left", numeric_series());
+    left.presentation.y_axis = YAxis::Left;
+    left.presentation.mark = MarkKind::Line;
+    let mut right = NamedSeries::new("right", numeric_series());
+    right.presentation.y_axis = YAxis::Right;
+    right.presentation.mark = MarkKind::Area;
+    right.presentation.visible = false;
+    let data = Dataset::new("test", vec![left, right]);
+
+    let mut view = PlotView::new();
+    view.set_data(&data, 1)?;
+    let marks: Vec<MarkId> = view.plot().marks().collect();
+    assert_eq!(marks.len(), 2);
+    let left_opts = view
+        .plot()
+        .mark_options(marks[0])
+        .ok_or("no left options")?;
+    assert_eq!(left_opts.y_axis, AxisId::Left);
+    assert!(left_opts.visible);
+    let right_opts = view
+        .plot()
+        .mark_options(marks[1])
+        .ok_or("no right options")?;
+    assert_eq!(right_opts.y_axis, AxisId::Right);
+    assert!(!right_opts.visible);
+    assert!(view.plot().axis(AxisId::Left).visible, "left axis used");
+    assert!(
+        !view.plot().axis(AxisId::Right).visible,
+        "right axis with only a hidden series should be hidden"
+    );
+
+    let mut shown = data.clone();
+    shown.series[1].presentation.visible = true;
+    view.set_data_styled(&shown, 1, 2, ChartStyle::default())?;
+    let right_opts = view
+        .plot()
+        .mark_options(marks[1])
+        .ok_or("no right options")?;
+    assert!(right_opts.visible);
+    assert!(
+        view.plot().axis(AxisId::Right).visible,
+        "right axis follows visibility"
+    );
+    Ok(())
+}
+
+#[test]
 fn presentation_maps_color_width_dash_and_axis() -> TestResult {
     let mut named = NamedSeries::new("a", numeric_series());
     named.presentation.color = Some(Color::hex(0x12_3456));

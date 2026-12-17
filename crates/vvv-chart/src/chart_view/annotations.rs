@@ -5,6 +5,7 @@
 //! coordinates.
 
 use ferrochart_core::Error;
+use ferrochart_core::data::PaneId;
 use ferrochart_core::drawing::{FrameBuilder, Label};
 use ferrochart_core::frame::{LineDash, StrokeStyle, TextAlign};
 use ferrochart_core::geom::{Css, PointPx, RectPx};
@@ -14,11 +15,13 @@ use vvv_core::{Anchor, Annotation, LineStyle};
 use super::ChartView;
 
 impl ChartView {
-    /// Installs the core annotations as a logical-coordinate overlay.
+    /// Installs the core annotations as logical-coordinate overlays, one layer
+    /// per pane.
     ///
-    /// Rebuilds the layer when the annotation or data revision changes; the
-    /// plugin recomputes its coordinates every frame, so pan, zoom and
-    /// prepends need no new layer. Returns whether the layer was rebuilt.
+    /// Rebuilds the layers when the annotation revision, data revision or pane
+    /// set changes; the plugin recomputes its coordinates every frame, so pan,
+    /// zoom and prepends need no new layer. Returns whether the layers were
+    /// rebuilt.
     ///
     /// # Errors
     ///
@@ -29,30 +32,53 @@ impl ChartView {
         revision: u64,
         data_revision: u64,
     ) -> Result<bool, Error> {
-        if self.annotations_revision == Some((revision, data_revision)) {
+        let key = (
+            revision,
+            data_revision,
+            self.chart.panes().collect::<Vec<PaneId>>(),
+        );
+        if self.annotations_revision.as_ref() == Some(&key) {
             return Ok(false);
         }
-        if let Some(id) = self.annotations_layer.take() {
-            self.chart.remove_layer(id)?;
+        for id in self.annotations_layers.drain(..) {
+            // A pane removal also drops its layers.
+            let _ = self.chart.remove_layer(id);
         }
         if !annotations.is_empty() {
-            let pane = self.chart.main_pane();
-            let id = self.chart.add_layer(
-                Some(pane),
-                Box::new(AnnotationOverlay {
-                    items: annotations.to_vec(),
-                }),
-            )?;
-            self.annotations_layer = Some(id);
+            let main = self.chart.main_pane();
+            for &pane in &key.2 {
+                let role = if pane == main {
+                    PaneRole::Main
+                } else {
+                    PaneRole::Secondary
+                };
+                let id = self.chart.add_layer(
+                    Some(pane),
+                    Box::new(AnnotationOverlay {
+                        items: annotations.to_vec(),
+                        role,
+                    }),
+                )?;
+                self.annotations_layers.push(id);
+            }
         }
-        self.annotations_revision = Some((revision, data_revision));
+        self.annotations_revision = Some(key);
         Ok(true)
     }
+}
+
+/// Whether a pane draws the full annotation set or only the shared vertical
+/// ones (lines and zones without labels).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneRole {
+    Main,
+    Secondary,
 }
 
 /// Overlay drawing the core annotations in logical coordinates.
 struct AnnotationOverlay {
     items: Vec<Annotation>,
+    role: PaneRole,
 }
 
 /// Vendor dash pattern for a core line style.
@@ -101,7 +127,9 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke,
                     );
-                    if let Some(label) = label {
+                    if self.role == PaneRole::Main
+                        && let Some(label) = label
+                    {
                         let line_h = ctx.line_height(font);
                         let h = line_h + 2.0 * pad;
                         let w = ctx.text_width(label, font) + 2.0 * pad;
@@ -130,6 +158,9 @@ impl LayerPlugin for AnnotationOverlay {
                     }
                 }
                 Annotation::HorizontalLine { y, label, .. } => {
+                    if self.role != PaneRole::Main {
+                        continue;
+                    }
                     let Some(yp) = coords.y_of(*y) else {
                         continue;
                     };
@@ -197,7 +228,9 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke.color.with_alpha(0x1F),
                     );
-                    if let Some(label) = label {
+                    if self.role == PaneRole::Main
+                        && let Some(label) = label
+                    {
                         let line_h = ctx.line_height(font);
                         let text_w = ctx.text_width(label, font);
                         let zone_w = right - left;

@@ -457,6 +457,7 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "profile-save",
             "profile-list",
             "profile-delete",
+            "layout",
             "range",
             "zoom",
             "pan",
@@ -467,6 +468,7 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "zone",
             "clear-annotations",
             "chart",
+            "series-add",
             "status",
             "table",
             "help",
@@ -478,8 +480,6 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
         "load-session",
         "range-mode",
         "views",
-        "layout",
-        "series-add",
         "counts",
         "screenshot",
         "cursor",
@@ -517,6 +517,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "profile-save",
         "profile-list",
         "profile-delete",
+        "layout",
         "status",
         "help",
         "quit",
@@ -537,6 +538,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "zone",
         "clear-annotations",
         "chart",
+        "series-add",
     ];
     for name in targeted {
         let spec = find(name).ok_or(name)?;
@@ -567,7 +569,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         Some("dataset")
     );
     let chart = find("chart").ok_or("chart")?;
-    for key in ["axes", "series", "dataset", "view"] {
+    for key in ["axes", "series", "dataset", "view", "pane"] {
         assert!(
             chart.selectors.iter().any(|selector| selector.key == key),
             "chart missing selector {key}"

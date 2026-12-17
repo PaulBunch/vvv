@@ -289,13 +289,53 @@ pub struct AxisStyle {
     pub grid: Option<bool>,
 }
 
+/// Where OHLC volume is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VolumeMode {
+    /// Drawn over the price plot.
+    Overlay,
+    /// Drawn in a separate chart pane.
+    Pane,
+    /// Hidden.
+    Off,
+}
+
+impl VolumeMode {
+    /// Stable token used by the command parser and stored settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overlay => "overlay",
+            Self::Pane => "pane",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses the stable token produced by [`VolumeMode::as_str`].
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "overlay" => Some(Self::Overlay),
+            "pane" => Some(Self::Pane),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for VolumeMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Chart-level presentation shared by every series in a view.
 ///
 /// Each axis carries its own [`AxisStyle`], so `chart axes=` can target one
 /// side without touching the others. Series keep their own [`Presentation`];
-/// this struct only covers view-level axis chrome plus the OHLC volume
-/// overlay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// this struct only covers view-level axis chrome plus the OHLC volume mode
+/// and pane height.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartStyle {
     /// Horizontal (X) axis chrome.
     pub x: AxisStyle,
@@ -303,8 +343,10 @@ pub struct ChartStyle {
     pub left: AxisStyle,
     /// Right value axis chrome.
     pub right: AxisStyle,
-    /// Draw the OHLC volume overlay; ignored by non-OHLC datasets.
-    pub volume: bool,
+    /// Where OHLC volume is drawn; ignored by non-OHLC datasets.
+    pub volume: VolumeMode,
+    /// Fraction of the chart height used by the volume pane (`0.05..=0.5`).
+    pub volume_size: f32,
 }
 
 impl Default for ChartStyle {
@@ -313,7 +355,8 @@ impl Default for ChartStyle {
             x: AxisStyle::default(),
             left: AxisStyle::default(),
             right: AxisStyle::default(),
-            volume: true,
+            volume: VolumeMode::Overlay,
+            volume_size: 0.25,
         }
     }
 }
@@ -417,7 +460,8 @@ mod tests {
         assert_eq!(style.x, auto);
         assert_eq!(style.left, auto);
         assert_eq!(style.right, auto);
-        assert!(style.volume);
+        assert_eq!(style.volume, VolumeMode::Overlay);
+        assert_eq!(style.volume_size, 0.25);
         assert_eq!(auto.visible, None);
         assert_eq!(auto.line_visible, None);
         assert_eq!(auto.grid, None);
@@ -439,6 +483,15 @@ mod tests {
         assert_eq!(MarkKind::from_token("candles"), Some(MarkKind::Candles));
         assert_eq!(MarkKind::from_token("ohlc"), Some(MarkKind::OhlcBars));
         assert_eq!(MarkKind::from_token("histogram"), None);
+    }
+
+    #[test]
+    fn volume_mode_round_trips_through_its_token() {
+        for mode in [VolumeMode::Overlay, VolumeMode::Pane, VolumeMode::Off] {
+            assert_eq!(VolumeMode::from_token(mode.as_str()), Some(mode));
+            assert_eq!(VolumeMode::from_token(&mode.to_string()), Some(mode));
+        }
+        assert_eq!(VolumeMode::from_token("true"), None);
     }
 
     #[test]

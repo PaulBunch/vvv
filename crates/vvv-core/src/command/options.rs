@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::datetime::{EpochUnit, Zone};
 use crate::profile::{OnError, ParsingProfile};
-use crate::{AxisKind, ChartStyle, Color, Dataset, Presentation, ViewAxis};
+use crate::{AxisKind, ChartStyle, Color, Dataset, Presentation, ViewAxis, VolumeMode};
 
 use super::syntax::{Command, CommandError};
 
@@ -18,6 +18,7 @@ const RESERVED_SELECTORS: &[&str] = &[
 
 /// Parses inline parsing/mapping options into a profile recipe.
 pub(super) fn profile_from_options(
+    command: &str,
     options: &BTreeMap<String, String>,
 ) -> Result<ParsingProfile, CommandError> {
     let mut profile = ParsingProfile::default();
@@ -25,65 +26,65 @@ pub(super) fn profile_from_options(
         match key.as_str() {
             "delimiter" => profile.parsing.format.delimiter = Some(value.clone()),
             "header" => {
-                profile.parsing.format.header = parse_option_bool("open", "header", value)?;
+                profile.parsing.format.header = parse_option_bool(command, "header", value)?;
             }
             "comment" => profile.parsing.format.comment = parse_option_char("comment", value)?,
-            "trim" => profile.parsing.format.trim = parse_option_bool("open", "trim", value)?,
+            "trim" => profile.parsing.format.trim = parse_option_bool(command, "trim", value)?,
             "datetime-column" => profile.mapping.datetime_column = Some(value.clone()),
             "datetime-format" => profile.parsing.datetime.format = Some(value.clone()),
             "zone" => {
                 profile.parsing.datetime.zone = Zone::from_token(value).ok_or_else(|| {
-                    CommandError::execution(format!("open: unknown zone `{value}`"))
+                    CommandError::execution(format!("{command}: unknown zone `{value}`"))
                 })?;
             }
             "epoch" => {
                 profile.parsing.datetime.epoch =
                     Some(EpochUnit::from_token(value).ok_or_else(|| {
-                        CommandError::execution(format!("open: unknown epoch unit `{value}`"))
+                        CommandError::execution(format!("{command}: unknown epoch unit `{value}`"))
                     })?);
             }
             "x" => profile.mapping.x.column = Some(value.clone()),
             "x-kind" => {
                 profile.mapping.x.kind = Some(AxisKind::from_token(value).ok_or_else(|| {
-                    CommandError::execution(format!("open: unknown axis kind `{value}`"))
+                    CommandError::execution(format!("{command}: unknown axis kind `{value}`"))
                 })?);
             }
-            "y" => profile.mapping.y = split_strict_list("open", "y", value)?,
+            "y" => profile.mapping.y = split_strict_list(command, "y", value)?,
             "ohlc" => {
-                let columns = split_strict_list("open", "ohlc", value)?;
+                let columns = split_strict_list(command, "ohlc", value)?;
                 if columns.len() != 4 {
-                    return Err(CommandError::execution(
-                        "open: ohlc= needs exactly four columns (open,high,low,close)",
-                    ));
+                    return Err(CommandError::execution(format!(
+                        "{command}: ohlc= needs exactly four columns (open,high,low,close)"
+                    )));
                 }
                 profile.mapping.ohlc = columns;
             }
             "volume" => profile.mapping.volume = (!value.is_empty()).then(|| value.clone()),
-            "exclude" => profile.mapping.exclude = split_strict_list("open", "exclude", value)?,
+            "exclude" => profile.mapping.exclude = split_strict_list(command, "exclude", value)?,
             "number-locale" => {
                 profile.parsing.number_locale = (!value.is_empty()).then(|| value.clone());
             }
             "on-error" => {
                 profile.parsing.on_error = OnError::from_token(value).ok_or_else(|| {
-                    CommandError::execution(format!("open: unknown on-error mode `{value}`"))
+                    CommandError::execution(format!("{command}: unknown on-error mode `{value}`"))
                 })?;
             }
             other => {
                 return Err(CommandError::execution(format!(
-                    "open: unknown option `{other}`"
+                    "{command}: unknown option `{other}`"
                 )));
             }
         }
     }
     if profile.mapping.volume.is_some() && profile.mapping.ohlc.is_empty() {
-        return Err(CommandError::execution(
-            "open: volume= requires ohlc= with four columns",
-        ));
+        return Err(CommandError::execution(format!(
+            "{command}: volume= requires ohlc= with four columns"
+        )));
     }
     if !profile.mapping.ohlc.is_empty() && !profile.mapping.y.is_empty() {
-        return Err(CommandError::execution(
-            "open: ohlc= cannot be combined with y=",
-        ));
+        return Err(CommandError::execution(format!(
+            "{command}: ohlc= cannot be combined with y="
+        )));
     }
     Ok(profile)
 }
@@ -215,6 +216,31 @@ pub(super) fn parse_band(value: &str) -> Result<f32, CommandError> {
         .ok_or_else(|| {
             CommandError::execution(format!(
                 "chart: band must be a finite number in 0..=1, got `{value}`"
+            ))
+        })
+}
+
+/// Parses `volume=`: `overlay`, `pane`, `off` or boolean synonyms.
+pub(super) fn parse_volume_mode(value: &str) -> Result<VolumeMode, CommandError> {
+    match value.to_ascii_lowercase().as_str() {
+        "overlay" | "true" | "1" | "yes" => Ok(VolumeMode::Overlay),
+        "pane" => Ok(VolumeMode::Pane),
+        "off" | "false" | "0" | "no" => Ok(VolumeMode::Off),
+        _ => Err(CommandError::execution(format!(
+            "chart: volume must be overlay, pane, off or a boolean, got `{value}`"
+        ))),
+    }
+}
+
+/// Volume pane height fraction: a finite number in `0.05..=0.5`.
+pub(super) fn parse_volume_size(value: &str) -> Result<f32, CommandError> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|size| size.is_finite() && (0.05..=0.5).contains(size))
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "chart: volume-size must be a finite number in 0.05..=0.5, got `{value}`"
             ))
         })
 }

@@ -10,7 +10,7 @@ pub mod theme;
 
 pub use chart_view::ChartView;
 pub use plot_view::PlotView;
-pub use render::{Backend, ChartRenderer};
+pub use render::{Backend, ChartGpu, ChartRenderer};
 
 /// The single mono family for the UI and the chart text engine.
 ///

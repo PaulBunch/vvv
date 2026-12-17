@@ -470,17 +470,17 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
 fn help_chart_lists_the_command_and_category() -> TestResult {
     let mut state = CoreState::new();
     let detail = state.execute("help chart")?;
-    assert!(
-        detail
-            .message
-            .starts_with("chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]")
-    );
+    assert!(detail.message.starts_with(
+        "chart [axes=<selector>] [series=<ref>] [pane=<id>] [view=<id>] [key=value ...]"
+    ));
     for key in [
         "axes=<bottom|top|left|right|x|y|all>",
         "axis=<bool|auto>",
         "axis-line=<bool|auto>",
         "grid=<bool|auto>",
-        "volume=<bool>",
+        "volume=<overlay|pane|off|bool>",
+        "volume-size=<0.05..=0.5>",
+        "pane=<id>",
         "series=<id|name>",
         "dataset=<id|name>",
         "mark=<line|area|scatter|bars|candles|ohlc-bars>",
@@ -510,6 +510,6 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     let catalog = state.execute("help")?;
     assert!(catalog.message.contains("\n\nChart & Series\n"));
     assert!(catalog.message.contains("chart [axes=<selector>]"));
-    assert_eq!(CATALOG.len(), 18);
+    assert_eq!(CATALOG.len(), 20);
     Ok(())
 }

@@ -129,25 +129,117 @@ fn ohlc_chart_supports_color_visible_axis_grid() -> TestResult {
 }
 
 #[test]
-fn ohlc_chart_toggles_the_volume_overlay() -> TestResult {
+fn ohlc_chart_sets_volume_mode_and_size() -> TestResult {
     let mut state = open_ohlc_fixture()?;
-    assert!(state.chart_style().volume);
+    assert_eq!(state.chart_style().volume, VolumeMode::Overlay);
+    assert_eq!(state.chart_style().volume_size, 0.25);
 
-    let output = state.execute("chart volume=false")?;
+    for (value, mode) in [
+        ("false", VolumeMode::Off),
+        ("0", VolumeMode::Off),
+        ("no", VolumeMode::Off),
+        ("off", VolumeMode::Off),
+        ("yes", VolumeMode::Overlay),
+        ("true", VolumeMode::Overlay),
+        ("1", VolumeMode::Overlay),
+        ("overlay", VolumeMode::Overlay),
+        ("pane", VolumeMode::Pane),
+    ] {
+        let output = state.execute(&format!("chart volume={value}"))?;
+        assert!(
+            output
+                .message
+                .contains(&format!("chart volume {}", mode.as_str())),
+            "{value}: {}",
+            output.message
+        );
+        assert_eq!(state.chart_style().volume, mode, "volume={value}");
+    }
+
+    let output = state.execute("chart volume-size=0.4")?;
     assert!(
-        output.message.contains("chart volume false"),
+        output.message.contains("volume-size 0.4"),
         "{}",
         output.message
     );
-    assert!(!state.chart_style().volume);
+    assert!((state.chart_style().volume_size - 0.4).abs() < 1e-6);
 
-    let output = state.execute("chart volume=yes")?;
-    assert!(
-        output.message.contains("chart volume true"),
-        "{}",
-        output.message
+    let before = state.chart_style();
+    for line in [
+        "chart volume-size=0.04",
+        "chart volume-size=0.51",
+        "chart volume-size=nan",
+        "chart volume-size=abc",
+        "chart volume=maybe",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+        assert_eq!(state.chart_style(), before, "changed after `{line}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn volume_size_is_rejected_on_plain_datasets() -> TestResult {
+    let mut state = open_chart_dataset("chart-volume-size-plain", "x,a\n1,10\n2,20\n", "a")?;
+    let style = state.chart_style();
+    let error = state.execute("chart volume-size=0.3").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "chart: volume-size is only available for OHLC datasets"
     );
-    assert!(state.chart_style().volume);
+    assert_eq!(state.chart_style(), style);
+    Ok(())
+}
+
+#[test]
+fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
+    let mut state = open_ohlc_fixture()?;
+    let view = state.focus_path().view.ok_or("view")?;
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+
+    for line in [
+        "chart pane=1",
+        "chart pane=0 grid=false",
+        "chart pane=abc grid=false",
+        "chart pane=2 grid=false",
+        "chart pane=3 grid=false",
+        "chart pane=2 mark=line",
+        "chart pane=2 series=1 mark=line",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+    assert_eq!(state.chart_style(), ChartStyle::default());
+
+    // Pane 1 with series or chart keys is accepted.
+    state.execute("chart pane=1 series=1 mark=line")?;
+    assert_eq!(series_presentation(&state, 0).mark, MarkKind::Line);
+
+    // Volume in pane mode makes Pane 2 available, but it still has no view
+    // series or chart-level options yet.
+    state.execute("chart volume=pane")?;
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE, VOLUME_PANE]);
+    assert!(state.execute("chart pane=2 mark=line").is_err());
+    assert!(state.execute("chart pane=2 grid=false").is_err());
+    state.execute("chart volume=off")?;
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+
+    let mut plain = open_chart_dataset("chart-pane-plain", "x,a\n1,10\n2,20\n", "a")?;
+    let view = plain.focus_path().view.ok_or("view")?;
+    assert!(plain.view_panes(view).is_empty());
+    assert!(plain.execute("chart pane=1 grid=false").is_err());
+    Ok(())
+}
+
+#[test]
+fn ohlc_without_volume_rejects_volume_pane() -> TestResult {
+    let mut state = CoreState::new();
+    let path = quote(&fixture("ohlc.csv").to_string_lossy());
+    state.execute(&format!("open {path} ohlc=open,high,low,close"))?;
+    let view = state.focus_path().view.ok_or("view")?;
+    let error = state.execute("chart volume=pane").unwrap_err();
+    assert_eq!(error.to_string(), "chart: volume=pane requires volume data");
+    assert_eq!(state.chart_style().volume, VolumeMode::Overlay);
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
     Ok(())
 }
 

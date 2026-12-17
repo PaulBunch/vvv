@@ -6,6 +6,7 @@
 // Added `SeriesOptions::visible`; hidden series keep data and skip drawing, scaling and hit-testing.
 // Volume `SeriesOptions::color`/`down_color` override the theme colors; the axis lines are drawn independently of the axis gutters and labels; `set_fit_margin` leaves air around `fit_content`.
 // A volume series' visibility is independent of its source series; hiding the source leaves the volume drawn.
+// Added `Chart::volume_scale` to expose a pane's overlay volume scale.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
@@ -3324,6 +3325,12 @@ impl Chart {
             return None;
         }
         self.pane_mut(pane).map(|p| &mut p.price_scale)
+    }
+
+    /// The overlay volume scale of a pane (the lower part of a pane shared
+    /// with price series); `None` if the pane does not exist.
+    pub fn volume_scale(&mut self, pane: PaneId) -> Option<&mut PriceScale> {
+        self.pane_mut(pane).map(|p| &mut p.volume_scale)
     }
 
     /// Shows all bars.

@@ -28,15 +28,17 @@ pub use command::{
 };
 pub use focus::{
     FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, PRIMARY_PANE, PaneId,
-    ViewFocusSnapshot, ViewId,
+    VOLUME_PANE, ViewFocusSnapshot, ViewId,
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{
-    AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, YAxis,
+    AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, VolumeMode,
+    YAxis,
 };
 pub use series::{Dataset, NamedSeries, Point, Series};
 pub use state::{
-    CoreState, DEFAULT_TABLE_PAD, DatasetEntry, DatasetId, DatasetSummary, SeriesId, ViewSeries,
+    CoreState, DEFAULT_TABLE_PAD, DatasetEntry, DatasetId, DatasetSummary, SeriesId, SplitSide,
+    SyncScope, ViewSeries,
 };
 pub use table::{TableColumns, TableData};
 

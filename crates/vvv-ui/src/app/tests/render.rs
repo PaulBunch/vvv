@@ -5,18 +5,14 @@
 
 use eframe::egui;
 
-use ferrochart_core::interaction::CursorIcon;
-
 use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_chart::{Backend, ChartRenderer};
 use vvv_core::CoreState;
 
-use crate::app::VvvApp;
+use crate::app::ViewSurface;
 use crate::app::input::apply_line;
 use crate::app::render::RenderState;
 use crate::paint::ChartBlit;
-use crate::prompt::CommandPrompt;
-use crate::table::{TableFilter, TableState};
 
 use super::support::{open_series_fixture, quote, render_core, test_app};
 
@@ -174,26 +170,14 @@ fn gpu_path_paints_through_callback() -> Result<(), Box<dyn std::error::Error>> 
         return Ok(());
     };
     let blit = ChartBlit::new(&device, eframe::egui_wgpu::wgpu::TextureFormat::Bgra8Unorm);
-    let mut app = VvvApp {
-        core: CoreState::new(),
-        prompt: CommandPrompt::new(),
-        status: String::new(),
-        renderer,
-        gpu_blit: Some(blit),
-        texture: None,
-        rendered: None,
-        quit_requested: false,
-        chart_capture: false,
-        chart_pointer_inside: false,
-        chart_cursor: CursorIcon::Default,
-        table_filter: TableFilter::default(),
-        table_state: TableState::default(),
-        table_was_open: false,
-    };
+    let mut app = test_app();
+    app.gpu_blit = Some(blit);
 
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
     app.core
         .execute(&format!("open {} x=x y=y", quote(&path)))?;
+    let view = app.core.focus_path().view.expect("view");
+    app.surfaces.insert(view, ViewSurface::new(renderer));
 
     let ctx = egui::Context::default();
     let raw = egui::RawInput {
@@ -206,7 +190,12 @@ fn gpu_path_paints_through_callback() -> Result<(), Box<dyn std::error::Error>> 
     let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
     output.textures_delta.clear();
 
-    assert!(app.texture.is_none(), "GPU path uploaded an egui texture");
+    assert!(
+        app.surfaces
+            .get(&view)
+            .is_some_and(|surface| surface.texture.is_none()),
+        "GPU path uploaded an egui texture"
+    );
     let painted = output
         .shapes
         .iter()
@@ -221,13 +210,17 @@ fn render_state_invalidates_on_size_or_generation() {
         width: 100,
         height: 50,
         generation: 1,
+        data_generation: 0,
+        presentation_revision: 0,
+        viewport_revision: 0,
+        annotations_generation: 0,
     };
     assert_eq!(
         Some(base),
         Some(RenderState {
             width: 100,
             height: 50,
-            generation: 1,
+            ..base
         })
     );
     assert_ne!(
@@ -235,15 +228,14 @@ fn render_state_invalidates_on_size_or_generation() {
         Some(RenderState {
             width: 101,
             height: 50,
-            generation: 1,
+            ..base
         })
     );
     assert_ne!(
         Some(base),
         Some(RenderState {
-            width: 100,
-            height: 50,
             generation: 2,
+            ..base
         })
     );
 }
@@ -267,22 +259,7 @@ fn generation_changes_on_open_and_viewport() {
 
 #[test]
 fn chart_panel_redraws_after_open() {
-    let mut app = VvvApp {
-        core: CoreState::new(),
-        prompt: CommandPrompt::new(),
-        status: String::new(),
-        renderer: ChartRenderer::cpu(),
-        gpu_blit: None,
-        texture: None,
-        rendered: None,
-        quit_requested: false,
-        chart_capture: false,
-        chart_pointer_inside: false,
-        chart_cursor: CursorIcon::Default,
-        table_filter: TableFilter::default(),
-        table_state: TableState::default(),
-        table_was_open: false,
-    };
+    let mut app = test_app();
     let ctx = egui::Context::default();
     let raw_input = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -300,7 +277,13 @@ fn chart_panel_redraws_after_open() {
         app.chart_panel(ui);
     });
     first.textures_delta.clear();
-    assert!(app.texture.is_some(), "empty chart texture missing");
+    assert!(
+        app.empty
+            .as_ref()
+            .and_then(|surface| surface.texture.as_ref())
+            .is_some(),
+        "empty chart texture missing"
+    );
 
     // `:open` in the command bar, then the next frame must show the series.
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
@@ -316,7 +299,12 @@ fn chart_panel_redraws_after_open() {
         app.chart_panel(ui);
     });
 
-    let texture = app.texture.as_ref().expect("chart texture");
+    let view = app.core.focus_path().view.expect("view");
+    let texture = app
+        .surfaces
+        .get(&view)
+        .and_then(|surface| surface.texture.as_ref())
+        .expect("chart texture");
     let deltas = second
         .textures_delta
         .set

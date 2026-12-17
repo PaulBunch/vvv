@@ -20,12 +20,14 @@ mod status;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 
 use ferrochart_core::interaction::CursorIcon;
 
-use vvv_chart::ChartRenderer;
-use vvv_core::{CoreState, KeyboardFocus};
+use vvv_chart::{ChartGpu, ChartRenderer};
+use vvv_core::{CoreState, KeyboardFocus, ViewId};
 
 use crate::UiError;
 use crate::paint::ChartBlit;
@@ -35,23 +37,42 @@ use crate::theme;
 
 use render::RenderState;
 
+/// One view's engine, texture and pointer state.
+pub(super) struct ViewSurface {
+    pub(super) renderer: ChartRenderer,
+    pub(super) texture: Option<egui::TextureHandle>,
+    pub(super) rendered: Option<RenderState>,
+    pub(super) pointer_inside: bool,
+    pub(super) cursor: CursorIcon,
+}
+
+impl ViewSurface {
+    pub(super) fn new(renderer: ChartRenderer) -> Self {
+        Self {
+            renderer,
+            texture: None,
+            rendered: None,
+            pointer_inside: false,
+            cursor: CursorIcon::Default,
+        }
+    }
+}
+
 /// `:` command bar plus chart shell.
 pub struct VvvApp {
     core: CoreState,
     prompt: CommandPrompt,
     status: String,
-    renderer: ChartRenderer,
+    /// Shared `wgpu` resources for per-view renderers.
+    gpu: Option<ChartGpu>,
     /// GPU blit into egui's pass; `None` keeps the texture-upload fallback.
     gpu_blit: Option<ChartBlit>,
-    texture: Option<egui::TextureHandle>,
-    rendered: Option<RenderState>,
+    surfaces: BTreeMap<ViewId, ViewSurface>,
+    /// Empty-chart surface used while no view exists.
+    empty: Option<ViewSurface>,
     quit_requested: bool,
-    /// A drag started on the chart keeps receiving pointer events outside it.
-    chart_capture: bool,
-    /// The pointer is currently over the chart (avoids repeated leaves).
-    chart_pointer_inside: bool,
-    /// Last pointer cursor from the engine, re-applied while the pointer rests.
-    chart_cursor: CursorIcon,
+    /// View that owns the active pointer drag (keeps receiving events outside its rect).
+    capture: Option<ViewId>,
     /// Search and column-visibility state for the data-table panel.
     table_filter: TableFilter,
     /// Selected data-table row (the seam for chart linking).
@@ -65,34 +86,76 @@ impl VvvApp {
     #[must_use]
     pub fn new(cc: &eframe::CreationContext<'_>, core: CoreState) -> Self {
         theme::apply(&cc.egui_ctx);
-        let (renderer, gpu_blit) = if let Some(state) = cc.wgpu_render_state.as_ref() {
+        let (gpu, gpu_blit) = if let Some(state) = cc.wgpu_render_state.as_ref() {
             (
-                ChartRenderer::with_wgpu(
+                Some(ChartGpu::new(
                     state.instance.clone(),
                     state.adapter.clone(),
                     state.device.clone(),
                     state.queue.clone(),
-                ),
+                )),
                 Some(ChartBlit::new(&state.device, state.target_format)),
             )
         } else {
-            (ChartRenderer::cpu(), None)
+            (None, None)
         };
         Self {
             core,
             prompt: CommandPrompt::new(),
             status: String::new(),
-            renderer,
+            gpu,
             gpu_blit,
-            texture: None,
-            rendered: None,
+            surfaces: BTreeMap::new(),
+            empty: None,
             quit_requested: false,
-            chart_capture: false,
-            chart_pointer_inside: false,
-            chart_cursor: CursorIcon::Default,
+            capture: None,
             table_filter: TableFilter::default(),
             table_state: TableState::default(),
             table_was_open: false,
+        }
+    }
+
+    /// Creates or drops view surfaces to match the existing views.
+    fn sync_surfaces(&mut self) {
+        let ids: Vec<ViewId> = self.core.view_ids().collect();
+        let mut removed = Vec::new();
+        self.surfaces.retain(|id, _| {
+            let keep = ids.contains(id);
+            if !keep {
+                removed.push(*id);
+            }
+            keep
+        });
+        if let Some(blit) = self.gpu_blit.as_mut() {
+            for id in removed {
+                blit.forget(Some(id));
+            }
+        }
+        if self.capture.is_some_and(|id| !ids.contains(&id)) {
+            self.capture = None;
+        }
+        for id in ids {
+            if !self.surfaces.contains_key(&id) {
+                let renderer = self
+                    .gpu
+                    .as_ref()
+                    .map_or_else(ChartRenderer::cpu, ChartGpu::renderer);
+                self.surfaces.insert(id, ViewSurface::new(renderer));
+            }
+        }
+        if self.surfaces.is_empty() {
+            if self.empty.is_none() {
+                let renderer = self
+                    .gpu
+                    .as_ref()
+                    .map_or_else(ChartRenderer::cpu, ChartGpu::renderer);
+                self.empty = Some(ViewSurface::new(renderer));
+            }
+        } else {
+            self.empty = None;
+            if let Some(blit) = self.gpu_blit.as_mut() {
+                blit.forget(None);
+            }
         }
     }
 

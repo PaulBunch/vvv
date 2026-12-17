@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn pin_status_table_are_in_catalog_and_filter() {
-        for name in ["pin", "status", "table"] {
+        for name in ["pin", "status", "table", "layout", "series-add"] {
             assert!(spec(name).is_some(), "{name} missing from catalog");
             assert_eq!(
                 filter_candidates(name).first().map(|spec| spec.name),

@@ -7,10 +7,13 @@
 //! directly by an [`egui_wgpu::CallbackTrait`] instead of reading it back to
 //! CPU and uploading it as an egui texture.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 
 use vvv_chart::ChartRenderer;
+use vvv_core::ViewId;
 
 const BLIT_WGSL: &str = r"
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -46,15 +49,15 @@ fn fs_linear(v: VOut) -> @location(0) vec4f {
 }
 ";
 
-/// Pipeline, sampler and the bind group cached for the current texture.
+/// Pipeline, sampler and bind groups cached per view texture.
 pub(crate) struct ChartBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     device: wgpu::Device,
-    /// The bind group of the texture it was made for (the renderer replaces
-    /// its texture when the size changes).
-    bound: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    /// Bind group per view (and the empty-chart surface), rebuilt when that
+    /// renderer replaces its texture on a size change.
+    bound: BTreeMap<Option<ViewId>, (wgpu::Texture, wgpu::BindGroup)>,
 }
 
 impl ChartBlit {
@@ -129,16 +132,25 @@ impl ChartBlit {
             layout,
             sampler,
             device: device.clone(),
-            bound: None,
+            bound: BTreeMap::new(),
         }
     }
 
+    /// Drops the cached bind group of a removed view (or the empty surface).
+    pub(crate) fn forget(&mut self, view: Option<ViewId>) {
+        self.bound.remove(&view);
+    }
+
     /// The paint callback for the renderer's current offscreen texture.
-    pub(crate) fn paint(&mut self, renderer: &ChartRenderer) -> Option<ChartPaint> {
+    pub(crate) fn paint(
+        &mut self,
+        view: Option<ViewId>,
+        renderer: &ChartRenderer,
+    ) -> Option<ChartPaint> {
         let texture = renderer.offscreen_texture()?;
         if self
             .bound
-            .as_ref()
+            .get(&view)
             .is_none_or(|(bound, _)| bound != texture)
         {
             let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -155,9 +167,9 @@ impl ChartBlit {
                     },
                 ],
             });
-            self.bound = Some((texture.clone(), bind));
+            self.bound.insert(view, (texture.clone(), bind));
         }
-        let (_, bind) = self.bound.as_ref()?;
+        let (_, bind) = self.bound.get(&view)?;
         Some(ChartPaint {
             pipeline: self.pipeline.clone(),
             bind: bind.clone(),

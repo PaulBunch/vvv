@@ -10,5 +10,7 @@ mod model;
 mod ohlc;
 mod parse;
 mod query;
+mod series;
 mod support;
+mod sync;
 mod viewport;

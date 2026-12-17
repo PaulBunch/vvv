@@ -221,6 +221,29 @@ fn gpu_render_smoke_when_available() -> TestResult {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_gpu_renders_two_renderers() -> TestResult {
+    let _guard = gpu_lock();
+    let Ok(ctx) = GpuContext::headless() else {
+        return Ok(());
+    };
+    let gpu = ChartGpu::new(ctx.instance, ctx.adapter, ctx.device, ctx.queue);
+    let data = dataset(&sample_series());
+    let mut first = gpu.renderer();
+    let mut second = gpu.renderer();
+    assert_eq!(first.backend(), Backend::Wgpu);
+    assert_eq!(second.backend(), Backend::Wgpu);
+    for renderer in [&mut first, &mut second] {
+        renderer.prepare_plot(&data, 1, 0, ChartStyle::default(), 320, 200)?;
+        renderer.apply_core_view_state(view_state(FULL), 1)?;
+        renderer.render_frame(0.0)?;
+    }
+    assert_frame(&first)?;
+    assert_frame(&second)?;
+    Ok(())
+}
+
+#[test]
 fn render_plot_after_empty_and_viewport_change() -> TestResult {
     let series = sample_series();
     let mut renderer = ChartRenderer::cpu();

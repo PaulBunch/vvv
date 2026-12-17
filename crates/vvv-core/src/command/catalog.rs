@@ -255,13 +255,13 @@ const OPEN_OPTIONS: &[OptionSpec] = &[
     },
     OptionSpec {
         key: "place",
-        value: "<replace>",
-        summary: "Placement mode (only replace in 0.1.0)",
+        value: "<replace|new>",
+        summary: "Placement mode (default new)",
     },
     OptionSpec {
         key: "split",
         value: "<left|right|top|bottom>",
-        summary: "Placement side (reserved until 2.12)",
+        summary: "Placement side for place=new (default layout)",
     },
 ];
 
@@ -290,8 +290,13 @@ const CHART_OPTIONS: &[OptionSpec] = &[
     },
     OptionSpec {
         key: "volume",
-        value: "<bool>",
-        summary: "Volume overlay (OHLC only)",
+        value: "<overlay|pane|off|bool>",
+        summary: "OHLC volume mode",
+    },
+    OptionSpec {
+        key: "volume-size",
+        value: "<0.05..=0.5>",
+        summary: "OHLC volume pane height fraction",
     },
     OptionSpec {
         key: "mark",
@@ -385,6 +390,60 @@ const CHART_SELECTORS: &[SelectorSpec] = &[
         multi: false,
         summary: "Target view without moving focus",
     },
+    SelectorSpec {
+        key: "pane",
+        value: "<id>",
+        multi: false,
+        summary: "Chart pane for pane-scoped options",
+    },
+];
+
+const SERIES_ADD_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "x",
+        value: "<col>",
+        summary: "Source column used as X",
+    },
+    OptionSpec {
+        key: "x-kind",
+        value: "<kind>",
+        summary: "Axis kind for X",
+    },
+    OptionSpec {
+        key: "y",
+        value: "<cols>",
+        summary: "Comma-separated Y columns",
+    },
+    OptionSpec {
+        key: "ohlc",
+        value: "<cols>",
+        summary: "Four OHLC columns (open,high,low,close)",
+    },
+    OptionSpec {
+        key: "volume",
+        value: "<col>",
+        summary: "Volume column for OHLC bars",
+    },
+    OptionSpec {
+        key: "exclude",
+        value: "<cols>",
+        summary: "Comma-separated columns to ignore",
+    },
+    OptionSpec {
+        key: "datetime-column",
+        value: "<col>",
+        summary: "Datetime column used as X",
+    },
+];
+
+const SERIES_ADD_SELECTORS: &[SelectorSpec] = &[
+    VIEW_SELECTOR,
+    SelectorSpec {
+        key: "dataset",
+        value: "<id|name>",
+        multi: false,
+        summary: "Registered dataset supplying the series",
+    },
 ];
 
 const TABLE_OPTIONS: &[OptionSpec] = &[
@@ -439,7 +498,7 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
 };
 
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 18] = [
+pub const CATALOG: [CommandSpec; 20] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -507,6 +566,23 @@ pub const CATALOG: [CommandSpec; 18] = [
         target: TargetClass::Global,
         availability: Availability::Always,
         examples: &["profile-delete btc-daily"],
+    },
+    CommandSpec {
+        name: "layout",
+        aliases: &[],
+        syntax: "layout [split=<left|right|top|bottom>]",
+        summary: "Set the global view layout and placement side.",
+        category: Category::DataSession,
+        positionals: &[],
+        options: &[OptionSpec {
+            key: "split",
+            value: "<left|right|top|bottom>",
+            summary: "Layout side (default right)",
+        }],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["layout", "layout split=right", "layout split=bottom"],
     },
     CommandSpec {
         name: "range",
@@ -689,7 +765,7 @@ pub const CATALOG: [CommandSpec; 18] = [
     CommandSpec {
         name: "chart",
         aliases: &["c"],
-        syntax: "chart [axes=<selector>] [series=<ref>] [view=<id>] [key=value ...]",
+        syntax: "chart [axes=<selector>] [series=<ref>] [pane=<id>] [view=<id>] [key=value ...]",
         summary: "Set chart-level and per-series presentation.",
         category: Category::ChartSeries,
         positionals: &[],
@@ -701,6 +777,23 @@ pub const CATALOG: [CommandSpec; 18] = [
             "chart grid=false",
             "chart axes=x,right axis-line=true",
             "chart series=1 mark=bars view=2",
+        ],
+    },
+    CommandSpec {
+        name: "series-add",
+        aliases: &[],
+        syntax: "series-add [view=<id>] dataset=<id|name> [mapping ...]",
+        summary: "Add series from a registered dataset to a view without rereading the file.",
+        category: Category::ChartSeries,
+        positionals: &[],
+        options: SERIES_ADD_OPTIONS,
+        selectors: SERIES_ADD_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "series-add dataset=1 x=time y=close",
+            "series-add dataset=1 x=time y=open,high",
+            "series-add view=2 dataset=daily ohlc=open,high,low,close",
         ],
     },
     CommandSpec {

@@ -3,9 +3,9 @@
 
 //! Shared fixtures for the app test modules.
 
-use eframe::egui;
+use std::collections::BTreeMap;
 
-use ferrochart_core::interaction::CursorIcon;
+use eframe::egui;
 
 use vvv_chart::ChartRenderer;
 use vvv_core::CoreState;
@@ -83,14 +83,12 @@ pub(super) fn test_app() -> VvvApp {
         core: CoreState::new(),
         prompt: CommandPrompt::new(),
         status: String::new(),
-        renderer: ChartRenderer::cpu(),
+        gpu: None,
         gpu_blit: None,
-        texture: None,
-        rendered: None,
+        surfaces: BTreeMap::new(),
+        empty: None,
         quit_requested: false,
-        chart_capture: false,
-        chart_pointer_inside: false,
-        chart_cursor: CursorIcon::Default,
+        capture: None,
         table_filter: TableFilter::default(),
         table_state: TableState::default(),
         table_was_open: false,
