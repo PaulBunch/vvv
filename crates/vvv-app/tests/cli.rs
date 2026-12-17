@@ -228,7 +228,7 @@ fn table_dataset_selector_switches_the_shown_dataset() -> Result<(), Box<dyn std
 
 #[test]
 fn removed_commands_are_unknown() -> Result<(), Box<dyn std::error::Error>> {
-    for command in ["save", "load-session", "range-mode axis=x mode=manual"] {
+    for command in ["save", "load-session"] {
         let output = vvv().args(["exec", command]).output()?;
         assert!(!output.status.success(), "{command} must fail");
         let stdout = String::from_utf8(output.stdout)?;

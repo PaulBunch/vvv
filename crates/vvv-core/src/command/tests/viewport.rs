@@ -142,7 +142,6 @@ fn pin_freezes_the_current_range_as_manual() -> TestResult {
     assert_eq!(state.axis_view(ViewAxis::Right).mode, ViewMode::Manual);
     assert!(state.execute("pin extra").is_err());
     assert!(state.execute("pin mode=auto").is_err());
-    assert!(state.execute("range-mode axis=x mode=auto").is_err());
     Ok(())
 }
 

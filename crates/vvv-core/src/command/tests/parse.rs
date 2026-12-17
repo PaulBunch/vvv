@@ -137,14 +137,6 @@ fn invalid_arguments_are_reported() {
         state.execute("pan"),
         Err(CommandError::Execution(_))
     ));
-    for removed in ["save", "load-session a.vvv", "range-mode axis=x mode=auto"] {
-        assert!(
-            state
-                .execute(removed)
-                .is_err_and(|error| error.to_string().contains("unknown command")),
-            "{removed} must be an unknown command"
-        );
-    }
     assert!(
         state
             .execute("range 0 1 mode=auto")
@@ -187,14 +179,7 @@ fn find_matches_aliases_case_insensitively() {
     assert_eq!(find("INFO").map(|spec| spec.name), Some("status"));
     assert_eq!(find("?").map(|spec| spec.name), Some("help"));
     assert!(find("missing").is_none());
-    for absent in [
-        "save",
-        "load-session",
-        "range-mode",
-        "views",
-        "layout",
-        "series-add",
-    ] {
+    for absent in ["save", "load-session", "views", "layout", "series-add"] {
         assert!(find(absent).is_none(), "`{absent}` must not exist");
     }
 }

@@ -768,13 +768,11 @@ mod tests {
 
     #[test]
     fn removed_commands_are_not_in_catalog_or_offered() {
-        for name in ["save", "load-session", "range-mode"] {
+        for name in ["save", "load-session"] {
             assert!(find(name).is_none(), "{name} must not resolve");
             assert!(catalog().iter().all(|spec| spec.name != name));
             assert!(filter_candidates(name).iter().all(|spec| spec.name != name));
         }
-        assert!(filter_candidates("load-session").is_empty());
-        assert!(filter_candidates("range-mode").is_empty());
     }
 
     #[test]

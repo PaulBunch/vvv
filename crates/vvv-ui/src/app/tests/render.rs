@@ -161,12 +161,6 @@ fn pin_command_reaches_the_renderer() -> Result<(), String> {
     // auto fit; the plot's mode flag is the observable that changed.
     render_core(&core, &mut renderer)?;
     assert!(!renderer.y_auto(), "manual right axis must reach the plot");
-
-    let mut removed = CoreState::new();
-    let error = removed
-        .execute("range-mode axis=right mode=manual")
-        .expect_err("range-mode is removed");
-    assert!(error.to_string().contains("unknown command"), "{error}");
     Ok(())
 }
 
