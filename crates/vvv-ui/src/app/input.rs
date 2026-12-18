@@ -49,6 +49,7 @@ impl VvvApp {
                 self.core.enter_keyboard_focus(KeyboardFocus::Modal);
             }
             self.result_overlay = Some(message);
+            self.result_scroll = 0.0;
         }
     }
 

@@ -81,6 +81,8 @@ pub struct VvvApp {
     table_was_open: bool,
     /// Temporary multiline result shown above the status bar.
     result_overlay: Option<String>,
+    /// Vertical scroll offset of the multiline result overlay.
+    result_scroll: f32,
     /// Command part waiting for the GUI confirmation dialog.
     pending_confirm: Option<String>,
 }
@@ -117,6 +119,7 @@ impl VvvApp {
             table_state: TableState::default(),
             table_was_open: false,
             result_overlay: None,
+            result_scroll: 0.0,
             pending_confirm: None,
         }
     }
@@ -203,7 +206,7 @@ impl eframe::App for VvvApp {
         if self.prompt.is_active() {
             let _ = self.command_overlay(&ctx);
         }
-        self.result_overlay(&ctx);
+        let _ = self.result_overlay(&ctx);
         self.confirm_dialog(&ctx);
         if self.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

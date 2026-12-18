@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::focus::PRIMARY_PANE;
 use crate::state::{DatasetEntry, DatasetId, ViewContent, ViewSeries};
-use crate::{CoreState, MarkKind, SeriesId, ViewState};
+use crate::{CoreState, MarkKind, Presentation, SERIES_PALETTE, SeriesId, ViewState};
 
 use super::options::{
     ensure_max_positional, ensure_options, profile_from_options, split_strict_list,
@@ -286,6 +286,26 @@ impl CoreState {
             .collect();
         let mut removal_order = indices;
         removal_order.sort_unstable();
+        let freeze_palette = !content.data.has_bars();
+        let old_presentations: Vec<Presentation> = content
+            .series
+            .iter()
+            .map(|series| series.presentation.clone())
+            .collect();
+        let mut preserved_colors: Vec<(usize, Presentation)> = Vec::new();
+        let mut removed_before = 0usize;
+        for (old_index, presentation) in old_presentations.iter().enumerate() {
+            if removal_order.binary_search(&old_index).is_ok() {
+                removed_before += 1;
+                continue;
+            }
+            let new_index = old_index - removed_before;
+            if freeze_palette && new_index != old_index && presentation.color.is_none() {
+                let mut frozen = presentation.clone();
+                frozen.color = Some(SERIES_PALETTE[old_index % SERIES_PALETTE.len()]);
+                preserved_colors.push((new_index, frozen));
+            }
+        }
         let content = self.content_mut(view).ok_or_else(|| {
             CommandError::execution(format!("series-remove: unknown view `{view}`"))
         })?;
@@ -293,6 +313,15 @@ impl CoreState {
             if index < content.series.len() && index < content.data.series.len() {
                 content.series.remove(index);
                 content.data.series.remove(index);
+            }
+        }
+        for (index, presentation) in preserved_colors {
+            if let (Some(series), Some(named)) = (
+                content.series.get_mut(index),
+                content.data.series.get_mut(index),
+            ) {
+                series.presentation = presentation.clone();
+                named.presentation = presentation;
             }
         }
         let has_bars = content.data.has_bars();

@@ -273,6 +273,48 @@ fn escape_event() -> egui::Event {
     }
 }
 
+fn key_event(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn raw_input(events: Vec<egui::Event>) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        events,
+        ..egui::RawInput::default()
+    }
+}
+
+fn run_overlay_frame(
+    app: &mut crate::app::VvvApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Option<egui::Rect> {
+    let mut rect = None;
+    let mut output = ctx.run_ui(raw_input(events), |ui| {
+        app.handle_overlay_input(ui.ctx());
+        rect = app.result_overlay(ui.ctx());
+    });
+    output.textures_delta.clear();
+    rect
+}
+
+fn rendered_overlay_height(app: &mut crate::app::VvvApp, ctx: &egui::Context) -> f32 {
+    let _ = run_overlay_frame(app, ctx, Vec::new());
+    run_overlay_frame(app, ctx, Vec::new())
+        .expect("result overlay")
+        .height()
+}
+
 #[test]
 fn multiline_result_opens_overlay_and_escape_closes_it() {
     let mut app = test_app();
@@ -292,29 +334,11 @@ fn multiline_result_opens_overlay_and_escape_closes_it() {
 
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
-    let mut output = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 700.0),
-            )),
-            ..egui::RawInput::default()
-        },
-        |ui| app.result_overlay(ui.ctx()),
-    );
-    output.textures_delta.clear();
-
-    let mut output = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 700.0),
-            )),
-            events: vec![escape_event()],
-            ..egui::RawInput::default()
-        },
-        |ui| app.handle_overlay_input(ui.ctx()),
-    );
+    let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    let mut output = ctx.run_ui(raw_input(vec![escape_event()]), |ui| {
+        let ctx = ui.ctx().clone();
+        app.handle_overlay_input(&ctx);
+    });
     output.textures_delta.clear();
     assert!(app.result_overlay.is_none());
     assert!(!app.overlay_active());
@@ -346,7 +370,19 @@ fn clear_annotations_waits_for_gui_confirmation_and_preserves_focus() {
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
     assert_eq!(app.core.focus_snapshot(), path);
 
-    app.dismiss_overlay();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut output = ctx.run_ui(raw_input(Vec::new()), |ui| {
+        let ctx = ui.ctx().clone();
+        app.confirm_dialog(&ctx);
+    });
+    output.textures_delta.clear();
+    let mut output = ctx.run_ui(raw_input(vec![escape_event()]), |ui| {
+        let ctx = ui.ctx().clone();
+        app.handle_overlay_input(&ctx);
+    });
+    output.textures_delta.clear();
+
     assert!(app.pending_confirm.is_none());
     assert_eq!(app.core.annotations().len(), 1);
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
@@ -360,4 +396,101 @@ fn clear_annotations_waits_for_gui_confirmation_and_preserves_focus() {
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
     assert_eq!(app.core.focus_snapshot(), path);
     assert_eq!(app.status, "annotations cleared");
+}
+
+#[test]
+fn overlay_closes_on_click_outside_but_keeps_inside_press() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    app.run_line("help");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let rect = run_overlay_frame(&mut app, &ctx, Vec::new()).expect("overlay");
+    let press = |pos: egui::Pos2| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = run_overlay_frame(&mut app, &ctx, vec![press(rect.center())]);
+    assert!(
+        app.result_overlay.is_some(),
+        "inside press closed the overlay"
+    );
+
+    let outside = egui::pos2(rect.max.x + 20.0, rect.max.y + 20.0);
+    let _ = run_overlay_frame(&mut app, &ctx, vec![press(outside)]);
+    assert!(
+        app.result_overlay.is_none(),
+        "outside click kept the overlay"
+    );
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+}
+
+#[test]
+fn overlay_keys_scroll_its_content() {
+    let mut app = test_app();
+    app.run_line("help");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    assert_eq!(app.result_scroll, 0.0);
+
+    let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::ArrowDown)]);
+    assert!(app.result_scroll > 0.0, "scroll: {}", app.result_scroll);
+    let after_down = app.result_scroll;
+
+    let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::PageDown)]);
+    assert!(
+        app.result_scroll > after_down,
+        "scroll: {}",
+        app.result_scroll
+    );
+    let after_page = app.result_scroll;
+
+    let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::ArrowUp)]);
+    assert!(
+        app.result_scroll < after_page,
+        "scroll: {}",
+        app.result_scroll
+    );
+    let after_up = app.result_scroll;
+
+    let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::PageUp)]);
+    assert!(
+        app.result_scroll < after_up,
+        "scroll: {}",
+        app.result_scroll
+    );
+}
+
+#[test]
+fn overlay_height_is_stable_and_capped() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+
+    app.run_line("status");
+    let first = rendered_overlay_height(&mut app, &ctx);
+    app.dismiss_overlay();
+    app.run_line("series-list");
+    let _ = rendered_overlay_height(&mut app, &ctx);
+    app.dismiss_overlay();
+    app.run_line("status");
+    let second = rendered_overlay_height(&mut app, &ctx);
+    assert!(
+        (first - second).abs() < 0.5,
+        "status height changed: {first} vs {second}"
+    );
+    app.dismiss_overlay();
+
+    app.run_line("help");
+    let help = rendered_overlay_height(&mut app, &ctx);
+    assert!(
+        (help - theme::OVERLAY_MAX_HEIGHT).abs() < 0.5,
+        "help height {help} expected {}",
+        theme::OVERLAY_MAX_HEIGHT
+    );
 }

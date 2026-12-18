@@ -43,6 +43,10 @@ pub const LEVEL2_MAX_WIDTH: f32 = 54.0 * TEXT_UI;
 pub const LEVEL2_MAX_LINES: usize = 7;
 /// Level-2 maximum height before the card scrolls: seven lines plus padding.
 pub const LEVEL2_MAX_HEIGHT: f32 = LEVEL2_MAX_LINES as f32 * LINE_UI + 2.0 * LEVEL2_PADDING;
+/// Maximum visible lines in the temporary multiline result overlay.
+pub const OVERLAY_MAX_LINES: usize = 24;
+/// Result overlay maximum height before its content scrolls.
+pub const OVERLAY_MAX_HEIGHT: f32 = OVERLAY_MAX_LINES as f32 * LINE_UI + 2.0 * LEVEL2_PADDING;
 
 /// Converts a chart palette color to an `egui` color.
 #[must_use]

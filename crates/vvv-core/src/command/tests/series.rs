@@ -315,6 +315,36 @@ fn series_remove_handles_multi_target_dedup_ids_and_other_views() -> TestResult 
 }
 
 #[test]
+fn series_remove_preserves_remaining_series_colors() -> TestResult {
+    let mut state = open_chart_dataset(
+        "series-remove-colors",
+        "x,a,b,c\n1,1,2,3\n2,4,5,6\n",
+        "a,b,c",
+    )?;
+    state.execute("chart series=2 color=#112233")?;
+    state.execute("series-remove series=1")?;
+    let series = state.view_series();
+    assert_eq!(series.len(), 2);
+    assert_eq!(series[0].id.get(), 2);
+    assert_eq!(series[0].presentation.color, Some(Color::hex(0x112233)));
+    assert_eq!(series[1].id.get(), 3);
+    assert_eq!(
+        series[1].presentation.color,
+        Some(SERIES_PALETTE[2 % SERIES_PALETTE.len()])
+    );
+    let named = state.data().ok_or("data")?;
+    assert_eq!(
+        named.series[0].presentation.color,
+        Some(Color::hex(0x112233))
+    );
+    assert_eq!(
+        named.series[1].presentation.color,
+        Some(SERIES_PALETTE[2 % SERIES_PALETTE.len()])
+    );
+    Ok(())
+}
+
+#[test]
 fn series_remove_keeps_empty_view_and_clears_ohlc_panes() -> TestResult {
     let mut state = open_chart_dataset("series-remove-last", "x,a\n1,1\n2,2\n", "a")?;
     let view = state.focus_path().view.ok_or("view")?;

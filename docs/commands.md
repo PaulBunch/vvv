@@ -54,7 +54,7 @@ Complete lexical and addressing rules: [commands-model.ru.md](commands-model.ru.
 
 ## 3. Command Catalog
 
-`help` lists the catalog grouped by category with aligned syntax and descriptions; `help <command>` renders syntax, summary, positionals, options, selectors, examples, aliases and category from `CommandSpec`. Active rows mirror the `vvv-core` catalog; *planned* and *interim* markers distinguish approved model forms from the current implementation.
+`help` lists the catalog grouped by category with aligned command names and descriptions; `help <command>` renders syntax, summary, positionals, options, selectors, examples, aliases and category from `CommandSpec`. Active rows mirror the `vvv-core` catalog; *planned* and *interim* markers distinguish approved model forms from the current implementation.
 
 Reserved but **not active** names: `counts` (3.13), `screenshot` (3.17), `cursor` (2.13), `reset` (4.14). `views` is not introduced. Reserved names are absent from the catalog and return an ordinary unknown-command error.
 
@@ -347,7 +347,7 @@ table search="open high"
 | `viewport`    | Current logical viewport as `x [min, max] y [min, max]`. |
 | `view`        | Per-axis modes and ranges; an OHLC view prints `left n/a on OHLC`. |
 
-On a timestamp X axis, X bounds in `data`, `viewport` and `view` print as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers. `help` groups commands by category with aligned syntax/description; `help <command>` adds positionals, options, selectors, examples, aliases and category from `CommandSpec`. Unknown commands return `unknown command: <name>` from the core; `help <unknown>` returns an error beginning `help: unknown command`. CLI error/hint formatting and exit codes: model §8.
+On a timestamp X axis, X bounds in `data`, `viewport` and `view` print as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers. `help` groups commands by category with aligned command-name/description columns; `help <command>` adds syntax, positionals, options, selectors, examples, aliases and category from `CommandSpec`. Unknown commands return `unknown command: <name>` from the core; `help <unknown>` returns an error beginning `help: unknown command`. CLI error/hint formatting and exit codes: model §8.
 
 ## 4. Terminal CLI (`vvv-app`) Contract
 

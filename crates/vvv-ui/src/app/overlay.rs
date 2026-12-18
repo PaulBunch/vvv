@@ -320,6 +320,36 @@ impl VvvApp {
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.dismiss_overlay();
+            return;
+        }
+        if self.result_overlay.is_none() {
+            return;
+        }
+        let (down, up, page_down, page_up) = ctx.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
+            )
+        });
+        if down || up || page_down || page_up {
+            let line = theme::LINE_UI;
+            let page = (theme::OVERLAY_MAX_HEIGHT - 2.0 * theme::LEVEL2_PADDING - line).max(line);
+            let mut delta = 0.0;
+            if down {
+                delta += line;
+            }
+            if page_down {
+                delta += page;
+            }
+            if up {
+                delta -= line;
+            }
+            if page_up {
+                delta -= page;
+            }
+            self.result_scroll = (self.result_scroll + delta).max(0.0);
         }
     }
 
@@ -327,6 +357,7 @@ impl VvvApp {
         if self.pending_confirm.take().is_some() || self.result_overlay.take().is_some() {
             self.core.restore_keyboard_focus();
         }
+        self.result_scroll = 0.0;
     }
 
     pub(super) fn accept_pending_confirm(&mut self) {
@@ -338,39 +369,67 @@ impl VvvApp {
     }
 
     /// Temporary scrollable overlay for multiline command results.
-    pub(super) fn result_overlay(&self, ctx: &egui::Context) {
-        let Some(text) = self.result_overlay.as_deref() else {
-            return;
-        };
+    pub(super) fn result_overlay(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
+        let text = self.result_overlay.clone()?;
         let padding = theme::LEVEL2_PADDING;
         let width = (ctx.content_rect().width() * 0.8).clamp(320.0, theme::LEVEL2_MAX_WIDTH * 1.5);
         let content_width = (width - 2.0 * padding).max(0.0);
-        let max_height = (ctx.content_rect().height() * 0.7).max(120.0);
-        egui::Area::new(egui::Id::unique("vvv-result-overlay"))
+        let content_max_height = (theme::OVERLAY_MAX_HEIGHT - 2.0 * padding).max(theme::LINE_UI);
+        let text_height = overlay_text_height(ctx, &text, content_width);
+        let desired_height = text_height.min(content_max_height) + 2.0 * padding;
+        let scroll = self.result_scroll;
+        let mut clamped_scroll = scroll;
+        let area_id = egui::Id::unique((
+            "vvv-result-overlay",
+            width.to_bits(),
+            desired_height.to_bits(),
+            text.as_str(),
+        ));
+        let area = egui::Area::new(area_id)
+            .default_size(egui::vec2(width, desired_height))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
+                ui.set_width(width);
                 egui::Frame::NONE
                     .fill(theme::color(GRUVBOX_DARK.card))
                     .stroke(egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)))
                     .inner_margin(egui::Margin::same(padding as i8))
                     .show(ui, |ui| {
-                        ui.set_max_width(width);
-                        egui::ScrollArea::vertical()
-                            .max_height(max_height)
+                        ui.set_width(content_width);
+                        let output = egui::ScrollArea::vertical()
+                            .id_salt("vvv-result-overlay-scroll")
+                            .max_height(content_max_height)
                             .auto_shrink([false, true])
+                            .vertical_scroll_offset(scroll)
                             .show(ui, |ui| {
                                 ui.set_width(content_width);
                                 ui.add(
                                     egui::Label::new(level2_text(
-                                        text,
+                                        text.as_str(),
                                         theme::color(GRUVBOX_DARK.card_text),
                                     ))
-                                    .wrap(),
+                                    .wrap()
+                                    .selectable(true),
                                 );
                             });
+                        clamped_scroll = output.state.clamped_offset().y;
                     });
             });
+        let rect = area.response.rect;
+        let pressed_outside = ctx.input(|input| {
+            input.pointer.primary_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !rect.contains(pos))
+        });
+        if pressed_outside {
+            self.dismiss_overlay();
+        } else {
+            self.result_scroll = clamped_scroll;
+        }
+        Some(rect)
     }
 
     /// Minimal confirmation dialog for destructive commands without `confirm=true`.
@@ -381,7 +440,8 @@ impl VvvApp {
         let mut confirm = false;
         let mut cancel = false;
         let padding = theme::LEVEL2_PADDING;
-        egui::Area::new(egui::Id::unique("vvv-confirm-dialog"))
+        let card_text = theme::color(GRUVBOX_DARK.card_text);
+        let area = egui::Area::new(egui::Id::unique("vvv-confirm-dialog"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -393,29 +453,60 @@ impl VvvApp {
                         ui.set_max_width(theme::LEVEL2_MAX_WIDTH);
                         ui.add(egui::Label::new(level2_text(
                             "Confirm destructive command?",
-                            theme::color(GRUVBOX_DARK.card_text),
+                            card_text,
                         )));
-                        ui.add(egui::Label::new(level2_text(
-                            &part,
-                            theme::color(GRUVBOX_DARK.text_muted),
-                        )));
+                        ui.add(egui::Label::new(level2_text(&part, card_text)));
                         ui.add_space(4.0);
+                        let button = |label: &str| {
+                            egui::Button::new(level2_text(label, card_text))
+                                .frame(true)
+                                .fill(theme::color(GRUVBOX_DARK.card))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    theme::color(GRUVBOX_DARK.separator),
+                                ))
+                        };
                         ui.horizontal(|ui| {
-                            if ui.button("Confirm").clicked() {
+                            if ui.add(button("Confirm")).clicked() {
                                 confirm = true;
                             }
-                            if ui.button("Cancel").clicked() {
+                            if ui.add(button("Cancel")).clicked() {
                                 cancel = true;
                             }
                         });
                     });
             });
+        let rect = area.response.rect;
+        if ctx.input(|input| {
+            input.pointer.primary_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !rect.contains(pos))
+        }) {
+            cancel = true;
+        }
         if confirm {
             self.accept_pending_confirm();
         } else if cancel {
             self.dismiss_overlay();
         }
     }
+}
+
+/// Exact wrapped text height for the result overlay sizing pass.
+fn overlay_text_height(ctx: &egui::Context, text: &str, width: f32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_format(
+        text.to_owned(),
+        egui::text::TextFormat {
+            font_id: theme::ui_font(),
+            color: theme::color(GRUVBOX_DARK.card_text),
+            line_height: Some(theme::LINE_UI),
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = width;
+    ctx.fonts_mut(|fonts| fonts.layout_job(job)).size().y
 }
 
 /// `Area` id for the Level-2 card.

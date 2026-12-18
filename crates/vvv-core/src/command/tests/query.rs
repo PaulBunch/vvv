@@ -85,18 +85,19 @@ fn help_groups_commands_and_aligns_descriptions() -> TestResult {
     let output = state.execute("help")?;
     assert_eq!(output.message.lines().next(), Some("Data & Session"));
     assert!(output.message.contains("\n\nViewport & Navigation\n"));
-    assert!(output.message.contains("\n  open <path>"));
+    assert!(output.message.contains("\n  open "));
+    assert!(!output.message.contains("\n  open <path>"));
     assert!(!output.message.contains("[Data & Session]"));
 
     let range = output
         .message
         .lines()
-        .find(|line| line.trim_start().starts_with("range <min>"))
+        .find(|line| line.trim_start().starts_with("range "))
         .ok_or("missing range row")?;
     let zoom = output
         .message
         .lines()
-        .find(|line| line.trim_start().starts_with("zoom <factor>"))
+        .find(|line| line.trim_start().starts_with("zoom "))
         .ok_or("missing zoom row")?;
     assert_eq!(
         range.find("Set a manual visible range"),
@@ -179,12 +180,16 @@ fn help_catalog_keeps_options_out_of_the_table() -> TestResult {
     let open_row = catalog
         .message
         .lines()
-        .find(|line| line.trim_start().starts_with("open <path>"))
+        .find(|line| line.trim_start().starts_with("open "))
         .ok_or("missing open row")?;
     assert!(open_row.contains("Open a local CSV dataset"));
     assert!(
         !open_row.contains("datetime-column"),
         "options belong to `help open`, not the catalog: {open_row}"
+    );
+    assert!(
+        !open_row.contains("<path>"),
+        "catalog lists names only, arguments belong to `help open`: {open_row}"
     );
 
     let detail = state.execute("help open")?;
@@ -509,7 +514,8 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
 
     let catalog = state.execute("help")?;
     assert!(catalog.message.contains("\n\nChart & Series\n"));
-    assert!(catalog.message.contains("chart [axes=<selector>]"));
+    assert!(catalog.message.contains("\n  chart "));
+    assert!(!catalog.message.contains("\n  chart ["));
     assert_eq!(CATALOG.len(), 23);
     Ok(())
 }

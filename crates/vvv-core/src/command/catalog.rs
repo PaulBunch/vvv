@@ -957,7 +957,7 @@ const CATEGORY_ORDER: [Category; 5] = [
 pub(super) fn help_catalog_message(commands: &[&'static CommandSpec]) -> String {
     let width = commands
         .iter()
-        .map(|spec| spec.syntax.len())
+        .map(|spec| spec.name.len())
         .max()
         .unwrap_or(0);
     let mut text = String::new();
@@ -977,8 +977,8 @@ pub(super) fn help_catalog_message(commands: &[&'static CommandSpec]) -> String 
         for spec in section {
             text.push('\n');
             text.push_str("  ");
-            text.push_str(spec.syntax);
-            for _ in 0..width.saturating_sub(spec.syntax.len()) + 2 {
+            text.push_str(spec.name);
+            for _ in 0..width.saturating_sub(spec.name.len()) + 2 {
                 text.push(' ');
             }
             text.push_str(spec.summary.lines().next().unwrap_or(spec.summary));
