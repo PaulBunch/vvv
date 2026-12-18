@@ -16,6 +16,7 @@ mod query;
 mod series;
 mod syntax;
 mod viewport;
+mod views;
 
 #[cfg(test)]
 mod tests;

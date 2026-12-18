@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::csv::{ParseSummary, ProfileParse};
 use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
-use crate::state::{DatasetEntry, DatasetId, SplitSide, SyncScope, ViewContent, ViewSeries};
+use crate::state::{DatasetEntry, DatasetId, SplitSide, ViewContent, ViewSeries};
 use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewState};
 
 use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
@@ -331,9 +331,6 @@ impl CoreState {
                 let chart_style = replace_target
                     .and_then(|view| self.content(view))
                     .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
-                let sync = replace_target
-                    .and_then(|view| self.content(view))
-                    .map_or_else(SyncScope::default, |content| content.sync);
                 let series: Vec<ViewSeries> = dataset
                     .series
                     .iter()
@@ -394,7 +391,6 @@ impl CoreState {
                     chart_style,
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
-                    sync,
                 };
                 self.views.insert(view, content);
                 let _ = self
@@ -410,10 +406,14 @@ impl CoreState {
                 self.touch_presentation();
                 self.touch_viewport();
                 self.touch_annotations();
+                let sync_notice = self.sync_revalidate_view(view);
 
                 let mut message = format!("opened {}", path.display());
                 if summary.skipped > 0 {
                     message.push_str(&format!("\n{summary}"));
+                }
+                if let Some(notice) = sync_notice {
+                    message.push_str(&notice.message(view));
                 }
                 Ok(CommandOutput::with_effects(
                     message,

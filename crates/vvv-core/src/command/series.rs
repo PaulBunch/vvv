@@ -221,13 +221,18 @@ impl CoreState {
         if touch_viewport {
             self.touch_viewport();
         }
+        let sync_notice = self.sync_revalidate_view(view);
         let added: Vec<String> = names
             .iter()
             .zip(&new_ids)
             .map(|(name, id)| format!("{name} ({id})"))
             .collect();
+        let mut message = format!("added {} to view {view}", added.join(", "));
+        if let Some(notice) = sync_notice {
+            message.push_str(&notice.message(view));
+        }
         Ok(CommandOutput::with_effects(
-            format!("added {} to view {view}", added.join(", ")),
+            message,
             Effects {
                 viewport_dirty: touch_viewport,
                 ..Effects::default()
@@ -330,10 +335,12 @@ impl CoreState {
         }
         self.data_generation = self.data_generation.wrapping_add(1);
         self.touch_presentation();
-        Ok(CommandOutput::new(format!(
-            "removed {} from view {view}",
-            removed.join(", ")
-        )))
+        let sync_notice = self.sync_revalidate_view(view);
+        let mut message = format!("removed {} from view {view}", removed.join(", "));
+        if let Some(notice) = sync_notice {
+            message.push_str(&notice.message(view));
+        }
+        Ok(CommandOutput::new(message))
     }
 
     /// Lists the series of a view, including hidden ones.

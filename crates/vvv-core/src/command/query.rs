@@ -63,6 +63,7 @@ impl CoreState {
             view: self.view_state(),
             data_range,
             annotations,
+            sync_groups: self.sync_groups().to_vec(),
         };
         let dataset_label = dataset_path
             .as_ref()
@@ -130,6 +131,23 @@ impl CoreState {
                 view.right.min,
                 view.right.max
             ));
+        }
+        if !self.sync_groups().is_empty() {
+            let groups = self
+                .sync_groups()
+                .iter()
+                .map(|group| {
+                    let members = group
+                        .members
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!("{members} axes={}", group.scope.axes_label())
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            message.push_str(&format!("\nsync: {groups}"));
         }
         Ok(CommandOutput {
             message,

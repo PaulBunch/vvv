@@ -516,7 +516,7 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     assert!(catalog.message.contains("\n\nChart & Series\n"));
     assert!(catalog.message.contains("\n  chart "));
     assert!(!catalog.message.contains("\n  chart ["));
-    assert_eq!(CATALOG.len(), 23);
+    assert_eq!(CATALOG.len(), 24);
     Ok(())
 }
 

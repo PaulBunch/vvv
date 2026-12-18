@@ -624,6 +624,7 @@ impl CoreState {
     pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
         self.focus.close_view(id)?;
         self.views.remove(&id);
+        self.sync_remove_view(id);
         Ok(())
     }
 
@@ -665,6 +666,7 @@ impl CoreState {
             .view_ids()
             .map(|id| (id, crate::state::ViewContent::default()))
             .collect();
+        self.sync_groups.clear();
     }
 
     /// Current transient keyboard focus owner.

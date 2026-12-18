@@ -93,6 +93,7 @@ impl CoreState {
             "series-add" => self.command_series_add(command),
             "series-remove" => self.command_series_remove(command),
             "series-list" => self.command_series_list(command),
+            "view-sync" => self.command_view_sync(command),
             "status" => self.command_status(command),
             "table" => self.command_table(command),
             "help" => self.command_help(command),

@@ -271,6 +271,40 @@ fn open_defaults_to_place_new_and_focuses_the_new_view() -> Result<(), Box<dyn s
 }
 
 #[test]
+fn view_sync_command_creates_group_and_rejects_value_axes() -> Result<(), Box<dyn std::error::Error>>
+{
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            open.as_str(),
+            "view-sync view=1,2",
+            "status",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("sync group 1,2 axes=x"), "{stdout}");
+    assert!(stdout.contains("sync: 1,2 axes=x"), "{stdout}");
+    assert!(output.stderr.is_empty());
+
+    let bad = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            open.as_str(),
+            "view-sync view=1,2 axes=left",
+        ])
+        .output()?;
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8(bad.stderr)?;
+    assert!(stderr.contains("value-axis"), "{stderr}");
+    Ok(())
+}
+
+#[test]
 fn open_place_replace_on_explicit_view_keeps_focus() -> Result<(), Box<dyn std::error::Error>> {
     let series = fixture("series.csv");
     let ohlc = fixture("ohlc.csv");

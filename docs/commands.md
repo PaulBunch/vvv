@@ -114,7 +114,7 @@ Dataset/series identity and resolution rules: [commands-model.ru.md](commands-mo
 
 `ohlc=` and `y=` cannot be combined; `volume=` requires `ohlc=`; `ohlc=` requires a datetime X axis (set `datetime-column=`, `epoch=`, or `x-kind=continuous-datetime` as needed). `profile=` is exclusive with inline parsing/mapping options and stores both sections; a non-empty profile mapping counts as explicit mapping, otherwise the automatic rule applies.
 
-With a visualization, `place=new` is the default (creates and focuses a view; root `View id` 1 when none exists). `place=replace` replaces the focused view or explicit `view=<id>` without moving focus; `view=<id>` requires explicit `place=replace`, and `place=new` with `view=` is an error. `split=` requires explicit `place=new`; in target tree layout it splits the focused view's cell, while interim 2.12 uses/updates one global `layout` side. Replacement resets series, viewport, annotations and table state of the target view while preserving view/series style and sync scope; table switches to the opened dataset. The explicit empty-view path is `open` (dataset-only) → `view-open` → `series-add`; visualizing `open` is the same composition (model §10.1, §7.1).
+With a visualization, `place=new` is the default (creates and focuses a view; root `View id` 1 when none exists). `place=replace` replaces the focused view or explicit `view=<id>` without moving focus; `view=<id>` requires explicit `place=replace`, and `place=new` with `view=` is an error. `split=` requires explicit `place=new`; in target tree layout it splits the focused view's cell, while interim 2.12 uses/updates one global `layout` side. Replacement resets series, viewport, annotations and table state of the target view while preserving view/series style; an existing sync group stays only if the replacement data remains compatible, otherwise the view detaches with a notice in the command message (model §7.7). Table switches to the opened dataset. The explicit empty-view path is `open` (dataset-only) → `view-open` → `series-add`; visualizing `open` is the same composition (model §10.1, §7.1).
 
 Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). `profile-save` requires an active profile; `profile-list` prints `no saved profiles` or the names; `profile-delete` removes the named profile and clears the active profile when it was that profile.
 
@@ -296,8 +296,19 @@ series-remove view=2 series=close
 | `view-close` | —     | `view-close [view=<id>] [confirm=true]`                             | *planned* — Close a view, its series and annotations (destructive; confirm policy model §1.3). |
 | `view-list`  | —     | `view-list`                                                         | *planned* — List views with id, type, focused marker and layout position. |
 | `layout`     | —     | `layout [split=<left\|right\|top\|bottom>]`; preliminary `layout [view=<id>] move=... [relative-to=<view-id>]` / `ratio=<0.01..=0.99>` | *interim* — Set the global placement side; target tree layout and preliminary move/ratio forms are in model §7.6. |
+| `view-sync`  | —     | `view-sync view=<id>[,<id>...] [axes=x] [enabled=true\|false]`      | Create or clear an explicit X synchronization group. |
 
-View lifecycle, list payloads and confirm rules: model §7.5 and §1.3. Synchronization is X-only for compatible graphical views and always enabled in 2.12; `SyncScope { x, left, right }` is stored per view for future selective sync, with no sync command yet (model §7.7).
+View lifecycle, list payloads and confirm rules: model §7.5 and §1.3. Synchronization is explicit: no sync group exists by default, and without one `record_engine_view_state_for` only writes the source view. `view-sync view=...` forms one complete group (detaching those views from former groups), `enabled=false` detaches them idempotently, and groups with fewer than two members dissolve. Compatibility is validated atomically before any change (model §7.7).
+
+**`view-sync` keys and selectors**
+
+| Key / selector | Kind     | Values and rules | Default | Meaning |
+| :------------- | :------- | :--------------- | :------ | :------ |
+| `view`         | selector | comma-separated `View id`s (Multi-target, required); duplicates collapse; unknown ids rejected | — | Graphical views forming the group; never moves focus. |
+| `axes`         | option   | `x` only; `left`, `right`, `y`, `all` and other values are rejected | `x` | Axes propagated within the group; value-axis sync is not supported yet. |
+| `enabled`      | option   | `<bool>` (`true`/`false`, `1`/`0`, `yes`/`no`) | `true` | `true` creates/replaces the group (at least two distinct views); `false` detaches the listed views. |
+
+Compatibility requires existing graphical views with series and a defined X domain, the same `AxisKind` and domain key kind, and a non-empty common intersection of data X ranges over the whole composition (`max(min_i) <= min(max_i)`); categorical X is rejected explicitly. Ranges come from series data, not the viewport, so pan/zoom never changes compatibility. After data/view mutations (`series-add`, `series-remove`, `open place=replace`, `view-close`) an affected group is revalidated: an incompatible view detaches automatically with a notice in the mutation command message, a group below two members dissolves, and the remaining members stay synchronized; there is no automatic rejoin later. `status` prints `sync: <views> axes=<list>` when groups exist.
 
 ```text
 view-open type=plot split=right
@@ -306,6 +317,9 @@ view-close view=2 confirm=true
 layout split=bottom
 layout view=2 move=right relative-to=1
 layout view=2 ratio=0.4
+view-sync view=1,2
+view-sync view=1,2,3 axes=x
+view-sync view=2 enabled=false
 ```
 
 ### 3.6 Introspection & Control
@@ -346,6 +360,7 @@ table search="open high"
 | `annotations` | Number of user annotations on the focused view. |
 | `viewport`    | Current logical viewport as `x [min, max] y [min, max]`. |
 | `view`        | Per-axis modes and ranges; an OHLC view prints `left n/a on OHLC`. |
+| `sync`        | Active explicit sync groups as `<views> axes=<list>` entries separated by `; `; omitted when no groups exist. |
 
 On a timestamp X axis, X bounds in `data`, `viewport` and `view` print as UTC ISO-8601 (`2024-01-02T03:04:05Z`); Y bounds stay numbers. `help` groups commands by category with aligned command-name/description columns; `help <command>` adds syntax, positionals, options, selectors, examples, aliases and category from `CommandSpec`. Unknown commands return `unknown command: <name>` from the core; `help <unknown>` returns an error beginning `help: unknown command`. CLI error/hint formatting and exit codes: model §8.
 

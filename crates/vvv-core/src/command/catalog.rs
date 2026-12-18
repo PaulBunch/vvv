@@ -19,6 +19,8 @@ pub enum Category {
     Annotations,
     /// Chart-level and per-series presentation.
     ChartSeries,
+    /// View lifecycle, layout and synchronization.
+    ViewsLayout,
     /// Introspection and application control.
     Control,
 }
@@ -32,6 +34,7 @@ impl Category {
             Self::Viewport => "Viewport & Navigation",
             Self::Annotations => "Logical Annotations",
             Self::ChartSeries => "Chart & Series",
+            Self::ViewsLayout => "Views & Layout",
             Self::Control => "Introspection & Control",
         }
     }
@@ -548,8 +551,28 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
     summary: "Comma-separated axes",
 };
 
+const VIEW_SYNC_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "axes",
+        value: "<x>",
+        summary: "Axes propagated in the group (only x is supported)",
+    },
+    OptionSpec {
+        key: "enabled",
+        value: "<bool>",
+        summary: "Create the group (true) or detach the views (false)",
+    },
+];
+
+const VIEW_SYNC_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
+    key: "view",
+    value: "<id>",
+    multi: true,
+    summary: "Views forming the sync group (comma-separated Multi-target)",
+}];
+
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 23] = [
+pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -630,23 +653,6 @@ pub const CATALOG: [CommandSpec; 23] = [
         target: TargetClass::Global,
         availability: Availability::Always,
         examples: &["dataset-list"],
-    },
-    CommandSpec {
-        name: "layout",
-        aliases: &[],
-        syntax: "layout [split=<left|right|top|bottom>]",
-        summary: "Set the global view layout and placement side.",
-        category: Category::DataSession,
-        positionals: &[],
-        options: &[OptionSpec {
-            key: "split",
-            value: "<left|right|top|bottom>",
-            summary: "Layout side (default right)",
-        }],
-        selectors: &[],
-        target: TargetClass::Global,
-        availability: Availability::Always,
-        examples: &["layout", "layout split=right", "layout split=bottom"],
     },
     CommandSpec {
         name: "range",
@@ -897,6 +903,40 @@ pub const CATALOG: [CommandSpec; 23] = [
         examples: &["series-list", "series-list view=2"],
     },
     CommandSpec {
+        name: "layout",
+        aliases: &[],
+        syntax: "layout [split=<left|right|top|bottom>]",
+        summary: "Set the global view layout and placement side.",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: &[OptionSpec {
+            key: "split",
+            value: "<left|right|top|bottom>",
+            summary: "Layout side (default right)",
+        }],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["layout", "layout split=right", "layout split=bottom"],
+    },
+    CommandSpec {
+        name: "view-sync",
+        aliases: &[],
+        syntax: "view-sync view=<id>[,<id>...] [axes=x] [enabled=true|false]",
+        summary: "Create or clear an explicit X synchronization group for views.",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: VIEW_SYNC_OPTIONS,
+        selectors: VIEW_SYNC_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "view-sync view=1,2",
+            "view-sync view=1,2,3 axes=x",
+            "view-sync view=2 enabled=false",
+        ],
+    },
+    CommandSpec {
         name: "status",
         aliases: &["info"],
         syntax: "status",
@@ -976,11 +1016,12 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
     })
 }
 
-const CATEGORY_ORDER: [Category; 5] = [
+const CATEGORY_ORDER: [Category; 6] = [
     Category::DataSession,
     Category::Viewport,
     Category::Annotations,
     Category::ChartSeries,
+    Category::ViewsLayout,
     Category::Control,
 ];
 

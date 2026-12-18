@@ -465,7 +465,6 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "profile-list",
             "profile-delete",
             "dataset-list",
-            "layout",
             "range",
             "zoom",
             "pan",
@@ -479,6 +478,8 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "series-add",
             "series-remove",
             "series-list",
+            "layout",
+            "view-sync",
             "status",
             "table",
             "help",
@@ -552,6 +553,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "series-add",
         "series-remove",
         "series-list",
+        "view-sync",
     ];
     for name in targeted {
         let spec = find(name).ok_or(name)?;

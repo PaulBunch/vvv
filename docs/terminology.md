@@ -120,7 +120,7 @@ A pane and a view are different because they belong to different levels of the m
 - **Drawing and undo.** Chart panes participate in the chart's drawing and undo context. Core annotations are a first-party overlay; they do not turn a pane into a view.
 - **UI level vs engine level.** UI panels, session panels and tab groups arrange window chrome; a split layout arranges tab groups. Chart panes arrange one engine's internal plot area. They look similar on screen but belong to different layers.
 
-**Synchronization note (2.12).** Separate graphical views synchronize X through the core `ViewState` when their X `AxisKind` is compatible; value axes stay independent. Synchronization is always on: the view whose live engine state is recorded is the source, peers are not read back, and there is no echo. `SyncScope { x, left, right }` is stored per view as the extension point for future selective axis sync; there is no sync command yet. Vendor `SyncGroup` is not used.
+**Synchronization note.** Separate graphical views synchronize explicitly through the core `ViewState`: there is no sync by default, and `view-sync view=...` forms explicit groups of compatible graphical views (same X domain kind, non-empty common data X intersection). Within a group X is synchronized; value axes stay independent. The view whose live engine state is recorded is the source, peers are not read back, and there is no echo. `SyncScope { x, left, right }` is stored on the group as the extension point for future selective axis sync (value axes are not supported yet). Vendor `SyncGroup` is not used.
 
 Calling a view a "panel" or a tab a "view" hides all of this and invites wrong assumptions about independent data, axes and synchronization.
 
@@ -221,7 +221,7 @@ Status values: **now** = implemented today; **0.1.0** = planned for the release 
 | Multiple marks with independent Y                    | No (one price series now)                                 | Yes                              | OHLC multiple series: post 3.8   |
 | Chart panes                                          | Volume pane now; indicator panes later                    | No pane concept                  | Now                              |
 | Shared time across panes                             | Yes, structurally                                         | Not applicable                   | No `SyncGroup` inside one Chart  |
-| Separate synchronized views                          | Yes: always-on X sync through core `ViewState`            | Yes: always-on X sync            | Value axes independent; no echo  |
+| Separate synchronized views                          | Yes: explicit `view-sync` X sync through core `ViewState` | Yes: explicit `view-sync` X sync | Value axes independent; no echo  |
 | View split layout (`split=left\|right\|top\|bottom`) | Yes: one global layout side (default `right`)             | Yes                              | Now                              |
 | Series visibility                                    | Command now; legend later (3.12)                          | Command now; legend later (3.12) |                                  |
 | Annotations                                          | Core overlay; pane-spanning in 0.1.0                      | Rules and labels                 |                                  |

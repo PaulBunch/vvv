@@ -328,6 +328,12 @@ fn wheel_syncs_x_across_views_and_keeps_y_independent() {
     apply_line(
         &mut app.core,
         &mut app.status,
+        &format!("view-sync view={},{}", left.get(), right.get()),
+    );
+    assert_eq!(app.core.sync_groups().len(), 1);
+    apply_line(
+        &mut app.core,
+        &mut app.status,
         &format!("range 0 10 axis=right view={}", left.get()),
     );
     apply_line(
@@ -388,4 +394,52 @@ fn wheel_syncs_x_across_views_and_keeps_y_independent() {
     assert_eq!(app.core.view_view_state_for(right).x, x_left);
     assert!(idle.textures_delta.set.is_empty());
     idle.textures_delta.clear();
+}
+
+#[test]
+fn wheel_without_sync_group_changes_only_the_hovered_view() {
+    let mut app = test_app();
+    two_views(&mut app, "right");
+    assert!(app.core.sync_groups().is_empty());
+    let views: Vec<ViewId> = app.core.view_ids().collect();
+    let (left, right) = (views[0], views[1]);
+    let focus_before = app.core.focus_path().view;
+
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+    let raw = |events: Vec<egui::Event>| egui::RawInput {
+        screen_rect: Some(screen),
+        events,
+        ..egui::RawInput::default()
+    };
+
+    let mut first = ctx.run_ui(raw(Vec::new()), |ui| app.chart_panel(ui));
+    first.textures_delta.clear();
+    let x_before_left = app.core.view_view_state_for(left).x;
+    let x_before_right = app.core.view_view_state_for(right).x;
+    let area = screen.shrink(theme::CHART_INSET);
+    let rects = view_rects(&app.core, area);
+    let pos = rects[0].1.center();
+
+    let mut wheel = ctx.run_ui(
+        raw(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]),
+        |ui| app.chart_panel(ui),
+    );
+    wheel.textures_delta.clear();
+
+    let x_left = app.core.view_view_state_for(left).x;
+    let x_right = app.core.view_view_state_for(right).x;
+    assert_ne!(x_left, x_before_left);
+    assert_eq!(x_right, x_before_right, "peer X must stay independent");
+    assert_eq!(app.core.focus_path().view, focus_before);
 }

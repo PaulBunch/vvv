@@ -18,6 +18,7 @@ mod axis;
 mod focus;
 mod series;
 mod state;
+mod sync;
 
 pub use annotation::{Anchor, Annotation};
 pub use axis::{AxisKind, AxisView, KeyKind, ViewAxis, ViewMode, ViewState, Viewport};
@@ -38,8 +39,9 @@ pub use presentation::{
 pub use series::{Dataset, NamedSeries, Point, Series};
 pub use state::{
     CoreState, DEFAULT_TABLE_PAD, DatasetEntry, DatasetId, DatasetSummary, SeriesId, SplitSide,
-    SyncScope, ViewSeries,
+    ViewSeries,
 };
+pub use sync::{SyncGroup, SyncScope};
 pub use table::{TableColumns, TableData};
 
 #[cfg(test)]

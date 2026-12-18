@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::focus::{FocusState, KeyboardFocus, PRIMARY_PANE, PaneId, VOLUME_PANE, ViewId};
 use crate::profile::ParsingProfile;
+use crate::sync::SyncGroup;
 use crate::{
     Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, Presentation, Series,
     TableColumns, TableData, ViewAxis, ViewState, Viewport, VolumeMode,
@@ -80,27 +81,6 @@ impl SeriesId {
 impl fmt::Display for SeriesId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
-    }
-}
-
-/// Which view axes synchronize when a live engine viewport is recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SyncScope {
-    /// Synchronize the horizontal X axis.
-    pub x: bool,
-    /// Synchronize the left value axis.
-    pub left: bool,
-    /// Synchronize the right value axis.
-    pub right: bool,
-}
-
-impl Default for SyncScope {
-    fn default() -> Self {
-        Self {
-            x: true,
-            left: false,
-            right: false,
-        }
     }
 }
 
@@ -208,7 +188,6 @@ pub(crate) struct ViewContent {
     pub(crate) chart_style: ChartStyle,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
-    pub(crate) sync: SyncScope,
 }
 
 static EMPTY_TABLE: TableData = TableData {
@@ -242,6 +221,7 @@ pub struct CoreState {
     pub(crate) keyboard_focus: KeyboardFocus,
     pub(crate) keyboard_focus_return: Vec<KeyboardFocus>,
     pub(crate) views: BTreeMap<ViewId, ViewContent>,
+    pub(crate) sync_groups: Vec<SyncGroup>,
 }
 
 impl Default for CoreState {
@@ -268,6 +248,7 @@ impl Default for CoreState {
             keyboard_focus: KeyboardFocus::default(),
             keyboard_focus_return: Vec::new(),
             views: BTreeMap::new(),
+            sync_groups: Vec::new(),
         }
     }
 }
@@ -331,21 +312,6 @@ impl CoreState {
             panes.push(VOLUME_PANE);
         }
         panes
-    }
-
-    /// Synchronization scope of an explicit view.
-    #[must_use]
-    pub fn view_sync_scope_for(&self, view: ViewId) -> SyncScope {
-        self.views
-            .get(&view)
-            .map_or_else(SyncScope::default, |content| content.sync)
-    }
-
-    /// Replaces the synchronization scope of an explicit view.
-    pub fn set_view_sync_scope_for(&mut self, view: ViewId, scope: SyncScope) {
-        if let Some(content) = self.views.get_mut(&view) {
-            content.sync = scope;
-        }
     }
 
     /// Series resolved on the focused view, in mapping order.
@@ -591,38 +557,29 @@ impl CoreState {
         }
     }
 
-    /// Writes a view's live engine state and propagates its enabled axes to
-    /// compatible graphic peer views (non-empty data with the same X
-    /// [`AxisKind`]).
+    /// Writes a view's live engine state and propagates its enabled axes to the
+    /// members of its explicit sync group.
     ///
-    /// Peers are never read back, so recording a peer cannot echo or oscillate.
-    /// The viewport revision is bumped only when a peer axis actually changes.
+    /// Without an explicit sync group only the source view is written. Peers are
+    /// never read back, so recording a peer cannot echo or oscillate. The
+    /// viewport revision is bumped only when a peer axis actually changes.
     pub fn record_engine_view_state_for(&mut self, view: ViewId, state: ViewState) {
-        let Some(source) = self.views.get(&view) else {
+        if !self.views.contains_key(&view) {
+            return;
+        }
+        let Some(group) = self.sync_group_for(view).cloned() else {
+            if let Some(source) = self.views.get_mut(&view) {
+                source.view = state;
+            }
             return;
         };
-        let scope = source.sync;
-        let kind = source
-            .data
-            .first_series()
-            .map(Series::axis_kind)
-            .filter(|_| !source.data.series.is_empty());
-        let peers: Vec<ViewId> = match kind {
-            None => Vec::new(),
-            Some(kind) => self
-                .views
-                .iter()
-                .filter(|(id, content)| {
-                    **id != view
-                        && content.data.first_series().is_some()
-                        && content.data.first_series().map(Series::axis_kind) == Some(kind)
-                })
-                .map(|(id, _)| *id)
-                .collect(),
-        };
+        let scope = group.scope;
         let mut changed = false;
-        for peer_id in peers {
-            let Some(peer) = self.views.get_mut(&peer_id) else {
+        for peer_id in &group.members {
+            if *peer_id == view {
+                continue;
+            }
+            let Some(peer) = self.views.get_mut(peer_id) else {
                 continue;
             };
             if scope.x && peer.view.x != state.x {

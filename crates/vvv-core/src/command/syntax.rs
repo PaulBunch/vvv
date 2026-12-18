@@ -8,7 +8,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::profile::ParsingProfile;
-use crate::{AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, ViewId, Viewport};
+use crate::{
+    AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, SyncGroup, ViewId, Viewport,
+};
 
 use super::catalog::CommandSpec;
 
@@ -239,6 +241,8 @@ pub struct StatusReport {
     pub data_range: Option<Viewport>,
     /// Number of user annotations.
     pub annotations: usize,
+    /// Active explicit sync groups.
+    pub sync_groups: Vec<SyncGroup>,
 }
 
 /// Structured help payload for the `help` command.
