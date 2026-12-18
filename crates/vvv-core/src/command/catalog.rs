@@ -6,6 +6,8 @@
 
 use crate::CoreState;
 
+use super::syntax::Command;
+
 /// Catalog grouping shown by `help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -163,6 +165,35 @@ impl CommandSpec {
                 .is_empty()
                 .then_some("No annotations to clear"),
             Availability::NeedsProfile => core.profile.is_none().then_some("No active profile"),
+        }
+    }
+
+    /// Target-aware availability check for a parsed command.
+    #[must_use]
+    pub fn unavailable_reason_for(
+        &self,
+        core: &CoreState,
+        command: &Command,
+    ) -> Option<&'static str> {
+        match self.availability {
+            Availability::Always => None,
+            Availability::NeedsProfile => core.profile.is_none().then_some("No active profile"),
+            Availability::NeedsAnnotations => {
+                let view = match command.options.get("view") {
+                    Some(raw) => match core.resolve_view(Some(raw)) {
+                        Ok(view) => Some(view),
+                        Err(_) => return None,
+                    },
+                    None => core.focus_path().view,
+                };
+                match view {
+                    Some(view) => core
+                        .view_annotations_for(view)
+                        .is_empty()
+                        .then_some("No annotations to clear"),
+                    None => Some("No annotations to clear"),
+                }
+            }
         }
     }
 }

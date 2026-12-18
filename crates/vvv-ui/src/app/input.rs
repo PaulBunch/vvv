@@ -14,7 +14,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_core::command::{Payload, split_sequence};
+use vvv_core::command::{Payload, find, parse, split_sequence};
 use vvv_core::{CommandOutput, CoreState, KeyboardFocus, ViewId};
 
 use super::VvvApp;
@@ -50,6 +50,7 @@ impl VvvApp {
             }
             self.result_overlay = Some(message);
             self.result_scroll = 0.0;
+            self.result_max_scroll = 0.0;
         }
     }
 
@@ -645,6 +646,19 @@ fn opens_result_overlay(output: &CommandOutput) -> bool {
         )
 }
 
+fn canonical_command_line(part: &str) -> String {
+    let trimmed = part.trim();
+    let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    let rest = &trimmed[end..];
+    match parse(trimmed) {
+        Ok(command) => match find(&command.name) {
+            Some(spec) => format!("{}{rest}", spec.name),
+            None => trimmed.to_string(),
+        },
+        Err(_) => trimmed.to_string(),
+    }
+}
+
 /// Applies one command line and reports overlay/confirm needs.
 ///
 /// `;`-separated commands run in order; an error is reported but does not stop
@@ -659,6 +673,13 @@ pub(super) fn apply_line_collect(
     let mut overlay = None;
     let mut confirm = None;
     for part in split_sequence(line) {
+        if let Ok(parsed) = parse(part)
+            && let Some(spec) = find(&parsed.name)
+            && let Some(reason) = spec.unavailable_reason_for(core, &parsed)
+        {
+            messages.push(format!("{}: {reason}", spec.name));
+            continue;
+        }
         match core.execute(part) {
             Ok(output) => {
                 quit |= output.effects.quit;
@@ -671,10 +692,13 @@ pub(super) fn apply_line_collect(
                 }
             }
             Err(error) => {
-                if error.is_confirmation_required() && confirm.is_none() {
-                    confirm = Some(part.to_string());
+                if error.is_confirmation_required() {
+                    if confirm.is_none() {
+                        confirm = Some(canonical_command_line(part));
+                    }
+                } else {
+                    messages.push(format!("error: {error}"));
                 }
-                messages.push(format!("error: {error}"));
             }
         }
     }

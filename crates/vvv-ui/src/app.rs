@@ -83,7 +83,9 @@ pub struct VvvApp {
     result_overlay: Option<String>,
     /// Vertical scroll offset of the multiline result overlay.
     result_scroll: f32,
-    /// Command part waiting for the GUI confirmation dialog.
+    /// Maximum vertical scroll of the current result overlay.
+    result_max_scroll: f32,
+    /// Canonical command line waiting for the GUI confirmation dialog.
     pending_confirm: Option<String>,
 }
 
@@ -120,6 +122,7 @@ impl VvvApp {
             table_was_open: false,
             result_overlay: None,
             result_scroll: 0.0,
+            result_max_scroll: 0.0,
             pending_confirm: None,
         }
     }

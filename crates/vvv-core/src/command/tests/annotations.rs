@@ -86,6 +86,28 @@ fn annotations_add_and_clear() -> TestResult {
 }
 
 #[test]
+fn clear_annotations_rejects_empty_without_asking_for_confirmation() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let error = state
+        .execute("clear-annotations")
+        .expect_err("no annotations to clear");
+    assert!(!error.is_confirmation_required(), "{error}");
+    assert!(
+        error.to_string().contains("no annotations to clear"),
+        "{error}"
+    );
+    let error = state
+        .execute("clear-annotations confirm=true")
+        .expect_err("still no annotations");
+    assert!(
+        error.to_string().contains("no annotations to clear"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn clear_annotations_validates_and_applies_confirm_policy() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;

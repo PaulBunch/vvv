@@ -111,6 +111,12 @@ impl CoreState {
         ensure_options(command, &["view", "confirm"])?;
         ensure_max_positional(command, 0)?;
         let view = self.target_view(command)?;
+        if self.view_annotations_for(view).is_empty() {
+            return Err(CommandError::execution(format!(
+                "{}: no annotations to clear",
+                command.name
+            )));
+        }
         ensure_confirmed(command)?;
         if let Some(content) = self.content_mut(view) {
             content.annotations.clear();

@@ -322,6 +322,20 @@ impl VvvApp {
             self.dismiss_overlay();
             return;
         }
+        if self.pending_confirm.is_some() {
+            let (yes, no) = ctx.input_mut(|input| {
+                (
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Y),
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::N),
+                )
+            });
+            if yes {
+                self.accept_pending_confirm();
+            } else if no {
+                self.dismiss_overlay();
+            }
+            return;
+        }
         if self.result_overlay.is_none() {
             return;
         }
@@ -349,7 +363,7 @@ impl VvvApp {
             if page_up {
                 delta -= page;
             }
-            self.result_scroll = (self.result_scroll + delta).max(0.0);
+            self.result_scroll = (self.result_scroll + delta).clamp(0.0, self.result_max_scroll);
         }
     }
 
@@ -358,6 +372,7 @@ impl VvvApp {
             self.core.restore_keyboard_focus();
         }
         self.result_scroll = 0.0;
+        self.result_max_scroll = 0.0;
     }
 
     pub(super) fn accept_pending_confirm(&mut self) {
@@ -376,9 +391,16 @@ impl VvvApp {
         let content_width = (width - 2.0 * padding).max(0.0);
         let content_max_height = (theme::OVERLAY_MAX_HEIGHT - 2.0 * padding).max(theme::LINE_UI);
         let text_height = overlay_text_height(ctx, &text, content_width);
+        let computed_max = (text_height - content_max_height).max(0.0);
+        let max_scroll = if self.result_max_scroll > 0.0 {
+            self.result_max_scroll
+        } else {
+            computed_max
+        };
         let desired_height = text_height.min(content_max_height) + 2.0 * padding;
-        let scroll = self.result_scroll;
+        let scroll = self.result_scroll.clamp(0.0, max_scroll);
         let mut clamped_scroll = scroll;
+        let mut actual_max_scroll = max_scroll;
         let area_id = egui::Id::unique((
             "vvv-result-overlay",
             width.to_bits(),
@@ -388,6 +410,7 @@ impl VvvApp {
         let area = egui::Area::new(area_id)
             .default_size(egui::vec2(width, desired_height))
             .order(egui::Order::Foreground)
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_width(width);
@@ -413,7 +436,13 @@ impl VvvApp {
                                     .selectable(true),
                                 );
                             });
-                        clamped_scroll = output.state.clamped_offset().y;
+                        actual_max_scroll =
+                            (output.content_size.y - output.inner_rect.height()).max(0.0);
+                        clamped_scroll = output
+                            .state
+                            .clamped_offset()
+                            .y
+                            .clamp(0.0, actual_max_scroll);
                     });
             });
         let rect = area.response.rect;
@@ -428,6 +457,7 @@ impl VvvApp {
             self.dismiss_overlay();
         } else {
             self.result_scroll = clamped_scroll;
+            self.result_max_scroll = actual_max_scroll;
         }
         Some(rect)
     }
@@ -443,6 +473,7 @@ impl VvvApp {
         let card_text = theme::color(GRUVBOX_DARK.card_text);
         let area = egui::Area::new(egui::Id::unique("vvv-confirm-dialog"))
             .order(egui::Order::Foreground)
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 egui::Frame::NONE
@@ -457,20 +488,11 @@ impl VvvApp {
                         )));
                         ui.add(egui::Label::new(level2_text(&part, card_text)));
                         ui.add_space(4.0);
-                        let button = |label: &str| {
-                            egui::Button::new(level2_text(label, card_text))
-                                .frame(true)
-                                .fill(theme::color(GRUVBOX_DARK.card))
-                                .stroke(egui::Stroke::new(
-                                    1.0,
-                                    theme::color(GRUVBOX_DARK.separator),
-                                ))
-                        };
                         ui.horizontal(|ui| {
-                            if ui.add(button("Confirm")).clicked() {
+                            if dialog_button(ui, " Y\u{0331}es").clicked() {
                                 confirm = true;
                             }
-                            if ui.add(button("Cancel")).clicked() {
+                            if dialog_button(ui, "N\u{0331}o").clicked() {
                                 cancel = true;
                             }
                         });
@@ -492,6 +514,36 @@ impl VvvApp {
             self.dismiss_overlay();
         }
     }
+}
+
+/// Small dialog button with hover, shared hover/border colour and pointer cursor.
+fn dialog_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(88.0, theme::ROW_UI), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let text_color = theme::color(GRUVBOX_DARK.card_text);
+    let hover = theme::color(GRUVBOX_DARK.text_muted);
+    let fill = if response.hovered() {
+        hover
+    } else {
+        theme::color(GRUVBOX_DARK.card)
+    };
+    let corner = egui::CornerRadius::same(theme::ACCENT_RADIUS);
+    ui.painter().rect_filled(rect, corner, fill);
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        egui::Stroke::new(1.0, hover),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        theme::ui_font(),
+        text_color,
+    );
+    response
 }
 
 /// Exact wrapped text height for the result overlay sizing pass.

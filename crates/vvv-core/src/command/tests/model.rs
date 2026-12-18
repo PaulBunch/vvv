@@ -156,7 +156,14 @@ fn annotations_and_viewport_target_explicit_views() -> TestResult {
 
     let error = state.execute("vline 1 view=9").expect_err("unknown view");
     assert!(error.to_string().contains("unknown view"), "{error}");
-    state.execute("clear-annotations view=2 confirm=true")?;
+    let error = state
+        .execute("clear-annotations view=2 confirm=true")
+        .expect_err("empty target view");
+    assert!(
+        error.to_string().contains("no annotations to clear"),
+        "{error}"
+    );
+    assert!(!error.is_confirmation_required(), "{error}");
     Ok(())
 }
 

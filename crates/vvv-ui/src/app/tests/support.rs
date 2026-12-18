@@ -94,6 +94,7 @@ pub(super) fn test_app() -> VvvApp {
         table_was_open: false,
         result_overlay: None,
         result_scroll: 0.0,
+        result_max_scroll: 0.0,
         pending_confirm: None,
     }
 }

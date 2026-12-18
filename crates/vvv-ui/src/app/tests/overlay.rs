@@ -494,3 +494,101 @@ fn overlay_height_is_stable_and_capped() {
         theme::OVERLAY_MAX_HEIGHT
     );
 }
+
+#[test]
+fn overlay_scroll_stops_at_bottom_without_spring() {
+    let mut app = test_app();
+    app.run_line("help");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    assert!(app.result_max_scroll > 0.0);
+    for _ in 0..20 {
+        let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::PageDown)]);
+    }
+    assert!(
+        (app.result_scroll - app.result_max_scroll).abs() < 0.5,
+        "scroll {} max {}",
+        app.result_scroll,
+        app.result_max_scroll
+    );
+    let bottom = app.result_scroll;
+    for _ in 0..3 {
+        let _ = run_overlay_frame(&mut app, &ctx, Vec::new());
+    }
+    assert!(
+        (app.result_scroll - bottom).abs() < 0.5,
+        "scroll sprang from {bottom} to {}",
+        app.result_scroll
+    );
+    let _ = run_overlay_frame(&mut app, &ctx, vec![key_event(egui::Key::ArrowDown)]);
+    assert!(
+        (app.result_scroll - bottom).abs() < 0.5,
+        "arrow down overscrolled to {}",
+        app.result_scroll
+    );
+}
+
+#[test]
+fn confirm_dialog_uses_canonical_name_and_y_n_keys() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    app.core.set_keyboard_focus(KeyboardFocus::Chart);
+    app.run_line("vline 1");
+    let path = app.core.focus_snapshot();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let key_frame = |app: &mut crate::app::VvvApp, key: egui::Key| {
+        let mut output = ctx.run_ui(raw_input(vec![key_event(key)]), |ui| {
+            app.handle_overlay_input(ui.ctx());
+        });
+        output.textures_delta.clear();
+    };
+
+    app.run_line("ca");
+    assert_eq!(app.pending_confirm.as_deref(), Some("clear-annotations"));
+    key_frame(&mut app, egui::Key::N);
+    assert!(app.pending_confirm.is_none());
+    assert_eq!(app.core.annotations().len(), 1);
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    app.run_line("ca view=1");
+    assert_eq!(
+        app.pending_confirm.as_deref(),
+        Some("clear-annotations view=1")
+    );
+    key_frame(&mut app, egui::Key::Y);
+    assert!(app.pending_confirm.is_none());
+    assert!(app.core.annotations().is_empty());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    app.run_line("vline 2");
+    app.run_line("ca");
+    key_frame(&mut app, egui::Key::Enter);
+    assert!(app.pending_confirm.is_some(), "Enter no longer confirms");
+    assert_eq!(app.core.annotations().len(), 1);
+    key_frame(&mut app, egui::Key::Y);
+    assert!(app.core.annotations().is_empty());
+}
+
+#[test]
+fn clear_annotations_unavailable_reports_reason_without_dialog() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    app.core.set_keyboard_focus(KeyboardFocus::Chart);
+    let path = app.core.focus_snapshot();
+
+    app.run_line("clear-annotations");
+    assert!(app.pending_confirm.is_none());
+    assert!(!app.overlay_active());
+    assert_eq!(app.status, "clear-annotations: No annotations to clear");
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    app.run_line("ca");
+    assert!(app.pending_confirm.is_none());
+    assert_eq!(app.status, "clear-annotations: No annotations to clear");
+}
