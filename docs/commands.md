@@ -101,7 +101,7 @@ Numeric references are 1-based in every command.
 
 ## 3. Command Catalog
 
-The catalog currently has 20 active commands grouped into five categories. Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands with options or selectors have detail blocks below the table.
+The catalog currently has 20 active commands grouped into five categories. Each category starts with a compact table: command, alias, canonical syntax, and a one-sentence description. Commands with options or selectors have detail blocks below the table. The approved view/series lifecycle and list commands in §7.4 are not yet active in the core catalog.
 
 `help` lists the catalog grouped by category with aligned syntax and descriptions; `help <command>` renders the detail from `CommandSpec` metadata: syntax, summary, positionals, options, selectors, examples, aliases and category. The `vvv-core` catalog and this section are kept in sync.
 
@@ -175,7 +175,7 @@ Reserved but **not active** names: `counts` (3.13), `screenshot` (3.17), `cursor
 
 `ohlc=` and `y=` cannot be combined; `volume=` requires `ohlc=`; `ohlc=` requires a datetime X axis (set `datetime-column=`, `epoch=`, or `x-kind=continuous-datetime` as needed). `profile=` is an option accepted by `open` alongside placement options; it cannot be combined with inline parsing/mapping options.
 
-**Placement and replacement (2.12).** With a visualization, `place=new` is the default: it creates a new view (the root `View id` 1 when no view exists) and always focuses it. `place=replace` replaces the focused view, or the explicit `view=<id>` target without moving focus; `view=<id>` must reference an existing view and requires an explicit `place=replace` (`view=` without `place=` is an error, and `place=new` with `view=` is an error). If `place=replace` targets no existing view, the root view is created and focused. `split=` is accepted only with an explicit `place=new` (with `place=replace` or without `place=`, it is an error); the default side is the current `layout` (initially `right`). An explicit `split=` also updates the global `layout` and places the new view before or after the focused view (`left`/`top` before, `right`/`bottom` after). Replacement resets every dataset-derived part of the target view: series, viewport, annotations, and the table state (hidden columns and search); the view's chart style and sync scope are preserved. The table switches to the opened dataset. Dataset-only open rejects `view=`, `place=` and `split=`, leaves view contents unchanged and updates the table state to the opened dataset.
+**Placement and replacement (2.12).** With a visualization, `place=new` is the default: it creates a new view (the root `View id` 1 when no view exists) and always focuses it. To create an empty view and populate it from an already registered dataset, use `view-open` followed by `series-add` (§7.4). `place=replace` replaces the focused view, or the explicit `view=<id>` target without moving focus; `view=<id>` must reference an existing view and requires an explicit `place=replace` (`view=` without `place=` is an error, and `place=new` with `view=` is an error). If `place=replace` targets no existing view, the root view is created and focused. `split=` is accepted only with an explicit `place=new` (with `place=replace` or without `place=`, it is an error); the default side is the current `layout` (initially `right`). An explicit `split=` also updates the global `layout` and places the new view before or after the focused view (`left`/`top` before, `right`/`bottom` after). Replacement resets every dataset-derived part of the target view: series, viewport, annotations, and the table state (hidden columns and search); the view's chart style and sync scope are preserved. The table switches to the opened dataset. Dataset-only open rejects `view=`, `place=` and `split=`, leaves view contents unchanged and updates the table state to the opened dataset.
 
 ```text
 open data/daily.csv x=time y=close
@@ -189,7 +189,7 @@ open data/day2.csv x=time y=close place=replace view=2
 
 Saved profiles live in `profiles.json` under the `vvv` config directory (`$VVV_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vvv` or `~/.config/vvv`, `%APPDATA%\vvv` on Windows). `profile-save` requires an active profile; `profile-list` prints `no saved profiles` or the names; `profile-delete` removes the named profile and clears the active profile when it was that profile.
 
-**`layout` (global).** `layout [split=left|right|top|bottom]` sets the one global layout/placement side (default `right`) and reports `layout: <side>`. It is global: positionals, view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`), `place=` and unknown keys are rejected; it never changes focus. In 2.12 one side applies to the whole view area: `left`/`right` arrange views horizontally in `view_ids()` order and `top`/`bottom` arrange them as a vertical column. With 0 or 1 views the command sets the side for future opens; an explicit `split=` on `open place=new` also updates this global side.
+**`layout` (2.12 interim).** `layout [split=left|right|top|bottom]` sets the one global layout/placement side (default `right`) and reports `layout: <side>`. It is global: positionals, view selectors (`view=`, `pane=`, `axis=`, `axes=`, `series=`), `place=` and unknown keys are rejected; it never changes focus. In 2.12 one side applies to the whole view area: `left`/`right` arrange views horizontally in `view_ids()` order and `top`/`bottom` arrange them as a vertical column. With 0 or 1 views the command sets the side for future opens; an explicit `split=` on `open place=new` also updates this global side. The target tree-layout direction and preliminary `layout` forms are in §7.4.
 
 ### Viewport & Navigation
 
@@ -406,7 +406,7 @@ chart pane=1 series=1 mark=line
 
 **`series-add`**
 
-`series-add [view=<id>] dataset=<id|name> [x=<col>] [x-kind=<kind>] y=<col>[,<col>...]` adds generic/Plot series from an already registered dataset to a view; the OHLC form uses `ohlc=<o,h,l,c> [volume=<col>]`. `exclude=` and `datetime-column=` are accepted mapping keys. `dataset=` is required and resolves by `Dataset id` or unique display name among session datasets. `view=` targets an existing view without moving focus; an unknown view is an error.
+`series-add [view=<id>] dataset=<id|name> [x=<col>] [x-kind=<kind>] y=<col>[,<col>...]` adds `plot`/generic series from an already registered dataset to a view; the `chart`/OHLC form uses `ohlc=<o,h,l,c> [volume=<col>]`. `exclude=` and `datetime-column=` are accepted mapping keys. `dataset=` is required and resolves by `Dataset id` or unique display name among session datasets. `view=` targets an existing view without moving focus; an unknown view is an error. Mapping must match the target view type (`plot` takes `y=`, `chart` takes `ohlc=`). The companion planned commands `series-remove` and `series-list` are specified in §7.4.
 
 | Key / selector    | Kind     | Values                                                                               | Default      | Meaning                                                 |
 | :---------------- | :------- | :----------------------------------------------------------------------------------- | :----------- | :------------------------------------------------------ |
@@ -427,6 +427,8 @@ series-add dataset=1 x=x y=b
 series-add view=2 dataset=daily x=time y=open,high
 series-add dataset=1 ohlc=open,high,low,close volume=volume
 ```
+
+**Planned series and view commands.** `series-remove`, `series-list`, `dataset-list`, `view-open`, `view-close`, `view-focus` and `view-list` are approved in the model and documented with syntax/examples in §7.4; they are not yet in the active catalog.
 
 ### Views, Layout and Synchronization (2.12)
 
@@ -542,12 +544,12 @@ The command bar is the `vvv-ui` presentation of the same engine. Its layout, sta
 - **CLI:** `vvv-app` wires argument commands, `-c`/`--command`, `exec`, `--stdin` and bare-GUI launch against the same engine; headless integration tests cover the CLI paths.
 - **GUI:** `vvv-ui` provides the prompt state/filtering helpers and temporary overlays (Level-1/Level-2) backed by the `CommandSpec` catalog, with focus coordinates in the status/command bar.
 - **File I/O:** CSV loading, parsing-profile stores and dataset tables are implemented directly; there are no stub file-I/O hooks for `open`.
-- **Views and layout (2.12):** `CoreState` owns multiple views, the global layout side, per-view series/data/chart style/sync scope, `layout`, `series-add`, `open place=new`/`place=replace`/`split=` and `chart` pane/volume options. `vvv-ui` renders one `ChartRenderer` per view with shared GPU resources (`ChartGpu`) and routes input by pointer/focus.
+- **Views and layout (2.12):** `CoreState` owns multiple views, the global layout side, per-view series/data/chart style/sync scope, `layout`, `series-add`, `open place=new`/`place=replace`/`split=` and `chart` pane/volume options. `vvv-ui` renders one `ChartRenderer` per view with shared GPU resources (`ChartGpu`) and routes input by pointer/focus. The single global side is an interim 2.12 layout; the approved target is the view layout tree and preliminary `layout` forms in §7.4 (Group B).
 - **Deferred:** session file format and persistence belong to Stage 4 (task 4.13); reserved names (`counts`, `screenshot`, `cursor`, `reset`) are not in the catalog yet; `pane=` is accepted only by `chart` in 2.12; cross-dataset series in one view are task 3.11; selective axis sync commands are future work (`SyncScope` flags are stored per view, only X syncs); `views` is not introduced.
 
 ## 7. Approved Command-Model Decisions
 
-These decisions are implemented in the catalog above and in `vvv-core` (2.11.3, extended by 2.12): flat selectors, the default focus target, global-vs-targeted rules, `range`/`fit`/`pin`, symmetric axis names, the dataset registry and dataset table, strict `open` modes, and `CommandSpec` metadata. Task 2.12 adds `layout`, `series-add`, `open` placement defaults, `chart` pane/volume modes and X-only core `ViewState` synchronization. The hard `reset` in §7.3 remains a future task.
+These decisions are implemented in the catalog above and in `vvv-core` (2.11.3, extended by 2.12): flat selectors, the default focus target, global-vs-targeted rules, `range`/`fit`/`pin`, symmetric axis names, the dataset registry and dataset table, strict `open` modes, and `CommandSpec` metadata. Task 2.12 adds `layout`, `series-add`, `open` placement defaults, `chart` pane/volume modes and X-only core `ViewState` synchronization. The approved model also adds the view/series lifecycle and list commands in §7.4, the view-kind names `plot`/`chart`, and the preliminary tree-layout direction; these are not yet active. The hard `reset` in §7.3 remains a future task.
 
 ### 7.1 Axis selectors
 
@@ -595,4 +597,44 @@ pin axis=right
   - headless/script/agent input: fail with an actionable hint to rerun with `confirm=true` instead of blocking on a prompt.
 - `confirm=true` is an explicit opt-in, not a replacement for validation; a rejected command still changes nothing.
 
-Implementation status: the catalog above implements `fit`, per-axis automatic/manual behavior through `fit` and `pin`, and the `axis=`/`axes=` selectors. The hard `reset` and the other destructive commands in §7.3 remain future work.
+Implementation status: the catalog above implements `fit`, per-axis automatic/manual behavior through `fit` and `pin`, and the `axis=`/`axes=` selectors. The hard `reset` and the other destructive commands in §7.3 remain future work; the planned `view-close` uses this policy.
+
+### 7.4 View and series lifecycle commands (approved model; not yet active)
+
+Semantics are defined in [commands-model.ru.md](commands-model.ru.md) (§4.6, §7.5–§7.6); this section records the approved command forms and examples only.
+
+```text
+view-open [type=plot|chart] [split=left|right|top|bottom]
+view-focus <id> [pane=<id>]
+view-close [view=<id>] [confirm=true]
+view-list
+dataset-list
+series-list [view=<id>]
+series-remove [view=<id>] series=<list> [dataset=<ref>]
+```
+
+```text
+view-open type=plot split=right
+series-add dataset=1 x=x y=close
+view-focus 2 pane=1
+view-list
+dataset-list
+series-list view=2
+series-remove view=2 series=close
+view-close view=2 confirm=true
+```
+
+- `view-open` creates an empty focused view (`type=plot` default, `type=chart` for the market chart; `split=right` default) and never touches files or registered datasets; `series-add` populates it.
+- `view-focus <id> [pane=<id>]` is the only command whose explicit id activates a view and moves the structural focus path; `pane=` is valid only on an OHLC view and an existing pane.
+- `view-close` uses the shared `confirm=true` policy in §7.3; closing a view removes its view-series and annotations, frees `Series id`s and keeps datasets.
+- `dataset-list`, `view-list` and `series-list` are read-only; `series-list` takes `view=` without moving focus; CLI prints their multi-line result and the GUI shows it in a temporary overlay.
+- `view` kinds are `plot` and `chart` (later `table`/dataset and series table views); OHLC is a dataset kind, not a view kind.
+
+**Layout (preliminary direction).** The target layout is a tree of view leaves and split nodes; the current 2.12 single global side is interim. Preliminary forms (exact keys and ratios to be refined in Group B):
+
+```text
+layout view=<id> move=left|right|top|bottom [relative-to=<view-id>]
+layout [view=<id>] ratio=<0.01..=0.99>
+```
+
+`open place=new split=` and `view-open split=` split the focused view's cell and insert the new view beside it; mouse dragging a separator updates the same core ratio. `place=` is not accepted by `layout`.
