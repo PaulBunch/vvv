@@ -6,11 +6,15 @@
 use std::collections::BTreeMap;
 
 use crate::focus::PRIMARY_PANE;
-use crate::state::{DatasetEntry, DatasetId, ViewSeries};
+use crate::state::{DatasetEntry, DatasetId, ViewContent, ViewSeries};
 use crate::{CoreState, MarkKind, SeriesId, ViewState};
 
-use super::options::profile_from_options;
-use super::syntax::{Command, CommandError, CommandOutput, Effects};
+use super::options::{
+    ensure_max_positional, ensure_options, profile_from_options, split_strict_list,
+};
+use super::syntax::{
+    Command, CommandError, CommandOutput, Effects, Payload, SeriesListEntry, SeriesListReport,
+};
 use super::viewport::fitted;
 
 const PARSING_KEYS: &[&str] = &[
@@ -229,6 +233,257 @@ impl CoreState {
                 ..Effects::default()
             },
         ))
+    }
+
+    /// Removes one or more series from a view atomically.
+    pub(super) fn command_series_remove(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["view", "series", "dataset"])?;
+        let series_value = command
+            .options
+            .get("series")
+            .ok_or_else(|| CommandError::execution("series-remove: missing series=<list>"))?;
+        let dataset_ref = match command.options.get("dataset") {
+            Some(value) if value.trim().is_empty() => {
+                return Err(CommandError::execution(
+                    "series-remove: dataset= needs a dataset id or name",
+                ));
+            }
+            Some(value) => Some(value.as_str()),
+            None => None,
+        };
+        let view = self.target_view(command)?;
+        let content = self.content(view).ok_or_else(|| {
+            CommandError::execution(format!("series-remove: unknown view `{view}`"))
+        })?;
+        let dataset_filter = dataset_ref
+            .map(|reference| {
+                resolve_dataset_in_view(content, &self.datasets, reference, "series-remove")
+            })
+            .transpose()?;
+        let tokens = split_strict_list("series-remove", "series", series_value)?;
+        let mut indices: Vec<usize> = Vec::new();
+        for token in &tokens {
+            let index = resolve_series_in_view(content, token, dataset_filter, "series-remove")?;
+            if !indices.contains(&index) {
+                indices.push(index);
+            }
+        }
+        let removed: Vec<String> = indices
+            .iter()
+            .filter_map(|&index| {
+                let series = content.series.get(index)?;
+                let name = content
+                    .data
+                    .series
+                    .get(index)
+                    .map_or("?", |named| named.name.as_str());
+                Some(format!("{name} ({})", series.id))
+            })
+            .collect();
+        let mut removal_order = indices;
+        removal_order.sort_unstable();
+        let content = self.content_mut(view).ok_or_else(|| {
+            CommandError::execution(format!("series-remove: unknown view `{view}`"))
+        })?;
+        for index in removal_order.into_iter().rev() {
+            if index < content.series.len() && index < content.data.series.len() {
+                content.series.remove(index);
+                content.data.series.remove(index);
+            }
+        }
+        let has_bars = content.data.has_bars();
+        if !has_bars {
+            let _ = self.focus.set_view_active_pane(view, None);
+        }
+        self.data_generation = self.data_generation.wrapping_add(1);
+        self.touch_presentation();
+        Ok(CommandOutput::new(format!(
+            "removed {} from view {view}",
+            removed.join(", ")
+        )))
+    }
+
+    /// Lists the series of a view, including hidden ones.
+    pub(super) fn command_series_list(
+        &self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["view"])?;
+        let view = self.target_view(command)?;
+        let content = self.content(view).ok_or_else(|| {
+            CommandError::execution(format!("series-list: unknown view `{view}`"))
+        })?;
+        let series: Vec<SeriesListEntry> = content
+            .series
+            .iter()
+            .enumerate()
+            .map(|(index, series)| {
+                let name = content
+                    .data
+                    .series
+                    .get(index)
+                    .map_or("", |named| named.name.as_str())
+                    .to_string();
+                let dataset_name = self.dataset(series.dataset).map_or_else(
+                    || series.dataset.to_string(),
+                    |entry| entry.name().to_string(),
+                );
+                SeriesListEntry {
+                    id: series.id,
+                    name,
+                    dataset: series.dataset,
+                    dataset_name,
+                    dataset_series: series.dataset_series,
+                    presentation: series.presentation.clone(),
+                }
+            })
+            .collect();
+        let message = if series.is_empty() {
+            format!("no series on view {view}")
+        } else {
+            series
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "id={} name={} dataset={}:{} dataset-series={} mark={} visible={}",
+                        entry.id,
+                        entry.name,
+                        entry.dataset,
+                        entry.dataset_name,
+                        entry.dataset_series,
+                        entry.presentation.mark.as_str(),
+                        entry.presentation.visible
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Ok(CommandOutput {
+            message,
+            payload: Some(Payload::SeriesList(SeriesListReport { view, series })),
+            effects: Effects::default(),
+        })
+    }
+}
+
+/// Resolves `dataset=` within the datasets participating in a view.
+pub(super) fn resolve_dataset_in_view(
+    content: &ViewContent,
+    datasets: &[DatasetEntry],
+    reference: &str,
+    command: &str,
+) -> Result<DatasetId, CommandError> {
+    let participating: Vec<DatasetId> =
+        content
+            .series
+            .iter()
+            .map(|series| series.dataset)
+            .fold(Vec::new(), |mut ids, id| {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                ids
+            });
+    if let Some(id) = DatasetId::parse(reference) {
+        if participating.contains(&id) {
+            return Ok(id);
+        }
+        return Err(CommandError::execution(format!(
+            "{command}: dataset `{reference}` is not used by the target view"
+        )));
+    }
+    let mut matches: Vec<DatasetId> = Vec::new();
+    for id in participating {
+        if let Some(entry) = datasets.iter().find(|entry| entry.id == id)
+            && entry.name() == reference
+            && !matches.contains(&id)
+        {
+            matches.push(id);
+        }
+    }
+    match matches.as_slice() {
+        [id] => Ok(*id),
+        [] => Err(CommandError::execution(format!(
+            "{command}: unknown dataset `{reference}`"
+        ))),
+        _ => Err(CommandError::execution(format!(
+            "{command}: ambiguous dataset `{reference}`; use a Dataset id"
+        ))),
+    }
+}
+
+/// Resolves one `series=` reference inside a view.
+pub(super) fn resolve_series_in_view(
+    content: &ViewContent,
+    reference: &str,
+    dataset_filter: Option<DatasetId>,
+    command: &str,
+) -> Result<usize, CommandError> {
+    if let Some(id) = SeriesId::parse(reference) {
+        if let Some(index) = content.series.iter().position(|series| series.id == id) {
+            if let Some(filter) = dataset_filter
+                && content.series[index].dataset != filter
+            {
+                return Err(CommandError::execution(format!(
+                    "{command}: series `{reference}` does not belong to dataset `{filter}`"
+                )));
+            }
+            return Ok(index);
+        }
+        let max_id = content
+            .series
+            .iter()
+            .map(|series| series.id.get())
+            .max()
+            .unwrap_or(0);
+        return Err(CommandError::execution(format!(
+            "{command}: series number `{reference}` is out of range 1..={max_id}"
+        )));
+    }
+    let all: Vec<usize> = content
+        .data
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, named)| named.name == reference)
+        .map(|(index, _)| index)
+        .collect();
+    if all.is_empty() {
+        return Err(CommandError::execution(format!(
+            "{command}: unknown series `{reference}`; use a name or a Series id"
+        )));
+    }
+    if let Some(filter) = dataset_filter {
+        let filtered: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&index| {
+                content
+                    .series
+                    .get(index)
+                    .is_some_and(|series| series.dataset == filter)
+            })
+            .collect();
+        return match filtered.as_slice() {
+            [index] => Ok(*index),
+            [] => Err(CommandError::execution(format!(
+                "{command}: series `{reference}` does not belong to dataset `{filter}`"
+            ))),
+            _ => Err(CommandError::execution(format!(
+                "{command}: ambiguous series `{reference}`; use a Series id or dataset="
+            ))),
+        };
+    }
+    match all.as_slice() {
+        [index] => Ok(*index),
+        _ => Err(CommandError::execution(format!(
+            "{command}: ambiguous series `{reference}`; use a Series id or dataset="
+        ))),
     }
 }
 

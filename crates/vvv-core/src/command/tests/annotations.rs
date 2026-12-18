@@ -73,8 +73,65 @@ fn annotations_add_and_clear() -> TestResult {
             },
         ]
     );
-    let output = state.execute("clear-annotations")?;
+    let error = state
+        .execute("clear-annotations")
+        .expect_err("needs confirm");
+    assert!(error.is_confirmation_required(), "{error}");
+    assert!(error.to_string().contains("confirm=true"), "{error}");
+    assert_eq!(state.annotations().len(), 3);
+    let output = state.execute("clear-annotations confirm=true")?;
     assert!(output.effects.annotations_dirty);
+    assert!(state.annotations().is_empty());
+    Ok(())
+}
+
+#[test]
+fn clear_annotations_validates_and_applies_confirm_policy() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view")?;
+    let two = state.create_view();
+    state.execute(&format!("vline 1 view={}", one.get()))?;
+    state.execute("hline 2")?;
+    let revision = state.annotations_generation();
+    let focus = state.focus_snapshot();
+
+    assert!(state.execute("clear-annotations").is_err());
+    assert!(state.execute("clear-annotations confirm=false").is_err());
+    assert!(state.execute("clear-annotations confirm=maybe").is_err());
+    assert!(
+        state
+            .execute("clear-annotations view=9 confirm=true")
+            .is_err()
+    );
+    assert!(
+        state
+            .execute("clear-annotations extra confirm=true")
+            .is_err()
+    );
+    assert!(
+        state
+            .execute("clear-annotations axis=x confirm=true")
+            .is_err()
+    );
+    assert!(
+        state
+            .execute("clear-annotations confirm=true bogus=1")
+            .is_err()
+    );
+    assert_eq!(state.annotations_generation(), revision);
+    assert_eq!(state.view_annotations_for(one).len(), 1);
+    assert_eq!(state.view_annotations_for(two).len(), 1);
+
+    state.execute(&format!(
+        "clear-annotations view={} confirm=true",
+        one.get()
+    ))?;
+    assert!(state.view_annotations_for(one).is_empty());
+    assert_eq!(state.view_annotations_for(two).len(), 1);
+    assert_eq!(state.focus_path().view, Some(two));
+    assert_eq!(state.focus_snapshot(), focus);
+    state.execute("clear-annotations confirm=yes")?;
     assert!(state.annotations().is_empty());
     Ok(())
 }
@@ -136,7 +193,7 @@ fn annotations_generation_tracks_annotation_changes() -> TestResult {
     assert_eq!(state.annotations_generation(), opened + 1);
     state.execute("range 0 1")?;
     assert_eq!(state.annotations_generation(), opened + 1);
-    state.execute("clear-annotations")?;
+    state.execute("clear-annotations confirm=true")?;
     assert_eq!(state.annotations_generation(), opened + 2);
     Ok(())
 }

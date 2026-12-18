@@ -14,7 +14,8 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_core::{CoreState, KeyboardFocus, ViewId};
+use vvv_core::command::{Payload, split_sequence};
+use vvv_core::{CommandOutput, CoreState, KeyboardFocus, ViewId};
 
 use super::VvvApp;
 
@@ -35,13 +36,26 @@ impl VvvApp {
     }
 
     pub(super) fn run_line(&mut self, line: &str) {
-        self.quit_requested = apply_line(&mut self.core, &mut self.status, line);
+        let outcome = apply_line_collect(&mut self.core, &mut self.status, line);
+        self.quit_requested = outcome.quit;
+        if let Some(part) = outcome.confirm {
+            if !self.overlay_active() {
+                self.core.enter_keyboard_focus(KeyboardFocus::Modal);
+            }
+            self.result_overlay = None;
+            self.pending_confirm = Some(part);
+        } else if let Some(message) = outcome.overlay {
+            if !self.overlay_active() {
+                self.core.enter_keyboard_focus(KeyboardFocus::Modal);
+            }
+            self.result_overlay = Some(message);
+        }
     }
 
     /// Opens the command bar from the `:` key; chart navigation is forwarded
     /// to the engine in [`VvvApp::update_chart`].
     pub(super) fn handle_chart_input(&mut self, ctx: &egui::Context) {
-        if self.prompt.is_active() {
+        if self.prompt.is_active() || self.overlay_active() {
             return;
         }
         // A focused text field (the table search box) owns the keys.
@@ -68,7 +82,7 @@ impl VvvApp {
         pixels_per_point: f32,
     ) -> BTreeMap<ViewId, Vec<InputEvent>> {
         let mut out: BTreeMap<ViewId, Vec<InputEvent>> = BTreeMap::new();
-        if self.prompt.is_active() {
+        if self.prompt.is_active() || self.overlay_active() {
             if let Some(view) = self.capture.take() {
                 out.entry(view)
                     .or_default()
@@ -613,28 +627,70 @@ pub(super) fn apply_cursor(ctx: &egui::Context, cursor: CursorIcon) {
     });
 }
 
-/// Applies one command line and stores its human-readable outcome in `status`.
+/// Result of one interactive command line.
+pub(super) struct LineOutcome {
+    pub(super) quit: bool,
+    /// Full multiline result or list payload to show in the temporary overlay.
+    pub(super) overlay: Option<String>,
+    /// Command part that waits for confirmation.
+    pub(super) confirm: Option<String>,
+}
+
+fn opens_result_overlay(output: &CommandOutput) -> bool {
+    output.message.contains('\n')
+        || matches!(
+            output.payload,
+            Some(Payload::DatasetList(_) | Payload::SeriesList(_))
+        )
+}
+
+/// Applies one command line and reports overlay/confirm needs.
 ///
 /// `;`-separated commands run in order; an error is reported but does not stop
 /// the rest of the line, while `quit` does.
-///
-/// Returns `true` when a command asked the application to quit.
-pub(super) fn apply_line(core: &mut CoreState, status: &mut String, line: &str) -> bool {
+pub(super) fn apply_line_collect(
+    core: &mut CoreState,
+    status: &mut String,
+    line: &str,
+) -> LineOutcome {
     let mut messages = Vec::new();
     let mut quit = false;
-    for result in core.execute_sequence(line) {
-        match result {
+    let mut overlay = None;
+    let mut confirm = None;
+    for part in split_sequence(line) {
+        match core.execute(part) {
             Ok(output) => {
                 quit |= output.effects.quit;
+                if opens_result_overlay(&output) {
+                    overlay = Some(output.message.clone());
+                }
                 messages.push(output.message);
+                if quit {
+                    break;
+                }
             }
-            Err(error) => messages.push(format!("error: {error}")),
+            Err(error) => {
+                if error.is_confirmation_required() && confirm.is_none() {
+                    confirm = Some(part.to_string());
+                }
+                messages.push(format!("error: {error}"));
+            }
         }
     }
     if !messages.is_empty() {
         *status = messages.join("; ");
     }
-    quit
+    LineOutcome {
+        quit,
+        overlay,
+        confirm,
+    }
+}
+
+/// Applies one command line and returns whether the application should quit.
+#[cfg(test)]
+pub(super) fn apply_line(core: &mut CoreState, status: &mut String, line: &str) -> bool {
+    apply_line_collect(core, status, line).quit
 }
 
 /// Keys the command bar consumes before the text field sees them.

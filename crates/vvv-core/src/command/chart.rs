@@ -4,11 +4,9 @@
 //! Chart-level and per-series presentation command.
 
 use crate::focus::PRIMARY_PANE;
-use crate::state::ViewContent;
-use crate::{
-    CoreState, DatasetEntry, DatasetId, LineStyle, MarkKind, PaneId, Presentation, SeriesId,
-    VolumeMode, YAxis,
-};
+use crate::{CoreState, LineStyle, MarkKind, PaneId, Presentation, VolumeMode, YAxis};
+
+use super::series::{resolve_dataset_in_view, resolve_series_in_view};
 
 use super::options::{
     ChartKey, ColorUpdate, apply_chart_axis_style, parse_axes_list, parse_band, parse_color_option,
@@ -359,16 +357,20 @@ impl CoreState {
                 ));
             }
             let dataset_filter = match &dataset_ref {
-                Some(reference) => {
-                    Some(resolve_dataset_in_view(content, &self.datasets, reference)?)
-                }
+                Some(reference) => Some(resolve_dataset_in_view(
+                    content,
+                    &self.datasets,
+                    reference,
+                    "chart",
+                )?),
                 None => None,
             };
             let targets = match &series_ref {
                 Some(refs) => {
                     let mut indices = Vec::with_capacity(refs.len());
                     for reference in refs {
-                        let index = resolve_series_in_view(content, reference, dataset_filter)?;
+                        let index =
+                            resolve_series_in_view(content, reference, dataset_filter, "chart")?;
                         if !indices.contains(&index) {
                             indices.push(index);
                         }
@@ -561,101 +563,5 @@ impl CoreState {
             self.touch_presentation();
         }
         Ok(CommandOutput::new(parts.join("; ")))
-    }
-}
-
-fn resolve_dataset_in_view(
-    content: &ViewContent,
-    datasets: &[DatasetEntry],
-    reference: &str,
-) -> Result<DatasetId, CommandError> {
-    let participating: Vec<DatasetId> =
-        content
-            .series
-            .iter()
-            .map(|series| series.dataset)
-            .fold(Vec::new(), |mut ids, id| {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-                ids
-            });
-    if let Some(id) = DatasetId::parse(reference) {
-        if participating.contains(&id) {
-            return Ok(id);
-        }
-        return Err(CommandError::execution(format!(
-            "chart: dataset `{reference}` is not used by the target view"
-        )));
-    }
-    let mut matches: Vec<DatasetId> = Vec::new();
-    for id in participating {
-        if let Some(entry) = datasets.iter().find(|entry| entry.id == id)
-            && entry.name() == reference
-            && !matches.contains(&id)
-        {
-            matches.push(id);
-        }
-    }
-    match matches.as_slice() {
-        [id] => Ok(*id),
-        [] => Err(CommandError::execution(format!(
-            "chart: unknown dataset `{reference}`"
-        ))),
-        _ => Err(CommandError::execution(format!(
-            "chart: ambiguous dataset `{reference}`; use a Dataset id"
-        ))),
-    }
-}
-
-fn resolve_series_in_view(
-    content: &ViewContent,
-    reference: &str,
-    dataset_filter: Option<DatasetId>,
-) -> Result<usize, CommandError> {
-    if let Some(id) = SeriesId::parse(reference) {
-        if let Some(index) = content.series.iter().position(|series| series.id == id) {
-            if let Some(filter) = dataset_filter
-                && content.series[index].dataset != filter
-            {
-                return Err(CommandError::execution(format!(
-                    "chart: series `{reference}` does not belong to dataset `{filter}`"
-                )));
-            }
-            return Ok(index);
-        }
-        let max_id = content
-            .series
-            .iter()
-            .map(|series| series.id.get())
-            .max()
-            .unwrap_or(0);
-        return Err(CommandError::execution(format!(
-            "chart: series number `{reference}` is out of range 1..={max_id}"
-        )));
-    }
-    let mut matches = content
-        .data
-        .series
-        .iter()
-        .enumerate()
-        .filter(|(index, named)| {
-            named.name == reference
-                && dataset_filter.is_none_or(|filter| {
-                    content
-                        .series
-                        .get(*index)
-                        .is_some_and(|series| series.dataset == filter)
-                })
-        })
-        .map(|(index, _)| index);
-    match (matches.next(), matches.next()) {
-        (Some(index), None) => Ok(index),
-        (Some(_), Some(_)) => Err(CommandError::execution(format!(
-            "chart: ambiguous series `{reference}`; use a Series id or dataset="
-        ))),
-        (None, _) => Err(CommandError::execution(format!(
-            "chart: unknown series `{reference}`; use a name or a Series id"
-        ))),
     }
 }

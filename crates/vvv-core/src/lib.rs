@@ -22,9 +22,9 @@ mod state;
 pub use annotation::{Anchor, Annotation};
 pub use axis::{AxisKind, AxisView, KeyKind, ViewAxis, ViewMode, ViewState, Viewport};
 pub use command::{
-    Availability, Command, CommandError, CommandOutput, CommandSpec, Effects, HelpReport,
-    OptionSpec, Payload, PositionalSpec, SelectorSpec, StatusReport, TargetClass, ValueKind,
-    catalog, find, parse,
+    Availability, Command, CommandError, CommandOutput, CommandSpec, DatasetListEntry,
+    DatasetListReport, Effects, HelpReport, OptionSpec, Payload, PositionalSpec, SelectorSpec,
+    SeriesListEntry, SeriesListReport, StatusReport, TargetClass, ValueKind, catalog, find, parse,
 };
 pub use focus::{
     FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, PRIMARY_PANE, PaneId,

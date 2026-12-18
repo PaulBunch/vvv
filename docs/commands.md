@@ -68,7 +68,7 @@ Dataset/series identity and resolution rules: [commands-model.ru.md](commands-mo
 | `profile-save`   | `ps`  | `profile-save <name>`         | Save the active parsing profile under a name. |
 | `profile-list`   | `pl`  | `profile-list`                | List saved parsing profiles. |
 | `profile-delete` | `pd`  | `profile-delete <name>`       | Delete a saved parsing profile. |
-| `dataset-list`   | —     | `dataset-list`                | *planned* — List session datasets (`Dataset id`, display name, path, displayed flag, parsing profile). |
+| `dataset-list`   | —     | `dataset-list`                | List session datasets (`Dataset id`, display name, path, displayed flag, parsing profile). |
 
 **`open` modes** (full rules: model §7.1)
 
@@ -169,7 +169,7 @@ pin axis=right
 | `view`    | selector | one `View id` | focused view | Target view; never moves focus. |
 | `confirm` | option (`clear-annotations`) | `true` | — | Explicit opt-in for the destructive clear; follows the shared `confirm=true` policy (model §1.3). |
 
-Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. The `clear-annotations [view=<id>] [confirm=true]` form and destructive policy are approved in the model and await implementation: without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
+Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
 
 ```text
 vline 42 label=Breakout
@@ -186,8 +186,8 @@ clear-annotations view=2 confirm=true
 | `series-style`  | —     | `series-style [view=<id>] [series=<list>] [pane=<id>] [key=value ...]` | *planned* — Set presentation of existing series. Replaces the series half of `chart`; no alias. |
 | `chart`         | `c`   | `chart [axes=<list>] [series=<list>] [dataset=<ref>] [pane=<id>] [view=<id>] [key=value ...]` | *interim* — Combined chart/series presentation in current code; replaced by `view-style` + `series-style`. |
 | `series-add`    | —     | `series-add [view=<id>] dataset=<id\|name> [mapping ...]` | Add series from a registered dataset without rereading the file. |
-| `series-remove` | —     | `series-remove [view=<id>] series=<list> [dataset=<ref>]` | *planned* — Remove existing series from the target view. |
-| `series-list`   | —     | `series-list [view=<id>]` | *planned* — List series on the target view, including hidden series. |
+| `series-remove` | —     | `series-remove [view=<id>] series=<list> [dataset=<ref>]` | Remove existing series from the target view. |
+| `series-list`   | —     | `series-list [view=<id>]` | List series on the target view, including hidden series. |
 
 Command responsibility boundaries and style semantics: model §10.1–§10.2. In current code `chart` accepts the union of the view and series keys below, with `volume=`/`volume-size=` as view-level keys (unlike the planned split) and `dataset=` for series selection.
 
@@ -278,7 +278,7 @@ series-add view=2 dataset=daily x=time y=open,high
 series-add dataset=1 ohlc=open,high,low,close volume=volume
 ```
 
-**`series-remove` and `series-list`** (planned; lifecycle rules model §4.6, invariants §10.1)
+**`series-remove` and `series-list`** (lifecycle rules model §4.6, invariants §10.1)
 
 `series-remove` accepts `view=`, `series=<list>` (Multi-target) and optional `dataset=`; it removes series atomically, frees `Series id`, and keeps datasets and other views. `series-list` accepts `view=` only; it is read-only and includes hidden series.
 

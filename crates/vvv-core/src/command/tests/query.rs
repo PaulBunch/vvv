@@ -510,6 +510,65 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     let catalog = state.execute("help")?;
     assert!(catalog.message.contains("\n\nChart & Series\n"));
     assert!(catalog.message.contains("chart [axes=<selector>]"));
-    assert_eq!(CATALOG.len(), 20);
+    assert_eq!(CATALOG.len(), 23);
+    Ok(())
+}
+
+#[test]
+fn dataset_list_reports_profile_displayed_and_rejects_selectors() -> TestResult {
+    let mut state = CoreState::new();
+    let empty = state.execute("dataset-list")?;
+    assert_eq!(empty.message, "no datasets");
+    assert_eq!(
+        empty.payload,
+        Some(Payload::DatasetList(DatasetListReport {
+            datasets: Vec::new()
+        }))
+    );
+
+    let simple = fixture("simple.csv");
+    let timestamp = fixture("timestamp.csv");
+    state.execute(&open_command(&simple))?;
+    state.execute(&open_command(&timestamp))?;
+    let focus = state.focus_snapshot();
+    let table = state.table_dataset_id();
+    let generation = state.data_generation();
+    let output = state.execute("dataset-list")?;
+    assert_eq!(state.focus_snapshot(), focus);
+    assert_eq!(state.table_dataset_id(), table);
+    assert_eq!(state.data_generation(), generation);
+    let Some(Payload::DatasetList(report)) = output.payload.clone() else {
+        return Err("missing dataset-list payload".into());
+    };
+    assert_eq!(report.datasets.len(), 2);
+    let first = &report.datasets[0];
+    assert_eq!(first.id.get(), 1);
+    assert_eq!(first.name, "simple");
+    assert_eq!(first.path, simple);
+    assert!(!first.displayed, "the table switched to the second dataset");
+    assert_eq!(first.profile, crate::profile::ParsingProfile::default());
+    let second = &report.datasets[1];
+    assert_eq!(second.id.get(), 2);
+    assert_eq!(second.name, "timestamp");
+    assert!(second.displayed);
+    assert!(output.message.contains(&format!(
+        "id=1 name=simple path={} displayed=false profile=inline delimiter=auto header=true trim=true comment=# on-error=abort",
+        simple.display()
+    )));
+    assert!(output.message.contains(&format!(
+        "id=2 name=timestamp path={} displayed=true",
+        timestamp.display()
+    )));
+
+    for line in [
+        "dataset-list view=1",
+        "dataset-list dataset=1",
+        "dataset-list pane=1",
+        "dataset-list extra",
+        "dataset-list confirm=true",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+    assert_eq!(state.focus_snapshot(), focus);
     Ok(())
 }

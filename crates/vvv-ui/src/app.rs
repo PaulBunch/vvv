@@ -79,6 +79,10 @@ pub struct VvvApp {
     table_state: TableState,
     /// The table panel was shown last frame (drives keyboard focus on open).
     table_was_open: bool,
+    /// Temporary multiline result shown above the status bar.
+    result_overlay: Option<String>,
+    /// Command part waiting for the GUI confirmation dialog.
+    pending_confirm: Option<String>,
 }
 
 impl VvvApp {
@@ -112,6 +116,8 @@ impl VvvApp {
             table_filter: TableFilter::default(),
             table_state: TableState::default(),
             table_was_open: false,
+            result_overlay: None,
+            pending_confirm: None,
         }
     }
 
@@ -186,6 +192,7 @@ impl VvvApp {
 impl eframe::App for VvvApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.handle_overlay_input(&ctx);
         self.handle_chart_input(&ctx);
         self.sync_table_focus();
         self.bottom_panel(ui, &ctx);
@@ -196,6 +203,8 @@ impl eframe::App for VvvApp {
         if self.prompt.is_active() {
             let _ = self.command_overlay(&ctx);
         }
+        self.result_overlay(&ctx);
+        self.confirm_dialog(&ctx);
         if self.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

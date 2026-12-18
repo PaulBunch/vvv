@@ -5,6 +5,7 @@
 
 use eframe::egui;
 
+use vvv_core::KeyboardFocus;
 use vvv_core::command::CommandSpec;
 
 use crate::app::overlay::{
@@ -12,7 +13,7 @@ use crate::app::overlay::{
 };
 use crate::theme;
 
-use super::support::test_app;
+use super::support::{open_series_fixture, test_app};
 
 #[test]
 fn candidate_columns_fill_the_window_without_a_partial_column() {
@@ -260,4 +261,103 @@ fn command_bar_renders_level_1_and_level_2() {
     });
     level_2.textures_delta.clear();
     assert_eq!(level_1_height, level_2_height);
+}
+
+fn escape_event() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn multiline_result_opens_overlay_and_escape_closes_it() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let path = app.core.focus_snapshot();
+    app.core.set_keyboard_focus(KeyboardFocus::Chart);
+    app.run_line("status");
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    assert_eq!(app.core.focus_snapshot(), path);
+    assert!(
+        app.result_overlay
+            .as_deref()
+            .is_some_and(|text| text.contains("\nfocus:")),
+        "overlay: {:?}",
+        app.result_overlay
+    );
+
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        },
+        |ui| app.result_overlay(ui.ctx()),
+    );
+    output.textures_delta.clear();
+
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events: vec![escape_event()],
+            ..egui::RawInput::default()
+        },
+        |ui| app.handle_overlay_input(ui.ctx()),
+    );
+    output.textures_delta.clear();
+    assert!(app.result_overlay.is_none());
+    assert!(!app.overlay_active());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+}
+
+#[test]
+fn list_payload_opens_the_result_overlay() {
+    let mut app = test_app();
+    app.run_line("dataset-list");
+    assert_eq!(app.result_overlay.as_deref(), Some("no datasets"));
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    app.dismiss_overlay();
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+}
+
+#[test]
+fn clear_annotations_waits_for_gui_confirmation_and_preserves_focus() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    app.core.set_keyboard_focus(KeyboardFocus::Chart);
+    app.run_line("vline 1");
+    let path = app.core.focus_snapshot();
+
+    app.run_line("clear-annotations");
+    assert_eq!(app.pending_confirm.as_deref(), Some("clear-annotations"));
+    assert_eq!(app.core.annotations().len(), 1);
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    app.dismiss_overlay();
+    assert!(app.pending_confirm.is_none());
+    assert_eq!(app.core.annotations().len(), 1);
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+
+    app.run_line("clear-annotations");
+    assert!(app.pending_confirm.is_some());
+    app.accept_pending_confirm();
+    assert!(app.pending_confirm.is_none());
+    assert!(app.core.annotations().is_empty());
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.core.focus_snapshot(), path);
+    assert_eq!(app.status, "annotations cleared");
 }

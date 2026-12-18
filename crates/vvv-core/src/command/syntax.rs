@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{AxisKind, DatasetId, DatasetSummary, Viewport};
+use crate::profile::ParsingProfile;
+use crate::{AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, ViewId, Viewport};
 
 use super::catalog::CommandSpec;
 
@@ -18,6 +19,8 @@ pub enum CommandError {
     Parse(String),
     /// Unknown command or invalid argument for a known command.
     Execution(String),
+    /// A destructive command needs an explicit `confirm=true` opt-in (or GUI dialog).
+    ConfirmationRequired(String),
 }
 
 impl CommandError {
@@ -29,10 +32,17 @@ impl CommandError {
         Self::Execution(message.into())
     }
 
+    pub(super) fn confirmation_required(message: impl Into<String>) -> Self {
+        Self::ConfirmationRequired(message.into())
+    }
+
     pub(super) fn with_line(self, line: usize) -> Self {
         match self {
             Self::Parse(message) => Self::Parse(format!("line {line}: {message}")),
             Self::Execution(message) => Self::Execution(format!("line {line}: {message}")),
+            Self::ConfirmationRequired(message) => {
+                Self::ConfirmationRequired(format!("line {line}: {message}"))
+            }
         }
     }
 
@@ -41,12 +51,20 @@ impl CommandError {
     pub fn is_unknown_command(&self) -> bool {
         matches!(self, Self::Execution(message) if message.contains("unknown command: "))
     }
+
+    /// Whether the command only waits for the user's confirmation.
+    #[must_use]
+    pub fn is_confirmation_required(&self) -> bool {
+        matches!(self, Self::ConfirmationRequired(_))
+    }
 }
 
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Parse(message) | Self::Execution(message) => f.write_str(message),
+            Self::Parse(message)
+            | Self::Execution(message)
+            | Self::ConfirmationRequired(message) => f.write_str(message),
         }
     }
 }
@@ -232,6 +250,54 @@ pub struct HelpReport {
     pub commands: Vec<&'static CommandSpec>,
 }
 
+/// One session dataset in the `dataset-list` payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatasetListEntry {
+    /// Session-scoped dataset number.
+    pub id: DatasetId,
+    /// Display name.
+    pub name: String,
+    /// Source file path.
+    pub path: PathBuf,
+    /// Whether the dataset is displayed in the focused view or the open table.
+    pub displayed: bool,
+    /// Parsing recipe recorded for this dataset.
+    pub profile: ParsingProfile,
+}
+
+/// Structured result of `dataset-list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatasetListReport {
+    /// Registered session datasets in creation order.
+    pub datasets: Vec<DatasetListEntry>,
+}
+
+/// One series in the `series-list` payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeriesListEntry {
+    /// View-scoped `Series id`.
+    pub id: SeriesId,
+    /// Display name of the series on the view.
+    pub name: String,
+    /// Source dataset id.
+    pub dataset: DatasetId,
+    /// Source dataset display name.
+    pub dataset_name: String,
+    /// Index of the series in the source dataset.
+    pub dataset_series: usize,
+    /// How the series is drawn, including `mark` and `visible`.
+    pub presentation: Presentation,
+}
+
+/// Structured result of `series-list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeriesListReport {
+    /// Target view whose series are listed.
+    pub view: ViewId,
+    /// Series on the view in mapping order, including hidden series.
+    pub series: Vec<SeriesListEntry>,
+}
+
 /// Optional structured payload accompanying a command message.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
@@ -240,6 +306,10 @@ pub enum Payload {
     Status(StatusReport),
     /// Result of `help`.
     Help(HelpReport),
+    /// Result of `dataset-list`.
+    DatasetList(DatasetListReport),
+    /// Result of `series-list`.
+    SeriesList(SeriesListReport),
 }
 
 /// Result of one executed command.

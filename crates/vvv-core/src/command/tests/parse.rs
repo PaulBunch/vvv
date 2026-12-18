@@ -93,7 +93,7 @@ fn aliases_resolve() -> TestResult {
     state.execute("hl 6")?;
     state.execute("zn 1 2")?;
     state.execute("info")?;
-    state.execute("ca")?;
+    state.execute("ca confirm=true")?;
     assert!(state.annotations().is_empty());
     Ok(())
 }

@@ -422,6 +422,13 @@ impl CoreState {
         self.table_revision = self.table_revision.wrapping_add(1);
     }
 
+    /// Whether a dataset feeds the focused view or is shown in the open table.
+    pub(crate) fn dataset_displayed(&self, id: DatasetId) -> bool {
+        let in_view = self.focus.focused_view().is_some()
+            && self.view_series().iter().any(|series| series.dataset == id);
+        in_view || (self.show_table && self.table_dataset == Some(id))
+    }
+
     /// Returns the number of loaded series on the focused view.
     #[must_use]
     pub fn series_count(&self) -> usize {

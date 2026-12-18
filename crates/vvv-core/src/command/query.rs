@@ -3,6 +3,7 @@
 
 //! Introspection commands: status, data table, and help.
 
+use crate::profile::ParsingProfile;
 use crate::state::{DatasetId, DatasetSummary};
 use crate::{AxisKind, CoreState, Viewport};
 
@@ -11,7 +12,8 @@ use super::options::{
     ensure_max_positional, ensure_options, parse_option_bool, resolve_hidden_columns,
 };
 use super::syntax::{
-    Command, CommandError, CommandOutput, Effects, HelpReport, Payload, StatusReport,
+    Command, CommandError, CommandOutput, DatasetListEntry, DatasetListReport, Effects, HelpReport,
+    Payload, StatusReport,
 };
 
 impl CoreState {
@@ -33,12 +35,6 @@ impl CoreState {
         let data_range = self.data_range();
         let annotations = self.annotations().len();
         let dataset_path = self.dataset_path().map(std::path::Path::to_path_buf);
-        let focused_id = self.focus.focused_view();
-        let displayed_ids: Vec<DatasetId> = self
-            .view_series()
-            .iter()
-            .map(|series| series.dataset)
-            .collect();
         let datasets: Vec<DatasetSummary> = self
             .datasets
             .iter()
@@ -46,8 +42,7 @@ impl CoreState {
                 id: entry.id,
                 name: entry.name().to_string(),
                 path: entry.path.clone(),
-                displayed: (focused_id.is_some() && displayed_ids.contains(&entry.id))
-                    || (self.show_table && self.table_dataset == Some(entry.id)),
+                displayed: self.dataset_displayed(entry.id),
             })
             .collect();
         let coordinates = self.focus_coordinates();
@@ -288,6 +283,49 @@ impl CoreState {
         Ok(CommandOutput::new(message.join(", ")))
     }
 
+    /// Lists registered session datasets without changing focus or state.
+    pub(super) fn command_dataset_list(
+        &self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_options(command, &[])?;
+        ensure_max_positional(command, 0)?;
+        let datasets: Vec<DatasetListEntry> = self
+            .datasets
+            .iter()
+            .map(|entry| DatasetListEntry {
+                id: entry.id,
+                name: entry.name().to_string(),
+                path: entry.path.clone(),
+                displayed: self.dataset_displayed(entry.id),
+                profile: entry.profile.clone(),
+            })
+            .collect();
+        let message = if datasets.is_empty() {
+            "no datasets".to_string()
+        } else {
+            datasets
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "id={} name={} path={} displayed={} profile={}",
+                        entry.id,
+                        entry.name,
+                        entry.path.display(),
+                        entry.displayed,
+                        profile_label(&entry.profile)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Ok(CommandOutput {
+            message,
+            payload: Some(Payload::DatasetList(DatasetListReport { datasets })),
+            effects: Effects::default(),
+        })
+    }
+
     pub(super) fn command_help(&self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &[])?;
         ensure_max_positional(command, 1)?;
@@ -311,6 +349,34 @@ impl CoreState {
             effects: Effects::default(),
         })
     }
+}
+
+/// Compact parsing-profile summary for `dataset-list` text output.
+fn profile_label(profile: &ParsingProfile) -> String {
+    let name = if profile.name.is_empty() {
+        "inline"
+    } else {
+        profile.name.as_str()
+    };
+    let delimiter = profile
+        .parsing
+        .format
+        .delimiter
+        .as_deref()
+        .unwrap_or("auto");
+    let comment = profile
+        .parsing
+        .format
+        .comment
+        .map_or_else(|| "off".to_string(), |ch| ch.to_string());
+    let on_error = match profile.parsing.on_error {
+        crate::profile::OnError::Abort => "abort",
+        crate::profile::OnError::Ignore => "ignore",
+    };
+    format!(
+        "{name} delimiter={delimiter} header={} trim={} comment={comment} on-error={on_error}",
+        profile.parsing.format.header, profile.parsing.format.trim
+    )
 }
 
 fn resolve_table_dataset(

@@ -146,7 +146,7 @@ fn annotations_and_viewport_target_explicit_views() -> TestResult {
     assert_eq!(state.view_view_state_for(one).x.mode, ViewMode::Manual);
     assert_eq!(state.focus_path().view, Some(two));
 
-    state.execute("clear-annotations view=1")?;
+    state.execute("clear-annotations view=1 confirm=true")?;
     assert!(state.view_annotations_for(one).is_empty());
     assert_eq!(state.focus_path().view, Some(two));
 
@@ -156,7 +156,7 @@ fn annotations_and_viewport_target_explicit_views() -> TestResult {
 
     let error = state.execute("vline 1 view=9").expect_err("unknown view");
     assert!(error.to_string().contains("unknown view"), "{error}");
-    state.execute("clear-annotations view=2")?;
+    state.execute("clear-annotations view=2 confirm=true")?;
     Ok(())
 }
 
@@ -457,6 +457,7 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "profile-save",
             "profile-list",
             "profile-delete",
+            "dataset-list",
             "layout",
             "range",
             "zoom",
@@ -469,6 +470,8 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "clear-annotations",
             "chart",
             "series-add",
+            "series-remove",
+            "series-list",
             "status",
             "table",
             "help",
@@ -517,6 +520,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "profile-save",
         "profile-list",
         "profile-delete",
+        "dataset-list",
         "layout",
         "status",
         "help",
@@ -539,6 +543,8 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "clear-annotations",
         "chart",
         "series-add",
+        "series-remove",
+        "series-list",
     ];
     for name in targeted {
         let spec = find(name).ok_or(name)?;

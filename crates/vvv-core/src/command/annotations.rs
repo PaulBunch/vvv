@@ -6,8 +6,8 @@
 use crate::{Annotation, CoreState};
 
 use super::options::{
-    ensure_max_positional, ensure_options, horizontal_axis_option, label_option, number_arg,
-    required_arg, value_axis_option,
+    ensure_confirmed, ensure_max_positional, ensure_options, horizontal_axis_option, label_option,
+    number_arg, required_arg, value_axis_option,
 };
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
 
@@ -108,9 +108,10 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["view"])?;
-        let view = self.target_view(command)?;
+        ensure_options(command, &["view", "confirm"])?;
         ensure_max_positional(command, 0)?;
+        let view = self.target_view(command)?;
+        ensure_confirmed(command)?;
         if let Some(content) = self.content_mut(view) {
             content.annotations.clear();
         }

@@ -25,6 +25,6 @@ pub use catalog::{
     TargetClass, ValueKind, catalog, find,
 };
 pub use syntax::{
-    Command, CommandError, CommandOutput, Effects, HelpReport, Payload, StatusReport, parse,
-    split_sequence,
+    Command, CommandError, CommandOutput, DatasetListEntry, DatasetListReport, Effects, HelpReport,
+    Payload, SeriesListEntry, SeriesListReport, StatusReport, parse, split_sequence,
 };

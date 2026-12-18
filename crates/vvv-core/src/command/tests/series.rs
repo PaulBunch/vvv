@@ -261,3 +261,229 @@ fn series_add_rejects_mixing_ohlc_bars_and_plain_series() -> TestResult {
     assert!(error.to_string().contains("cannot mix"), "{error}");
     Ok(())
 }
+
+#[test]
+fn series_remove_handles_multi_target_dedup_ids_and_other_views() -> TestResult {
+    let mut state = open_chart_dataset(
+        "series-remove-multi",
+        "x,a,b,c\n1,1,2,3\n2,4,5,6\n",
+        "a,b,c",
+    )?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let two = state.create_view();
+    state.execute(&format!("series-add view={} dataset=1 x=x y=a", two.get()))?;
+    let focus = state.focus_snapshot();
+    let data_generation = state.data_generation();
+    let presentation_revision = state.presentation_revision();
+
+    let output = state.execute("series-remove view=1 series=2,a,b")?;
+    assert!(output.message.contains("removed"), "{}", output.message);
+    assert_eq!(state.focus_snapshot(), focus);
+    assert_eq!(state.data_generation(), data_generation + 1);
+    assert_eq!(state.presentation_revision(), presentation_revision + 1);
+    assert_eq!(
+        state
+            .view_series_for(one)
+            .iter()
+            .map(|series| series.id.get())
+            .collect::<Vec<_>>(),
+        [3]
+    );
+    assert_eq!(
+        state
+            .view_data_for(one)
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["c"])
+    );
+    assert_eq!(state.view_series_for(two).len(), 1);
+    assert_eq!(state.datasets().len(), 1);
+
+    state.execute(&format!(
+        "series-add view={} dataset=1 x=x y=b,a",
+        one.get()
+    ))?;
+    assert_eq!(
+        state
+            .view_series_for(one)
+            .iter()
+            .map(|series| series.id.get())
+            .collect::<Vec<_>>(),
+        [3, 1, 2]
+    );
+    assert_eq!(state.focus_snapshot(), focus);
+    Ok(())
+}
+
+#[test]
+fn series_remove_keeps_empty_view_and_clears_ohlc_panes() -> TestResult {
+    let mut state = open_chart_dataset("series-remove-last", "x,a\n1,1\n2,2\n", "a")?;
+    let view = state.focus_path().view.ok_or("view")?;
+    let focus = state.focus_snapshot();
+    state.execute("series-remove series=a dataset=1")?;
+    assert!(state.view_ids().any(|id| id == view));
+    assert!(state.view_series_for(view).is_empty());
+    assert!(state.view_data_for(view).is_some_and(Dataset::is_empty));
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(state.focus_snapshot(), focus);
+    state.execute("series-add dataset=1 x=x y=a")?;
+    assert_eq!(state.view_series()[0].id.get(), 1);
+
+    let mut bars = open_ohlc_fixture()?;
+    let view = bars.focus_path().view.ok_or("ohlc view")?;
+    assert!(!bars.view_panes(view).is_empty());
+    bars.execute("series-remove series=ohlc")?;
+    assert!(bars.view_data_for(view).is_some_and(Dataset::is_empty));
+    assert!(bars.view_panes(view).is_empty());
+    assert_eq!(bars.datasets().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn series_remove_is_atomic_and_validates_all_targets() -> TestResult {
+    let mut state = open_chart_dataset("series-remove-atomic", "x,a,b\n1,1,2\n2,4,5\n", "a,b")?;
+    let focus = state.focus_snapshot();
+    let data_generation = state.data_generation();
+    let presentation_revision = state.presentation_revision();
+    for line in [
+        "series-remove",
+        "series-remove series=",
+        "series-remove series=1,",
+        "series-remove series=1,missing",
+        "series-remove series=1,9",
+        "series-remove series=a dataset=9",
+        "series-remove series=a dataset=2",
+        "series-remove series=a view=9",
+        "series-remove series=a pane=1",
+        "series-remove series=a axis=x",
+        "series-remove series=a delimiter=;",
+        "series-remove series=a extra",
+        "series-remove series=a series=b",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+        assert_eq!(state.focus_snapshot(), focus, "focus changed for `{line}`");
+        assert_eq!(
+            state.data_generation(),
+            data_generation,
+            "data changed for `{line}`"
+        );
+        assert_eq!(
+            state.presentation_revision(),
+            presentation_revision,
+            "presentation changed for `{line}`"
+        );
+        assert_eq!(state.view_series().len(), 2, "series changed for `{line}`");
+    }
+    assert_eq!(
+        state
+            .data()
+            .map(|data| data.series_names().collect::<Vec<_>>()),
+        Some(vec!["a", "b"])
+    );
+    Ok(())
+}
+
+#[test]
+fn series_remove_rejects_ambiguous_names_and_resolves_dataset() -> TestResult {
+    let mut state =
+        open_chart_dataset("series-remove-dup", "x,dup,dup\n1,10,20\n2,20,30\n", "2,3")?;
+    let error = state
+        .execute("series-remove series=dup")
+        .expect_err("ambiguous name");
+    assert!(error.to_string().contains("ambiguous series"), "{error}");
+    assert_eq!(state.view_series().len(), 2);
+    state.execute("series-remove series=1")?;
+    assert_eq!(
+        state
+            .view_series()
+            .iter()
+            .map(|series| series.id.get())
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    state.execute("series-remove dataset=1 series=dup")?;
+    assert!(state.view_series().is_empty());
+    Ok(())
+}
+
+#[test]
+fn series_list_reports_hidden_series_and_is_read_only() -> TestResult {
+    let mut state = open_chart_dataset("series-list", "x,a,b\n1,1,2\n2,4,5\n", "a,b")?;
+    state.execute("chart series=2 mark=bars visible=false")?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let two = state.create_view();
+    let dataset_name = state
+        .dataset(DatasetId(1))
+        .ok_or("dataset")?
+        .name()
+        .to_string();
+    let focus = state.focus_snapshot();
+    let data_generation = state.data_generation();
+    let presentation_revision = state.presentation_revision();
+
+    let output = state.execute("series-list view=1")?;
+    assert_eq!(state.focus_snapshot(), focus);
+    assert_eq!(state.data_generation(), data_generation);
+    assert_eq!(state.presentation_revision(), presentation_revision);
+    let Some(Payload::SeriesList(report)) = output.payload else {
+        return Err("missing series-list payload".into());
+    };
+    assert_eq!(report.view, one);
+    assert_eq!(report.series.len(), 2);
+    assert_eq!(report.series[0].id.get(), 1);
+    assert_eq!(report.series[0].name, "a");
+    assert_eq!(report.series[0].dataset.get(), 1);
+    assert_eq!(report.series[0].dataset_name, dataset_name);
+    assert_eq!(report.series[0].dataset_series, 0);
+    assert_eq!(report.series[0].presentation.mark, MarkKind::Line);
+    assert!(report.series[0].presentation.visible);
+    assert_eq!(report.series[1].id.get(), 2);
+    assert_eq!(report.series[1].name, "b");
+    assert_eq!(report.series[1].presentation.mark, MarkKind::Bars);
+    assert!(!report.series[1].presentation.visible);
+    assert!(
+        output
+            .message
+            .contains(&format!("id=1 name=a dataset=1:{dataset_name}"))
+    );
+    assert!(output.message.contains("mark=line visible=true"));
+    assert!(output.message.contains("id=2 name=b"));
+    assert!(output.message.contains("mark=bars visible=false"));
+
+    let empty = state.execute(&format!("series-list view={}", two.get()))?;
+    assert_eq!(empty.message, format!("no series on view {}", two.get()));
+    let Some(Payload::SeriesList(report)) = empty.payload else {
+        return Err("missing empty series-list payload".into());
+    };
+    assert_eq!(report.view, two);
+    assert!(report.series.is_empty());
+    assert_eq!(state.focus_path().view, Some(two));
+
+    for line in [
+        "series-list view=9",
+        "series-list series=1",
+        "series-list dataset=1",
+        "series-list extra",
+        "series-list confirm=true",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn series_remove_requires_existing_view_and_respects_focus() -> TestResult {
+    let mut state = open_chart_dataset("series-remove-focus", "x,a\n1,1\n2,2\n", "a")?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let two = state.create_view();
+    let focus = state.focus_snapshot();
+    let error = state
+        .execute("series-remove view=9 series=a")
+        .expect_err("unknown view");
+    assert!(error.to_string().contains("unknown view `9`"), "{error}");
+    state.execute(&format!("series-remove view={} series=a", one.get()))?;
+    assert!(state.view_series_for(one).is_empty());
+    assert!(state.view_ids().any(|id| id == one));
+    assert_eq!(state.focus_path().view, Some(two));
+    assert_eq!(state.focus_snapshot(), focus);
+    Ok(())
+}

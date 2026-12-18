@@ -87,7 +87,7 @@ fn command_bar_keeps_the_focus_path_and_restores_keyboard_focus() {
         app.handle_chart_input(ui.ctx());
     });
     output.textures_delta.clear();
-    app.prompt.set_input("status");
+    app.prompt.set_input("vline 1");
     let mut output = ctx.run_ui(raw(vec![key(egui::Key::Enter)]), |ui| {
         let ctx = ui.ctx().clone();
         app.bottom_panel(ui, &ctx);

@@ -639,6 +639,26 @@ pub(super) fn ensure_max_positional(command: &Command, max: usize) -> Result<(),
     Ok(())
 }
 
+/// Shared `confirm=true` policy for destructive commands.
+///
+/// A missing key asks for confirmation; an explicit non-true value is a
+/// validation error. Validation of the command itself runs before this helper.
+pub(super) fn ensure_confirmed(command: &Command) -> Result<(), CommandError> {
+    if let Some(value) = command.options.get("confirm") {
+        if parse_option_bool(&command.name, "confirm", value)? {
+            return Ok(());
+        }
+        return Err(CommandError::execution(format!(
+            "{}: confirm must be true; repeat with confirm=true",
+            command.name
+        )));
+    }
+    Err(CommandError::confirmation_required(format!(
+        "{}: destructive command; repeat with confirm=true",
+        command.name
+    )))
+}
+
 /// Rejects any option key not in `allowed`.
 pub(super) fn ensure_options(command: &Command, allowed: &[&str]) -> Result<(), CommandError> {
     for key in command.options.keys() {

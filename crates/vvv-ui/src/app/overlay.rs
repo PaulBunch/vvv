@@ -309,6 +309,113 @@ impl VvvApp {
             });
         }
     }
+
+    pub(super) fn overlay_active(&self) -> bool {
+        self.result_overlay.is_some() || self.pending_confirm.is_some()
+    }
+
+    pub(super) fn handle_overlay_input(&mut self, ctx: &egui::Context) {
+        if !self.overlay_active() {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.dismiss_overlay();
+        }
+    }
+
+    pub(super) fn dismiss_overlay(&mut self) {
+        if self.pending_confirm.take().is_some() || self.result_overlay.take().is_some() {
+            self.core.restore_keyboard_focus();
+        }
+    }
+
+    pub(super) fn accept_pending_confirm(&mut self) {
+        let Some(part) = self.pending_confirm.take() else {
+            return;
+        };
+        self.core.restore_keyboard_focus();
+        self.run_line(&format!("{part} confirm=true"));
+    }
+
+    /// Temporary scrollable overlay for multiline command results.
+    pub(super) fn result_overlay(&self, ctx: &egui::Context) {
+        let Some(text) = self.result_overlay.as_deref() else {
+            return;
+        };
+        let padding = theme::LEVEL2_PADDING;
+        let width = (ctx.content_rect().width() * 0.8).clamp(320.0, theme::LEVEL2_MAX_WIDTH * 1.5);
+        let content_width = (width - 2.0 * padding).max(0.0);
+        let max_height = (ctx.content_rect().height() * 0.7).max(120.0);
+        egui::Area::new(egui::Id::unique("vvv-result-overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::color(GRUVBOX_DARK.card))
+                    .stroke(egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)))
+                    .inner_margin(egui::Margin::same(padding as i8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(width);
+                        egui::ScrollArea::vertical()
+                            .max_height(max_height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_width(content_width);
+                                ui.add(
+                                    egui::Label::new(level2_text(
+                                        text,
+                                        theme::color(GRUVBOX_DARK.card_text),
+                                    ))
+                                    .wrap(),
+                                );
+                            });
+                    });
+            });
+    }
+
+    /// Minimal confirmation dialog for destructive commands without `confirm=true`.
+    pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(part) = self.pending_confirm.clone() else {
+            return;
+        };
+        let mut confirm = false;
+        let mut cancel = false;
+        let padding = theme::LEVEL2_PADDING;
+        egui::Area::new(egui::Id::unique("vvv-confirm-dialog"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::color(GRUVBOX_DARK.card))
+                    .stroke(egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)))
+                    .inner_margin(egui::Margin::same(padding as i8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(theme::LEVEL2_MAX_WIDTH);
+                        ui.add(egui::Label::new(level2_text(
+                            "Confirm destructive command?",
+                            theme::color(GRUVBOX_DARK.card_text),
+                        )));
+                        ui.add(egui::Label::new(level2_text(
+                            &part,
+                            theme::color(GRUVBOX_DARK.text_muted),
+                        )));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Confirm").clicked() {
+                                confirm = true;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+            });
+        if confirm {
+            self.accept_pending_confirm();
+        } else if cancel {
+            self.dismiss_overlay();
+        }
+    }
 }
 
 /// `Area` id for the Level-2 card.

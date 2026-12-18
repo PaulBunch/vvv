@@ -92,5 +92,7 @@ pub(super) fn test_app() -> VvvApp {
         table_filter: TableFilter::default(),
         table_state: TableState::default(),
         table_was_open: false,
+        result_overlay: None,
+        pending_confirm: None,
     }
 }

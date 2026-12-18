@@ -408,6 +408,101 @@ fn chart_volume_pane_size_and_pane_selector_errors() -> Result<(), Box<dyn std::
 }
 
 #[test]
+fn series_list_and_remove_work_through_cli() -> Result<(), Box<dyn std::error::Error>> {
+    let ohlc = fixture("ohlc.csv");
+    let open = format!("{} datetime-column=time y=open,close", open_command(&ohlc));
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "series-list",
+            "series-remove series=open",
+            "series-list",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("id=1 name=open dataset=1:ohlc"), "{stdout}");
+    assert!(stdout.contains("id=2 name=close"), "{stdout}");
+    assert!(stdout.contains("mark=line visible=true"), "{stdout}");
+    assert!(stdout.contains("removed open (1) from view 1"), "{stdout}");
+    assert_eq!(stdout.matches("name=open").count(), 1, "{stdout}");
+    assert_eq!(stdout.matches("name=close").count(), 2, "{stdout}");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn dataset_list_reports_datasets_and_profile_through_cli() -> Result<(), Box<dyn std::error::Error>>
+{
+    let series = fixture("series.csv");
+    let ohlc = fixture("ohlc.csv");
+    let open_series = open_command(&series);
+    let open_ohlc = open_command(&ohlc);
+    let output = vvv()
+        .args([
+            "exec",
+            open_series.as_str(),
+            open_ohlc.as_str(),
+            "dataset-list",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains(&format!(
+            "id=1 name=series path={} displayed=false",
+            series.display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "id=2 name=ohlc path={} displayed=true",
+            ohlc.display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "profile=inline delimiter=auto header=true trim=true comment=# on-error=abort"
+        ),
+        "{stdout}"
+    );
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn clear_annotations_confirm_policy_through_cli() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    let output = vvv()
+        .args(["exec", open.as_str(), "vline 1", "clear-annotations"])
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("confirm=true"), "{stderr}");
+    assert!(stderr.contains("clear-annotations"), "{stderr}");
+
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "vline 1",
+            "clear-annotations confirm=true",
+            "status",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("annotations cleared"), "{stdout}");
+    assert!(stdout.contains("annotations: 0"), "{stdout}");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
 fn removed_commands_are_unknown() -> Result<(), Box<dyn std::error::Error>> {
     for command in ["save", "load-session"] {
         let output = vvv().args(["exec", command]).output()?;

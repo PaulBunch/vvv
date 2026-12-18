@@ -476,6 +476,26 @@ const TABLE_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
     summary: "Dataset shown in the table panel",
 }];
 
+const CONFIRM_OPTION: OptionSpec = OptionSpec {
+    key: "confirm",
+    value: "<true>",
+    summary: "Explicit opt-in for a destructive command",
+};
+
+const SERIES_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "series",
+    value: "<id|name>",
+    multi: true,
+    summary: "Series to remove (comma-separated Multi-target)",
+};
+
+const SERIES_REMOVE_DATASET_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "dataset",
+    value: "<id|name>",
+    multi: false,
+    summary: "Dataset filter to disambiguate series names",
+};
+
 const AXIS_SELECTOR: SelectorSpec = SelectorSpec {
     key: "axis",
     value: "<bottom|top|left|right|x|y|all>",
@@ -498,7 +518,7 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
 };
 
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 20] = [
+pub const CATALOG: [CommandSpec; 23] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -566,6 +586,19 @@ pub const CATALOG: [CommandSpec; 20] = [
         target: TargetClass::Global,
         availability: Availability::Always,
         examples: &["profile-delete btc-daily"],
+    },
+    CommandSpec {
+        name: "dataset-list",
+        aliases: &[],
+        syntax: "dataset-list",
+        summary: "List session datasets with id, name, path, displayed flag and parsing profile.",
+        category: Category::DataSession,
+        positionals: &[],
+        options: &[],
+        selectors: &[],
+        target: TargetClass::Global,
+        availability: Availability::Always,
+        examples: &["dataset-list"],
     },
     CommandSpec {
         name: "layout",
@@ -752,15 +785,18 @@ pub const CATALOG: [CommandSpec; 20] = [
     CommandSpec {
         name: "clear-annotations",
         aliases: &["ca"],
-        syntax: "clear-annotations [view=<id>]",
+        syntax: "clear-annotations [view=<id>] [confirm=true]",
         summary: "Remove all user annotations from the target view.",
         category: Category::Annotations,
         positionals: &[],
-        options: &[],
+        options: &[CONFIRM_OPTION],
         selectors: &[VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::NeedsAnnotations,
-        examples: &["clear-annotations", "clear-annotations view=2"],
+        examples: &[
+            "clear-annotations confirm=true",
+            "clear-annotations view=2 confirm=true",
+        ],
     },
     CommandSpec {
         name: "chart",
@@ -795,6 +831,39 @@ pub const CATALOG: [CommandSpec; 20] = [
             "series-add dataset=1 x=time y=open,high",
             "series-add view=2 dataset=daily ohlc=open,high,low,close",
         ],
+    },
+    CommandSpec {
+        name: "series-remove",
+        aliases: &[],
+        syntax: "series-remove [view=<id>] series=<list> [dataset=<ref>]",
+        summary: "Remove existing series from the target view.",
+        category: Category::ChartSeries,
+        positionals: &[],
+        options: &[],
+        selectors: &[
+            VIEW_SELECTOR,
+            SERIES_SELECTOR,
+            SERIES_REMOVE_DATASET_SELECTOR,
+        ],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "series-remove series=close",
+            "series-remove view=2 series=1,2 dataset=daily",
+        ],
+    },
+    CommandSpec {
+        name: "series-list",
+        aliases: &[],
+        syntax: "series-list [view=<id>]",
+        summary: "List series on the target view, including hidden series.",
+        category: Category::ChartSeries,
+        positionals: &[],
+        options: &[],
+        selectors: &[VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["series-list", "series-list view=2"],
     },
     CommandSpec {
         name: "status",
