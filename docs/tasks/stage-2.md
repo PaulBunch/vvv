@@ -222,7 +222,7 @@ Acceptance (whole 2.5): the same series can be presented in the supported forms 
 
 Depends on: 2.2.
 
-- Use `ferrochart-core::Chart` with `SeriesKind::Candlestick` and `SeriesKind::Volume`; horizontal axis is the time-indexed discrete market axis.
+- Use `ferrochart-core::Chart` with `SeriesKind::Candlestick` and `SeriesKind::Volume`; horizontal axis is the time-indexed discrete market axis; panes are optional (pane work lands in 2.12).
 - Map parsed OHLCV columns into `OhlcColumns`; keep gaps compressed by the engine's time scale.
 - Reuse the same `vvv-core` dataset/session model as line charts; no separate candlestick dataset type in the UI.
 - Tests: OHLC validation (low/high bounds, ascending time), render frame non-empty, volume series attached to the candle series.

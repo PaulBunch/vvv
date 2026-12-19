@@ -15,6 +15,8 @@ Cut the first public release after tasks 2.1–2.14 are accepted (including the 
 - 2.14: simple reusable picker for interactive selection of files, datasets, series and views (not a persistent tree); every action has a command equivalent.
 - Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, dataset registry/table and focus/command addressing with flat selectors.
 
+Task 2.5 is accepted when presentation, axis and grid can be controlled **via commands** (a GUI settings panel is not required).
+
 **Not in 0.1.0** (post-release, [stage-3.md](stage-3.md)): `columns` (3.1), semantic X validation (3.2), command-bar/status polish (3.3), data composition (3.4), columnar cache (3.5), FerroChart convergence study (3.6), per-series X columns (3.7), multiple price series on OHLC (3.8), percentage/indexed scales on OHLC (3.9) and Generic Plot (3.10), series from multiple datasets in one view (3.11), chart legend (3.12), derived counts and distribution view (3.13–3.15), range clamp (3.16), image export (3.17), screenshot-overlay (3.18), theme system (3.19), chart settings panel (3.20), and UI panels/tabs (Stage 4 session model).
 
 **Release checklist**

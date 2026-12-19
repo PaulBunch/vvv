@@ -6,7 +6,7 @@ Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy
 
 ## 3.1 `columns [path]` introspection command
 
-- `columns [path]` prints a CSV's column count and names, honoring the profile/delimiter; unknown/missing path errors cleanly.
+- `columns [path]` prints a CSV's column count and names, honoring the profile/delimiter; unknown/missing path errors cleanly. Companions the `open` profile options so users can author `x`/`y` without loading the full dataset.
 - Note: reuse the existing header/`collect_records` (and delimiter sniffing) logic from `csv.rs` rather than re-implementing.
 - Tests: header and headerless files, custom delimiter, count + names output.
 
@@ -51,7 +51,7 @@ Acceptance: several files can be plotted as one logical series with a documented
 
 Depends on: 2.2.
 
-- Choose the format (Parquet, Arrow IPC, or a compact SoA) based on measured load/parse time and memory.
+- Choose the format (Parquet, Arrow IPC, or a compact SoA) for large series, based on measured load/parse time and memory.
 - Cache parsed columns and metadata (axis kind, time range, row count); invalidate on source mtime/size change.
 - Read only needed columns where the format allows it; keep the initial implementation "series in RAM + LOD".
 - Tests: cache round trip, invalidation, corrupted cache fallback, parity with CSV parsing.
@@ -84,7 +84,7 @@ Acceptance: within one CSV, series can use distinct X columns on continuous/`xy`
 
 Depends on: 0.1.0 (2.12), 2.3, 2.6; benefits from 3.12.
 
-- Core: allow one table to produce several OHLC-backed `NamedSeries` (each with its own `bars` and optional volume) instead of exactly one. Keep the single dataset/session model; view-type selection is independent of this mapping (2.9/3.15). Per-series presentation and `series=` targeting already exist.
+- Core: allow one table to produce several OHLC-backed `NamedSeries` (each with its own `bars` and optional volume) instead of exactly one. Keep the single dataset/session model; view-type selection is independent of this mapping (2.9/3.15). Per-series presentation and `series=` targeting already exist. `y-scale` is not a substitute for multiple price series.
 - Chart: add one candlestick/OHLC-bar series per price group to the primary market pane on the shared time axis and the single right price scale. The vendor merges per-series timestamps into one union axis and reports `TimeAxisMerged` when a series inserts slots between existing bars, so define the supported gap/misalignment policy and surface the warning rather than hiding it.
 - Presentation: per-series `color`/`down_color`/`visible` through the existing `chart series=` surface; the volume source is explicit (one volume column per price series or one chosen series) and follows the 2.12 pane placement. Price series must not become chart panes: panes stay for volume/indicators; series from a different dataset are handled by 3.11, not as chart panes.
 - Command grammar: `ohlc=` currently takes exactly one group. Decide and document the declaration before coding (a documented group list inside one value, or a companion `series-add` command); never use `;` inside a value, and validate every group before mutating state.
@@ -181,6 +181,7 @@ Depends on: 2.5.
 
 - Optional per-axis limits (default: data min/max ± padding) that keep pan/zoom inside the range; independent X and Y.
 - The vendor has `AxisRange::{Auto,Fixed}` and `locked`, but no interactive clamp — implement first-party (clamp the view after input).
+- When touching the view model, make the auto-range air configurable too (default `3%` horizontal / `10%` vertical; manual ranges stay exact).
 - Tests: pan/zoom cannot leave the range; padding respected; per-axis independence.
 
 Acceptance: the viewport stays within configured bounds while pan/zoom stays free inside them.

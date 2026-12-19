@@ -6,6 +6,8 @@ Tasks marked `(agent-only)` can be executed end-to-end by an agent. `(user-in-th
 
 Conventions: every task must keep `cargo check`, `cargo test`, and `cargo clippy --workspace --all-targets -- -D warnings` green. Tests are part of the task, not a separate phase unless stated.
 
+Status (2026-12-06): Stage 1 is complete. `cargo test --workspace` is green, the minimal acceptance scenario is covered by `crates/vvv-core/tests/acceptance.rs` and the `vvv-chart` render tests.
+
 ## 1.1 Core axis model and typed anchors
 
 Goal: make the axis explicit before the renderer switch.
@@ -23,6 +25,7 @@ Acceptance: no annotation or command API exposes a raw row index as an anchor; `
 Depends on: 1.1.
 
 - Add `ferrochart-plot` to `[workspace.dependencies]` and to `vvv-chart`.
+- Map the core axis model (`AxisKind`, typed domain keys) to `ferrochart-plot` axes (`Linear`/`Log`/`Category`/`Date` + `AxisFormat`) and render real numeric X values instead of `0..N-1` time slots (removes the `00:00:00` labels).
 - Introduce a first-party `PlotView` (or equivalent) that owns one `Plot`, its `MarkId`s, and a data revision. `set_data`/`append` run only when the dataset changes.
 - Navigation uses `Plot::set_view` / `handle_input`; repeated redraws with unchanged data must not rebuild `MarkData`.
 - Let the existing backend wrapper render `Plot` frames (`ChartDataView::empty()`), keeping GPU/CPU selection and the RGBA access path for tests/fallback.
@@ -37,6 +40,7 @@ Depends on: 1.2.
 
 - Convert `egui` pointer, wheel, pinch, double-click and leave events into engine `InputEvent`s over the chart rect; keep pointer capture when a drag starts on the chart. Key events are forwarded too, but `ferrochart-plot` ignores them until the vendor patch in task 1.12.
 - Pass events to `Plot`/`Chart::handle_input`; apply `InputResult.cursor` through `ctx.set_cursor_icon`.
+- Rely on the engine's built-in drag-to-pan, cursor-anchored wheel zoom, axis scaling, crosshair, hit-testing and kinetic pan instead of manual zoom/pan math in `vvv-ui`.
 - Remove manual `zoom`/`pan` key math from `vvv-ui`; keep `zoom`/`pan` commands for CLI and scripts.
 - Keep the `:` command bar, completion popups and status bar working; chart keys must not steal text input.
 - Tests: event-mapping unit tests (wheel sign, modifiers, capture, leave); command-bar focus regression.
@@ -48,6 +52,7 @@ Acceptance: drag pans, wheel zooms around the pointer, axes scale, and the cross
 Depends on: 1.1, 1.2.
 
 - Map `vvv-core` annotations to `Plot` `RuleOptions`/`LabelOptions`: vertical/horizontal lines, bands (`to`), text labels.
+- On the discrete market axis, map typed anchors to `Chart` drawings for `(time, price)` instead of pixels or raw row indices.
 - On category axes, store the category key and resolve it to the current slot index at draw time; never persist the slot index.
 - Rebuild rules/labels only when annotations or the dataset change; viewport changes do not recreate them.
 - Tests: save/load round trip; anchors survive pan/zoom, resize and a prepended dataset; category re-indexing.
@@ -59,7 +64,8 @@ Acceptance: all Stage 1 annotations render and restore in logical coordinates.
 Depends on: 1.2.
 
 - Load a several-hundred-thousand-point series and exercise pan/zoom with the CPU fallback and GPU path.
-- Rely on `Plot` per-pixel-column decimation; do not add a second first-party decimator unless a real gap is measured.
+- Set `MarkData`/`SeriesData` once per dataset change and navigate via `Plot::set_view`/`handle_input`.
+- Rely on `Plot` per-pixel-column decimation and `Chart` LOD/GPU chunks; do not add a second first-party decimator unless a real gap is measured.
 - Keep viewport changes allocation-light; record a simple before/after check in the task report (not a benchmark suite).
 - Tests: decimation keeps per-column extremes (reuse the upstream invariant as a first-party test); pan/zoom smoke at target volume.
 
