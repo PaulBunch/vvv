@@ -11,8 +11,8 @@ use crate::focus::{FocusState, KeyboardFocus, PRIMARY_PANE, PaneId, VOLUME_PANE,
 use crate::profile::ParsingProfile;
 use crate::sync::SyncGroup;
 use crate::{
-    Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, Presentation, Series,
-    TableColumns, TableData, ViewAxis, ViewState, Viewport, VolumeMode,
+    Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, PaneStyle, PaneViewState,
+    Presentation, Series, TableColumns, TableData, ViewAxis, ViewState, Viewport, VolumeMode,
 };
 
 /// Default spaces between data-table columns.
@@ -186,6 +186,8 @@ pub(crate) struct ViewContent {
     pub(crate) series: Vec<ViewSeries>,
     pub(crate) data: Dataset,
     pub(crate) chart_style: ChartStyle,
+    pub(crate) pane_styles: BTreeMap<PaneId, PaneStyle>,
+    pub(crate) pane_views: BTreeMap<PaneId, PaneViewState>,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
 }
@@ -196,6 +198,8 @@ static EMPTY_TABLE: TableData = TableData {
     x: None,
     series: Vec::new(),
 };
+
+static EMPTY_PANE_STYLES: BTreeMap<PaneId, PaneStyle> = BTreeMap::new();
 
 /// Headless domain core state.
 #[derive(Debug)]
@@ -308,7 +312,19 @@ impl CoreState {
                 .bars()
                 .is_some_and(|bars| bars.volume.is_some())
         });
-        if content.chart_style.volume == VolumeMode::Pane && has_volume {
+        let volume_in_pane =
+            content
+                .series
+                .iter()
+                .zip(&content.data.series)
+                .any(|(series, named)| {
+                    named
+                        .series
+                        .bars()
+                        .is_some_and(|bars| bars.volume.is_some())
+                        && series.presentation.volume == VolumeMode::Pane
+                });
+        if volume_in_pane && has_volume {
             panes.push(VOLUME_PANE);
         }
         panes
@@ -343,6 +359,59 @@ impl CoreState {
         self.views
             .get(&view)
             .map_or_else(ChartStyle::default, |content| content.chart_style)
+    }
+
+    /// Chrome and height of an auxiliary pane of an explicit view.
+    #[must_use]
+    pub fn view_pane_style_for(&self, view: ViewId, pane: PaneId) -> PaneStyle {
+        self.views
+            .get(&view)
+            .and_then(|content| content.pane_styles.get(&pane).copied())
+            .unwrap_or_default()
+    }
+
+    /// Auxiliary pane styles of an explicit view, keyed by pane id.
+    #[must_use]
+    pub fn view_pane_styles_for(&self, view: ViewId) -> &BTreeMap<PaneId, PaneStyle> {
+        self.views
+            .get(&view)
+            .map_or(&EMPTY_PANE_STYLES, |content| &content.pane_styles)
+    }
+
+    /// Per-axis state of an explicit auxiliary chart pane.
+    ///
+    /// The primary pane's right scale lives in [`ViewState::right`] and is
+    /// returned by [`Self::view_view_state_for`].
+    #[must_use]
+    pub fn view_pane_view_state_for(&self, view: ViewId, pane: PaneId) -> PaneViewState {
+        let Some(content) = self.views.get(&view) else {
+            return PaneViewState::default();
+        };
+        if pane == PRIMARY_PANE {
+            PaneViewState {
+                right: content.view.right,
+            }
+        } else {
+            content.pane_views.get(&pane).copied().unwrap_or_default()
+        }
+    }
+
+    /// Records the live right-axis state of an auxiliary pane.
+    pub fn record_engine_pane_view_state_for(
+        &mut self,
+        view: ViewId,
+        pane: PaneId,
+        state: PaneViewState,
+    ) {
+        if pane == PRIMARY_PANE {
+            if let Some(content) = self.views.get_mut(&view) {
+                content.view.right = state.right;
+            }
+            return;
+        }
+        if let Some(content) = self.views.get_mut(&view) {
+            content.pane_views.insert(pane, state);
+        }
     }
 
     /// Per-axis state of an explicit view.

@@ -20,8 +20,8 @@
 | **Volume series**          | Связанная render-серия, читающая объём у своей OHLC-серии. Не самостоятельная серия датасета.           | Primary price series.                 |
 | **Derived series / layer** | Индикатор, counts, band — вычислено из первичной серии, в таблице отсутствует.                          | Primary series.                       |
 | **Mark**                   | Как рисуется серия: line, area, scatter, bars, candles, ohlc-bars.                                      | Series, view.                         |
-| **Presentation**           | Настройки рисования одной серии.                                                                        | Chart style.                          |
-| **Chart style**            | Оси/сетка и размещение объёма на уровне вида.                                                           | Presentation.                         |
+| **Presentation**           | Настройки рисования одной серии, включая режим объёма.                                                  | Chart style.                          |
+| **Chart style**            | Оси/сетка, высота overlay и per-pane хром/высота на уровне вида.                                        | Presentation.                         |
 | **ViewState**              | Режим и диапазон по осям X, left, right — каноническое состояние вида.                                  | Старый `Viewport` (только X + right). |
 | **Engine**                 | Вендорный движок отрисовки и взаимодействия.                                                            | View, renderer.                       |
 | **Chart engine**           | Рыночный движок OHLC, объёма, панелей и drawings.                                                       | Plot engine.                          |
@@ -148,8 +148,8 @@ Session
 | `open`                | Загрузка таблицы в dataset                           | dataset                      | Не view. При неоднозначном маппинге — только датасет; явный маппинг или документированный однозначный случай создаёт/заменяет view. |
 | `range`, `zoom`, `pan`, `fit`, `pin` | Диапазоны, fit и ручная фиксация осей | axis range, ViewState        | Применяются к выбранной оси; `fit` пересчитывает и возвращает automatic, `pin` фиксирует текущий видимый диапазон как manual. |
 | `layout` (2.12)       | Раскладка видов по одной глобальной стороне (`split=left\|right\|top\|bottom`, по умолчанию `right`: горизонтальный ряд или вертикальная колонка); с 4.15 адресная раскладка tab groups | view, tab group | Названа `layout` сразу, чтобы не переименовывать при появлении вкладок; не chart pane. |
-| `chart`               | Presentation целевого view и его серий (оба движка)  | presentation, chart style    | Команда с маленькой буквы — не движок `Chart`.                                    |
-| `chart volume=overlay\|pane\|off` | Overlay объёма, отдельная панель объёма или скрытие в OHLC; `volume-size=0.05..=0.5` задаёт долю высоты | chart style, chart pane (volume) | Pane 2 — chart pane с общей временной шкалой и своей правой шкалой цен; `pane=` принимает только `chart`. |
+| `view-style`          | Хром графического view: оси, сетка, высота overlay и auxiliary pane | chart style, chart pane      | `overlay-height=` — высота overlay; `pane=<id> height=` — высота вспомогательной pane. |
+| `series-style`        | Presentation существующих серий (оба движка), включая `volume=overlay\|pane\|off` для OHLC | presentation | Состав серий не меняет; `volume=` хранится в `Presentation` OHLC-серии. |
 | `table`               | UI panel таблицы датасета и её состояние             | UI panel, dataset table      | `table dataset=<id\|name>` выбирает датасет; не chart pane и не графический view. |
 | `vline`, `hline`, `zone`, `clear-annotations` | Логические аннотации         | annotation                   | Якоря в домене, не в пикселях.                                                    |
 | `status`              | Отчёт о состоянии                                    | status                       | Показывает датасеты, координаты фокуса и `ViewState` по осям.                     |
@@ -178,17 +178,17 @@ Session
 
 ## 7. Оси и шкалы
 
-| Возможность      | OHLC primary pane                          | OHLC secondary pane         | Generic view     |
-| :--------------- | :----------------------------------------- | :-------------------------- | :--------------- |
-| Время / X        | Общая у всех панелей                       | Общая                       | Своя у вида      |
-| Левая Y          | Нет                                        | Нет                         | Да               |
-| Правая Y         | Да                                         | Своя у панели               | Да               |
-| Log              | Правая шкала                               | Своя правая                 | По стороне       |
-| Процент / индекс | 3.9 (вендор)                               | Для объёма не применимо     | Планируется 3.10 |
-| Ручной X         | Общий                                      | Общий                       | По виду/оси      |
-| Ручной Y         | Правая шкала                               | Своя правая (команда позже) | Left/right       |
-| `fit`            | X + right                                  | X + своя right позже        | По оси           |
-| Аннотации        | vline/zone во всех панелях; hline в pane 1 | vline/zone                  | Rules/labels     |
+| Возможность      | OHLC primary pane                          | OHLC secondary pane             | Generic view     |
+| :--------------- | :----------------------------------------- | :------------------------------ | :--------------- |
+| Время / X        | Общая у всех панелей                       | Общая                           | Своя у вида      |
+| Левая Y          | Нет                                        | Нет                             | Да               |
+| Правая Y         | Да                                         | Своя у панели                   | Да               |
+| Log              | Правая шкала                               | Своя правая                     | По стороне       |
+| Процент / индекс | 3.9 (вендор)                               | Для объёма не применимо         | Планируется 3.10 |
+| Ручной X         | Общий                                      | Общий                           | По виду/оси      |
+| Ручной Y         | Правая шкала                               | Своя правая (`pane=2`)          | Left/right       |
+| `fit`            | X + right                                  | Общий X + своя right (`pane=2`) | По оси           |
+| Аннотации        | vline/zone во всех панелях; hline в pane 1 | vline/zone во всех панелях      | Rules/labels     |
 
 ## 8. Кратко о возможностях
 
@@ -196,7 +196,7 @@ Session
 | :------------------------------------------------- | :-------------------------------------------------------------- | :--------------------- | :-------------------------------- |
 | Первичные данные                                   | Одна OHLC-серия                                                 | Несколько value series | OHLC multiple — 3.8               |
 | Mark kinds                                         | Candles, OHLC bars, close line/area/scatter/bars                | Line/area/scatter/bars | Сейчас                            |
-| Объём                                              | Overlay, отдельная панель или скрыт (`volume=`, `volume-size=`) | Не применимо           | Сейчас                            |
+| Объём                                              | Overlay, отдельная панель или скрыт (`series-style volume=`; высоты `view-style overlay-height=`/`height=`) | Не применимо | Сейчас |
 | Оси значений                                       | Только правая                                                   | Left + right           | —                                 |
 | Несколько марок с независимым Y                    | Нет (одна цена)                                                 | Да                     | OHLC multiple — 3.8               |
 | Chart panes                                        | Панель объёма сейчас; индикаторы позже                          | Нет понятия            | Сейчас                            |

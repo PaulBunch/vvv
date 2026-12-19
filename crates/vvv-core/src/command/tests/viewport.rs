@@ -38,7 +38,7 @@ fn viewport_commands_update_bounds() -> TestResult {
 #[test]
 fn fit_fits_the_drawn_presentation() -> TestResult {
     let mut bars = open_chart_dataset("fit-bars", "x,a\n0,10\n1,20\n", "a")?;
-    bars.execute("chart mark=bars base=100")?;
+    bars.execute("series-style mark=bars base=100")?;
     let expected = bars
         .data()
         .and_then(Dataset::display_bounds)
@@ -48,7 +48,7 @@ fn fit_fits_the_drawn_presentation() -> TestResult {
     assert_eq!(bars.viewport(), fitted(expected));
 
     let mut stacked = open_chart_dataset("fit-stack", "x,a,b\n0,10,5\n1,20,15\n", "a,b")?;
-    stacked.execute("chart series=1,2 mark=bars stack=total")?;
+    stacked.execute("series-style series=1,2 mark=bars stack=total")?;
     let expected = stacked
         .data()
         .and_then(Dataset::display_bounds)
@@ -62,7 +62,7 @@ fn fit_fits_the_drawn_presentation() -> TestResult {
 #[test]
 fn fit_ignores_hidden_series() -> TestResult {
     let mut state = open_chart_dataset("fit-hidden", "x,a,b\n0,1,-1000\n1,2,1000\n", "a,b")?;
-    state.execute("chart series=b visible=false")?;
+    state.execute("series-style series=b visible=false")?;
     let expected = state
         .data()
         .and_then(Dataset::display_bounds)

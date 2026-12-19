@@ -4,10 +4,15 @@
 //! Dataset installation and presentation mapping tests.
 
 use ferrochart_core::frame::{DrawCmd, LineDash, SeriesKind};
-use ferrochart_core::geom::{Css, Rgba};
+use ferrochart_core::geom::{Css, PointCss, Rgba};
+use ferrochart_core::interaction::{Button, InputEvent, Modifiers, PointerKind};
+use ferrochart_core::pane::PaneAppearance;
 use ferrochart_core::price_scale::{PriceScaleMode, ScaleSide};
 use ferrochart_core::testing::MonoMeasurer;
-use vvv_core::{AxisStyle, ChartStyle, Color, Dataset, NamedSeries, OhlcBars, Series, VolumeMode};
+use vvv_core::{
+    AxisStyle, ChartStyle, Color, Dataset, NamedSeries, OhlcBars, PaneStyle, Series, VOLUME_PANE,
+    VolumeMode,
+};
 
 use super::support::{
     TestResult, axis_lines, candle_generation, dataset, has_candle, has_candle_after, has_draw,
@@ -37,10 +42,6 @@ fn chart_volume_switch_hides_the_volume_overlay_for_candles_and_lines() -> TestR
     let mut view = ChartView::new()?;
     view.resize(320, 200, 1.0);
     let mut data = dataset();
-    let hidden = ChartStyle {
-        volume: VolumeMode::Off,
-        ..ChartStyle::default()
-    };
 
     view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
     view.build_frame(0.0, &MonoMeasurer);
@@ -49,7 +50,8 @@ fn chart_volume_switch_hides_the_volume_overlay_for_candles_and_lines() -> TestR
         "volume is on by default"
     );
 
-    view.set_data_styled(&data, 1, 2, hidden)?;
+    data.series[0].presentation.volume = VolumeMode::Off;
+    view.set_data_styled(&data, 1, 2, ChartStyle::default())?;
     view.build_frame(0.0, &MonoMeasurer);
     assert!(
         !has_draw(&view, SeriesKind::Volume),
@@ -63,13 +65,14 @@ fn chart_volume_switch_hides_the_volume_overlay_for_candles_and_lines() -> TestR
     );
 
     data.series[0].presentation.mark = vvv_core::MarkKind::Line;
-    view.set_data_styled(&data, 1, 3, hidden)?;
+    view.set_data_styled(&data, 1, 3, ChartStyle::default())?;
     view.build_frame(0.0, &MonoMeasurer);
     assert!(
         !has_draw(&view, SeriesKind::Volume),
         "volume stayed visible with a line mark"
     );
 
+    data.series[0].presentation.volume = VolumeMode::Overlay;
     view.set_data_styled(&data, 1, 4, ChartStyle::default())?;
     view.build_frame(0.0, &MonoMeasurer);
     assert!(has_draw(&view, SeriesKind::Volume), "volume did not return");
@@ -82,8 +85,7 @@ fn volume_overlay_uses_the_configured_height() -> TestResult {
     view.resize(320, 200, 1.0);
     let data = dataset();
     let style = ChartStyle {
-        volume: VolumeMode::Overlay,
-        volume_size: 0.4,
+        overlay_height: 0.4,
         ..ChartStyle::default()
     };
     view.set_data_styled(&data, 1, 1, style)?;
@@ -103,12 +105,10 @@ fn volume_pane_shares_time_and_keeps_manual_drag() -> TestResult {
     let mut view = ChartView::new()?;
     view.resize(320, 200, 1.0);
     let mut data = dataset();
-    let pane_style = ChartStyle {
-        volume: VolumeMode::Pane,
-        volume_size: 0.25,
-        ..ChartStyle::default()
-    };
-    view.set_data_styled(&data, 1, 1, pane_style)?;
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let pane_style = ChartStyle::default();
+    let panes = [(VOLUME_PANE, PaneStyle::default())];
+    view.set_data_styled_with_panes(&data, 1, 1, pane_style, &panes)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 2);
     let main = view.chart.main_pane();
@@ -138,16 +138,19 @@ fn volume_pane_shares_time_and_keeps_manual_drag() -> TestResult {
     view.chart.set_pane_stretch(volume_pane, 0.1)?;
     view.chart.set_pane_stretch(main, 1.0)?;
     data.series[0].presentation.color = Some(Color::hex(0x00FF66));
-    view.set_data_styled(&data, 1, 2, pane_style)?;
+    view.set_data_styled_with_panes(&data, 1, 2, pane_style, &panes)?;
     let kept = view.chart.pane_stretch(volume_pane).ok_or("no stretch")?;
     assert!((kept - 0.1).abs() < 1e-6, "manual drag reset to {kept}");
 
-    // A new size resets the stretch to the requested share.
-    let wider = ChartStyle {
-        volume_size: 0.4,
-        ..pane_style
-    };
-    view.set_data_styled(&data, 1, 3, wider)?;
+    // A new pane height resets the stretch to the requested share.
+    let wider_panes = [(
+        VOLUME_PANE,
+        PaneStyle {
+            height: 0.4,
+            ..PaneStyle::default()
+        },
+    )];
+    view.set_data_styled_with_panes(&data, 1, 3, pane_style, &wider_panes)?;
     view.build_frame(0.0, &MonoMeasurer);
     let main_layout = view.chart.pane_layout(main).ok_or("no main layout")?;
     let vol_layout = view
@@ -163,21 +166,15 @@ fn volume_pane_shares_time_and_keeps_manual_drag() -> TestResult {
 fn volume_mode_off_drops_the_pane_and_restores() -> TestResult {
     let mut view = ChartView::new()?;
     view.resize(320, 200, 1.0);
-    let data = dataset();
-    let pane_style = ChartStyle {
-        volume: VolumeMode::Pane,
-        volume_size: 0.25,
-        ..ChartStyle::default()
-    };
-    view.set_data_styled(&data, 1, 1, pane_style)?;
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let style = ChartStyle::default();
+    view.set_data_styled(&data, 1, 1, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 2);
 
-    let off = ChartStyle {
-        volume: VolumeMode::Off,
-        ..pane_style
-    };
-    view.set_data_styled(&data, 1, 2, off)?;
+    data.series[0].presentation.volume = VolumeMode::Off;
+    view.set_data_styled(&data, 1, 2, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 1, "empty volume pane left");
     assert!(view.volume().is_none(), "volume series left");
@@ -185,18 +182,16 @@ fn volume_mode_off_drops_the_pane_and_restores() -> TestResult {
     assert!(!has_draw(&view, SeriesKind::Volume));
 
     // Back to Pane: the pane and series are recreated with the candle data.
-    view.set_data_styled(&data, 1, 3, pane_style)?;
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    view.set_data_styled(&data, 1, 3, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 2);
     assert!(view.volume().is_some());
     assert!(has_draw(&view, SeriesKind::Volume));
 
     // Pane -> Overlay collapses the pane and draws in the main pane.
-    let overlay = ChartStyle {
-        volume: VolumeMode::Overlay,
-        ..pane_style
-    };
-    view.set_data_styled(&data, 1, 4, overlay)?;
+    data.series[0].presentation.volume = VolumeMode::Overlay;
+    view.set_data_styled(&data, 1, 4, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 1);
     let main = view.chart.main_pane();
@@ -205,7 +200,8 @@ fn volume_mode_off_drops_the_pane_and_restores() -> TestResult {
     assert!(has_draw(&view, SeriesKind::Volume));
 
     // Overlay -> Off keeps the series hidden in place; showing restores it.
-    view.set_data_styled(&data, 1, 5, off)?;
+    data.series[0].presentation.volume = VolumeMode::Off;
+    view.set_data_styled(&data, 1, 5, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert!(!has_draw(&view, SeriesKind::Volume));
     let volume = view.volume().ok_or("volume removed from overlay off")?;
@@ -214,7 +210,8 @@ fn volume_mode_off_drops_the_pane_and_restores() -> TestResult {
             .series_options(volume)
             .is_some_and(|opts| !opts.visible)
     );
-    view.set_data_styled(&data, 1, 6, overlay)?;
+    data.series[0].presentation.volume = VolumeMode::Overlay;
+    view.set_data_styled(&data, 1, 6, style)?;
     view.build_frame(0.0, &MonoMeasurer);
     assert!(has_draw(&view, SeriesKind::Volume), "volume did not return");
     Ok(())
@@ -232,15 +229,11 @@ fn volume_pane_is_not_created_without_volume_data() -> TestResult {
     };
     let mut named = NamedSeries::new("ohlc", Series::with_ohlc(no_volume));
     named.presentation.mark = vvv_core::MarkKind::Candles;
+    named.presentation.volume = VolumeMode::Pane;
     let data = Dataset::new("test", vec![named]);
     let mut view = ChartView::new()?;
     view.resize(320, 200, 1.0);
-    let pane_style = ChartStyle {
-        volume: VolumeMode::Pane,
-        volume_size: 0.25,
-        ..ChartStyle::default()
-    };
-    view.set_data_styled(&data, 1, 1, pane_style)?;
+    view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 1);
     assert!(view.volume().is_none());
@@ -629,6 +622,145 @@ fn presentation_log_switches_the_price_scale_mode() -> TestResult {
     data.series[0].presentation.log = false;
     view.set_data_styled(&data, 1, 3, ChartStyle::default())?;
     assert_eq!(mode(&mut view), Some(PriceScaleMode::Normal));
+    Ok(())
+}
+
+#[test]
+fn overlay_height_and_pane_height_are_independent() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let style = ChartStyle {
+        overlay_height: 0.6,
+        ..ChartStyle::default()
+    };
+    let panes = [(
+        VOLUME_PANE,
+        PaneStyle {
+            height: 0.3,
+            ..PaneStyle::default()
+        },
+    )];
+    view.set_data_styled_with_panes(&data, 1, 1, style, &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let main = view.chart.main_pane();
+    let pane = view.volume_pane.ok_or("no volume pane")?;
+    let main_layout = view.chart.pane_layout(main).ok_or("no main layout")?;
+    let pane_layout = view.chart.pane_layout(pane).ok_or("no pane layout")?;
+    let share = pane_layout.plot.h / (main_layout.plot.h + pane_layout.plot.h);
+    assert!((share - 0.3).abs() < 0.02, "pane share {share}");
+
+    data.series[0].presentation.volume = VolumeMode::Overlay;
+    view.set_data_styled_with_panes(&data, 1, 2, style, &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let scale = view.chart.volume_scale(main).ok_or("no volume scale")?;
+    let (top, bottom) = scale.margins();
+    assert!((top - 0.4).abs() < 1e-6 && bottom.abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
+fn secondary_pane_chrome_reaches_the_engine() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let pane_style = PaneStyle {
+        right: AxisStyle {
+            visible: Some(false),
+            line_visible: Some(false),
+            grid: Some(false),
+        },
+        height: 0.25,
+    };
+    let panes = [(VOLUME_PANE, pane_style)];
+    view.set_data_styled_with_panes(&data, 1, 1, ChartStyle::default(), &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let main = view.chart.main_pane();
+    let pane = view.volume_pane.ok_or("no volume pane")?;
+    assert_eq!(
+        view.chart.pane_appearance(pane),
+        Some(PaneAppearance {
+            price_axis: Some(false),
+            price_axis_line: Some(false),
+            grid_horizontal: Some(false),
+            grid_vertical: None,
+        })
+    );
+    let main_plot = view.chart.pane_layout(main).ok_or("main")?.plot;
+    let pane_plot = view.chart.pane_layout(pane).ok_or("pane")?.plot;
+    let grid = crate::theme::GRUVBOX_DARK.chart_theme().grid;
+    let horizontal_grid = |top: f32, bottom: f32| {
+        view.frame()
+            .pools
+            .lines
+            .iter()
+            .filter(|line| {
+                line.stroke.color == grid
+                    && (line.from.y - line.to.y).abs() < 0.01
+                    && line.from.y > top
+                    && line.from.y < bottom
+            })
+            .count()
+    };
+    assert!(horizontal_grid(main_plot.y, main_plot.bottom()) > 0);
+    assert_eq!(horizontal_grid(pane_plot.y, pane_plot.bottom()), 0);
+    Ok(())
+}
+
+#[test]
+fn vendor_drag_keeps_panes_at_minimum_height() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let panes = [(
+        VOLUME_PANE,
+        PaneStyle {
+            height: 0.25,
+            ..PaneStyle::default()
+        },
+    )];
+    view.set_data_styled_with_panes(&data, 1, 1, ChartStyle::default(), &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let main = view.chart.main_pane();
+    let pane = view.volume_pane.ok_or("no volume pane")?;
+    let separator_y = view.chart.pane_layout(pane).ok_or("pane")?.plot.y - 0.5;
+    let mods = Modifiers::default();
+    view.handle_input(InputEvent::PointerDown {
+        id: 0,
+        kind: PointerKind::Mouse,
+        pos: PointCss {
+            x: 100.0,
+            y: separator_y,
+        },
+        button: Button::Left,
+        mods,
+        time_ms: 0.0,
+    });
+    view.handle_input(InputEvent::PointerMove {
+        id: 0,
+        kind: PointerKind::Mouse,
+        pos: PointCss { x: 100.0, y: 0.0 },
+        mods,
+        time_ms: 16.0,
+    });
+    view.handle_input(InputEvent::PointerUp {
+        id: 0,
+        kind: PointerKind::Mouse,
+        pos: PointCss { x: 100.0, y: 0.0 },
+        button: Button::Left,
+        mods,
+        time_ms: 32.0,
+    });
+    view.build_frame(0.0, &MonoMeasurer);
+    let main_h = view.chart.pane_layout(main).ok_or("main")?.plot.h;
+    let pane_h = view.chart.pane_layout(pane).ok_or("pane")?.plot.h;
+    assert!(
+        main_h >= 24.0 && pane_h >= 24.0,
+        "drag below vendor minimum: main {main_h}, volume {pane_h}"
+    );
     Ok(())
 }
 

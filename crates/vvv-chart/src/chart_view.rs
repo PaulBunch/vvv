@@ -9,15 +9,19 @@
 //! first-party [`LayerPlugin`](ferrochart_core::plugin::LayerPlugin) drawn in
 //! logical coordinates, so pan, zoom and prepends need no layer rebuild.
 
+use std::collections::BTreeMap;
+
 use ferrochart_core::chart::{ChartDataView, ChartOptions};
 use ferrochart_core::data::{LayerPluginId, PaneId, SeriesId, ValueColumns};
 use ferrochart_core::frame::{Frame, Invalidation, SeriesKind};
-use ferrochart_core::geom::SizeCss;
+use ferrochart_core::geom::{PointCss, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
-use vvv_core::{ViewState, VolumeMode};
+use vvv_core::{
+    PRIMARY_PANE, PaneId as CorePaneId, PaneViewState, VOLUME_PANE, ViewState, VolumeMode,
+};
 
 mod annotations;
 mod data;
@@ -32,9 +36,9 @@ pub struct ChartView {
     candle: SeriesId,
     volume: Option<SeriesId>,
     volume_pane: Option<PaneId>,
-    /// Applied volume mode and height fraction; a manual separator drag is
-    /// kept while this pair does not change.
-    volume_config: Option<(VolumeMode, f32)>,
+    /// Applied volume mode, overlay height and pane height; a manual
+    /// separator drag is kept while this triple does not change.
+    volume_config: Option<(VolumeMode, f32, f32)>,
     has_volume: bool,
     /// Close projection of the bars, for the non-candle marks.
     close_columns: Option<ValueColumns>,
@@ -51,6 +55,12 @@ pub struct ChartView {
     applied_revision: Option<u64>,
     /// Core view matching the last applied or read-back live view.
     synced_view: Option<ViewState>,
+    /// Core right-scale state of auxiliary panes matching the engine.
+    synced_panes: BTreeMap<CorePaneId, PaneViewState>,
+    /// Core viewport revision already applied to each auxiliary pane.
+    applied_pane_revisions: BTreeMap<CorePaneId, u64>,
+    /// Last pixel ratio used for layout hit tests.
+    dpr: f32,
     /// The annotation overlay layers, one per pane, rebuilt on a revision or
     /// pane-set change.
     annotations_layers: Vec<LayerPluginId>,
@@ -88,6 +98,9 @@ impl ChartView {
             presentation_revision: None,
             applied_revision: None,
             synced_view: None,
+            synced_panes: BTreeMap::new(),
+            applied_pane_revisions: BTreeMap::new(),
+            dpr: 1.0,
             annotations_layers: Vec::new(),
             annotations_revision: None,
         })
@@ -102,6 +115,7 @@ impl ChartView {
     /// Sets the size in CSS pixels from the physical size and pixel ratio.
     pub fn resize(&mut self, width_px: u32, height_px: u32, dpr: f32) {
         let dpr = dpr.max(f32::EPSILON);
+        self.dpr = dpr;
         self.chart.resize(
             SizeCss {
                 w: width_px as f32 / dpr,
@@ -135,6 +149,24 @@ impl ChartView {
         self.chart
             .price_scale(pane, ScaleSide::Right)
             .is_none_or(|scale| scale.auto_scale())
+    }
+
+    /// Logical pane under a CSS point, using the last built layout.
+    #[must_use]
+    pub fn pane_at(&self, pos: PointCss) -> Option<CorePaneId> {
+        let y = pos.y * self.dpr;
+        if let Some(pane) = self.volume_pane
+            && let Some(layout) = self.chart.pane_layout(pane)
+            && y >= layout.plot.y
+            && y <= layout.plot.bottom()
+        {
+            return Some(VOLUME_PANE);
+        }
+        let main = self.chart.main_pane();
+        self.chart
+            .pane_layout(main)
+            .filter(|layout| y >= layout.plot.y && y <= layout.plot.bottom())
+            .map(|_| PRIMARY_PANE)
     }
 
     /// Forward a host event to the chart.

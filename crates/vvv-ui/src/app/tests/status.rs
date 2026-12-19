@@ -40,6 +40,18 @@ fn focus_coordinates_are_compact_colon_tokens() {
         .is_ok()
     );
     assert_eq!(focus_coordinates(&ohlc), "v:1");
+    assert!(ohlc.execute("series-style volume=pane").is_ok());
+    assert_eq!(
+        focus_coordinates(&ohlc),
+        "v:1 p:1",
+        "multiple panes expose the focused pane"
+    );
+    let view = ohlc.focus_path().view.expect("view");
+    assert!(
+        ohlc.set_view_active_pane(view, Some(vvv_core::VOLUME_PANE))
+            .is_ok()
+    );
+    assert_eq!(focus_coordinates(&ohlc), "v:1 p:2");
 }
 
 #[test]

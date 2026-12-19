@@ -21,7 +21,9 @@ mod state;
 mod sync;
 
 pub use annotation::{Anchor, Annotation};
-pub use axis::{AxisKind, AxisView, KeyKind, ViewAxis, ViewMode, ViewState, Viewport};
+pub use axis::{
+    AxisKind, AxisView, KeyKind, PaneViewState, ViewAxis, ViewMode, ViewState, Viewport,
+};
 pub use command::{
     Availability, Command, CommandError, CommandOutput, CommandSpec, DatasetListEntry,
     DatasetListReport, Effects, HelpReport, OptionSpec, Payload, PositionalSpec, SelectorSpec,
@@ -33,8 +35,8 @@ pub use focus::{
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{
-    AxisStyle, ChartStyle, Color, LineStyle, MarkKind, Presentation, SERIES_PALETTE, VolumeMode,
-    YAxis,
+    AxisStyle, ChartStyle, Color, DEFAULT_OVERLAY_HEIGHT, DEFAULT_PANE_HEIGHT, LineStyle, MarkKind,
+    PaneStyle, Presentation, SERIES_PALETTE, VolumeMode, YAxis,
 };
 pub use series::{Dataset, NamedSeries, Point, Series};
 pub use state::{

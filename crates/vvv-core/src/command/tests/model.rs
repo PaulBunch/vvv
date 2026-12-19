@@ -69,8 +69,8 @@ fn targeted_commands_require_a_focused_view_when_no_selector_is_given() {
         "hline 1",
         "zone 1 2",
         "clear-annotations",
-        "chart grid=false",
-        "chart mark=line",
+        "view-style grid=false",
+        "series-style mark=line",
     ] {
         let error = state.execute(line).expect_err(line);
         assert!(
@@ -178,7 +178,7 @@ fn chart_targets_view_series_ids_and_dataset() -> TestResult {
     let two = state.create_view();
     assert_eq!(state.focus_path().view, Some(two));
 
-    state.execute("chart view=1 series=2 mark=bars")?;
+    state.execute("series-style view=1 series=2 mark=bars")?;
     assert_eq!(
         state.view_series_for(one)[1].presentation.mark,
         MarkKind::Bars
@@ -189,33 +189,30 @@ fn chart_targets_view_series_ids_and_dataset() -> TestResult {
     );
     assert_eq!(state.focus_path().view, Some(two));
 
-    state.execute("chart view=1 series=a line-style=dashed")?;
+    state.execute("series-style view=1 series=a line-style=dashed")?;
     assert_eq!(
         state.view_series_for(one)[0].presentation.line_style,
         LineStyle::Dashed
     );
 
-    state.execute("chart view=1 dataset=1 series=b visible=false")?;
+    state.execute("series-style view=1 series=b visible=false")?;
     assert!(!state.view_series_for(one)[1].presentation.visible);
 
-    state.execute("chart view=1 grid=false")?;
+    state.execute("view-style view=1 grid=false")?;
     assert_eq!(state.view_chart_style_for(one).x.grid, Some(false));
     assert_eq!(state.chart_style().x.grid, None);
     assert_eq!(state.focus_path().view, Some(two));
 
     let error = state
-        .execute("chart view=1 dataset=9 series=b mark=bars")
-        .expect_err("dataset not in view");
-    assert!(
-        error.to_string().contains("not used by the target view"),
-        "{error}"
-    );
+        .execute("series-style view=1 dataset=1 series=b mark=bars")
+        .expect_err("dataset not supported");
+    assert!(error.to_string().contains("not supported"), "{error}");
     let error = state
-        .execute("chart view=1 series=9 mark=bars")
+        .execute("series-style view=1 series=9 mark=bars")
         .expect_err("out of range series id");
     assert!(error.to_string().contains("out of range"), "{error}");
     let error = state
-        .execute("chart view=1 series=nope mark=bars")
+        .execute("series-style view=1 series=nope mark=bars")
         .expect_err("unknown series");
     assert!(error.to_string().contains("unknown series"), "{error}");
 
@@ -231,10 +228,10 @@ fn chart_rejects_ambiguous_series_name_without_id_or_dataset() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("open {path} x=1 y=2,3"))?;
     let error = state
-        .execute("chart series=dup mark=bars")
+        .execute("series-style series=dup mark=bars")
         .expect_err("duplicate names must be ambiguous");
     assert!(error.to_string().contains("ambiguous series"), "{error}");
-    state.execute("chart series=2 mark=bars")?;
+    state.execute("series-style series=2 mark=bars")?;
     assert_eq!(state.view_series()[1].presentation.mark, MarkKind::Bars);
     let _ = std::fs::remove_file(&dataset);
     Ok(())
@@ -444,7 +441,7 @@ fn fit_and_pin_reject_unknown_and_extra_arguments() -> TestResult {
         "hline",
         "zone 1 2 3",
         "clear-annotations extra",
-        "chart extra grid=false",
+        "view-style extra grid=false",
         "table numbers extra",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
@@ -474,7 +471,8 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "hline",
             "zone",
             "clear-annotations",
-            "chart",
+            "view-style",
+            "series-style",
             "series-add",
             "series-remove",
             "series-list",
@@ -549,7 +547,8 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "hline",
         "zone",
         "clear-annotations",
-        "chart",
+        "view-style",
+        "series-style",
         "series-add",
         "series-remove",
         "series-list",
@@ -583,11 +582,24 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
             .map(|selector| selector.key),
         Some("dataset")
     );
-    let chart = find("chart").ok_or("chart")?;
-    for key in ["axes", "series", "dataset", "view", "pane"] {
+    let view_style = find("view-style").ok_or("view-style")?;
+    for key in ["axes", "view", "pane"] {
         assert!(
-            chart.selectors.iter().any(|selector| selector.key == key),
-            "chart missing selector {key}"
+            view_style
+                .selectors
+                .iter()
+                .any(|selector| selector.key == key),
+            "view-style missing selector {key}"
+        );
+    }
+    let series_style = find("series-style").ok_or("series-style")?;
+    for key in ["series", "view", "pane"] {
+        assert!(
+            series_style
+                .selectors
+                .iter()
+                .any(|selector| selector.key == key),
+            "series-style missing selector {key}"
         );
     }
     assert_eq!(

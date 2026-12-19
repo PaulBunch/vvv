@@ -3,7 +3,7 @@
 
 //! Viewport navigation commands and logical X-coordinate helpers.
 
-use crate::focus::ViewId;
+use crate::focus::{PRIMARY_PANE, PaneId, ViewId};
 use crate::{Anchor, AxisView, CoreState, KeyKind, ViewAxis, ViewMode, Viewport, YAxis};
 
 use super::options::{
@@ -26,6 +26,99 @@ impl CoreState {
             .is_some_and(|content| content.data.has_bars())
     }
 
+    /// Resolves an explicit `pane=` option for the target view.
+    ///
+    /// Returns `None` when the command omitted `pane=` (the primary pane is
+    /// implied); generic/table/unknown panes are errors.
+    pub(super) fn target_pane(
+        &self,
+        command: &Command,
+        view: ViewId,
+    ) -> Result<Option<PaneId>, CommandError> {
+        let Some(raw) = command.options.get("pane") else {
+            return Ok(None);
+        };
+        let pane = PaneId::parse(raw)
+            .map_err(|error| CommandError::execution(format!("{}: {error}", command.name)))?;
+        if !self.view_is_ohlc(view) {
+            return Err(CommandError::execution(format!(
+                "{}: pane= is only available on OHLC views",
+                command.name
+            )));
+        }
+        if !self.view_panes(view).contains(&pane) {
+            return Err(CommandError::execution(format!(
+                "{}: pane {pane} is not available on the target view",
+                command.name
+            )));
+        }
+        Ok(Some(pane))
+    }
+
+    fn pane_axis_view(&self, view: ViewId, pane: Option<PaneId>, axis: ViewAxis) -> AxisView {
+        let Some(content) = self.content(view) else {
+            return AxisView::auto();
+        };
+        match (pane, axis) {
+            (Some(pane), ViewAxis::Right) if pane != PRIMARY_PANE => content
+                .pane_views
+                .get(&pane)
+                .map_or_else(AxisView::auto, |state| state.right),
+            _ => content.view.axis(axis),
+        }
+    }
+
+    fn set_pane_axis_view(
+        &mut self,
+        view: ViewId,
+        pane: Option<PaneId>,
+        axis: ViewAxis,
+        value: AxisView,
+    ) {
+        let Some(content) = self.content_mut(view) else {
+            return;
+        };
+        match (pane, axis) {
+            (Some(pane), ViewAxis::Right) if pane != PRIMARY_PANE => {
+                content.pane_views.entry(pane).or_default().right = value;
+            }
+            _ => *content.view.axis_mut(axis) = value,
+        }
+    }
+
+    fn pane_axis_bounds(
+        &self,
+        view: ViewId,
+        pane: Option<PaneId>,
+        axis: ViewAxis,
+    ) -> Option<(f64, f64)> {
+        let content = self.content(view)?;
+        match (pane, axis) {
+            (Some(pane), ViewAxis::Right) if pane != PRIMARY_PANE => {
+                let mut bounds: Option<(f64, f64)> = None;
+                for named in &content.data.series {
+                    let Some(volume) = named.series.bars().and_then(|bars| bars.volume.as_ref())
+                    else {
+                        continue;
+                    };
+                    for &value in volume {
+                        if !value.is_finite() {
+                            continue;
+                        }
+                        bounds = Some(match bounds {
+                            Some((min, max)) => (min.min(value), max.max(value)),
+                            None => (value, value),
+                        });
+                    }
+                }
+                bounds
+            }
+            (_, ViewAxis::X) => content.data.display_x_bounds(),
+            (_, ViewAxis::Left) => content.data.display_y_bounds(YAxis::Left),
+            (_, ViewAxis::Right) => content.data.display_y_bounds(YAxis::Right),
+        }
+    }
+
     /// Horizontal domain-key type of the target view.
     pub(super) fn domain_key_for(&self, view: ViewId) -> Option<KeyKind> {
         self.content(view)
@@ -37,9 +130,10 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis", "view"])?;
+        ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
         let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
         if command.positional.len() > 2 {
             return Err(CommandError::execution(format!(
@@ -65,9 +159,7 @@ impl CoreState {
                 "range: <min> must be less than <max>",
             ));
         }
-        if let Some(content) = self.content_mut(view) {
-            *content.view.axis_mut(axis) = AxisView::manual(min, max);
-        }
+        self.set_pane_axis_view(view, pane, axis, AxisView::manual(min, max));
         self.touch_viewport();
         let range = if axis == ViewAxis::X {
             format!(
@@ -91,9 +183,10 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis", "view"])?;
+        ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 1)?;
         let factor = number_arg(command, 0, "<factor>")?;
         if factor <= 0.0 {
@@ -102,15 +195,11 @@ impl CoreState {
             ));
         }
         let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
-        let current = self
-            .content(view)
-            .map_or_else(AxisView::auto, |content| content.view.axis(axis));
+        let current = self.pane_axis_view(view, pane, axis);
         let center = (current.min + current.max) / 2.0;
         let half_span = (current.max - current.min) / factor / 2.0;
         let (min, max) = (center - half_span, center + half_span);
-        if let Some(content) = self.content_mut(view) {
-            *content.view.axis_mut(axis) = AxisView::manual(min, max);
-        }
+        self.set_pane_axis_view(view, pane, axis, AxisView::manual(min, max));
         self.touch_viewport();
         let range = if axis == ViewAxis::X {
             format!(
@@ -131,9 +220,10 @@ impl CoreState {
     }
 
     pub(super) fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis", "view"])?;
+        ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 2)?;
         let dx_raw = required_arg(command, 0, "<dx>")?;
         let dx = self.parse_x_delta_on(view, "pan", dx_raw, "<dx>")?;
@@ -159,21 +249,29 @@ impl CoreState {
             (None, None) => None,
             (Some(ViewAxis::Left | ViewAxis::Right), None) => None,
         };
-        if let Some(content) = self.content_mut(view) {
-            if dx != 0.0 {
-                let x = content.view.x;
-                content.view.x = AxisView::manual(x.min + dx, x.max + dx);
-            }
-            if let (Some(dy), Some(target)) = (dy, target)
-                && dy != 0.0
-            {
-                let axis = match target {
-                    YAxis::Left => ViewAxis::Left,
-                    YAxis::Right => ViewAxis::Right,
-                };
-                let current = content.view.axis(axis);
-                *content.view.axis_mut(axis) = AxisView::manual(current.min + dy, current.max + dy);
-            }
+        if dx != 0.0 {
+            let current = self.pane_axis_view(view, None, ViewAxis::X);
+            self.set_pane_axis_view(
+                view,
+                None,
+                ViewAxis::X,
+                AxisView::manual(current.min + dx, current.max + dx),
+            );
+        }
+        if let (Some(dy), Some(target)) = (dy, target)
+            && dy != 0.0
+        {
+            let axis = match target {
+                YAxis::Left => ViewAxis::Left,
+                YAxis::Right => ViewAxis::Right,
+            };
+            let current = self.pane_axis_view(view, pane, axis);
+            self.set_pane_axis_view(
+                view,
+                pane,
+                axis,
+                AxisView::manual(current.min + dy, current.max + dy),
+            );
         }
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
@@ -190,9 +288,10 @@ impl CoreState {
     }
 
     pub(super) fn command_fit(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axes", "view"])?;
+        ensure_options(command, &["axes", "view", "pane"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "fit: unexpected argument(s) `{}`; options are key=value",
@@ -204,28 +303,19 @@ impl CoreState {
             None => parse_axes_list("fit", "all", on_ohlc)?,
         };
 
-        let display = self.content(view).map(|content| {
-            (
-                content.data.display_x_bounds(),
-                content.data.display_y_bounds(YAxis::Left),
-                content.data.display_y_bounds(YAxis::Right),
-            )
-        });
-        if let Some(content) = self.content_mut(view) {
-            for axis in &axes {
-                let range = match (axis, &display) {
-                    (_, None) => None,
-                    (ViewAxis::X, Some((x, _, _))) => *x,
-                    (ViewAxis::Left, Some((_, left, _))) => *left,
-                    (ViewAxis::Right, Some((_, _, right))) => *right,
-                };
-                let (min, max) = range.map_or((0.0, 1.0), fit_range);
-                *content.view.axis_mut(*axis) = AxisView {
+        for axis in &axes {
+            let range = self.pane_axis_bounds(view, pane, *axis);
+            let (min, max) = range.map_or((0.0, 1.0), fit_range);
+            self.set_pane_axis_view(
+                view,
+                pane,
+                *axis,
+                AxisView {
                     mode: ViewMode::Auto,
                     min,
                     max,
-                };
-            }
+                },
+            );
         }
         self.touch_viewport();
         let names: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
@@ -239,21 +329,23 @@ impl CoreState {
     }
 
     pub(super) fn command_pin(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["axis", "view"])?;
+        ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 0)?;
         let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
-        let current = self
-            .content(view)
-            .map_or_else(AxisView::auto, |content| content.view.axis(axis));
-        if let Some(content) = self.content_mut(view) {
-            *content.view.axis_mut(axis) = AxisView {
+        let current = self.pane_axis_view(view, pane, axis);
+        self.set_pane_axis_view(
+            view,
+            pane,
+            axis,
+            AxisView {
                 mode: ViewMode::Manual,
                 min: current.min,
                 max: current.max,
-            };
-        }
+            },
+        );
         self.touch_viewport();
         Ok(CommandOutput::with_effects(
             format!("pinned {axis} [{}, {}]", current.min, current.max),

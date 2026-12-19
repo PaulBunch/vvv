@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 use eframe::egui;
 use eframe::egui_wgpu;
 
-use ferrochart_core::interaction::{CursorIcon, InputEvent};
+use ferrochart_core::interaction::{Button, CursorIcon, InputEvent};
 
 use vvv_chart::Backend;
 use vvv_chart::theme::GRUVBOX_DARK;
-use vvv_core::{CoreState, SplitSide, ViewId};
+use vvv_core::{CoreState, PaneId, SplitSide, ViewId};
 
 use crate::theme;
 
@@ -315,12 +315,19 @@ impl VvvApp {
                 continue;
             };
             let style = self.core.view_chart_style_for(*view);
+            let pane_styles: Vec<_> = self
+                .core
+                .view_pane_styles_for(*view)
+                .iter()
+                .map(|(&pane, &style)| (pane, style))
+                .collect();
             let prepared = if data.has_bars() {
-                surface.renderer.prepare_chart(
+                surface.renderer.prepare_chart_with_panes(
                     data,
                     data_generation,
                     presentation_revision,
                     style,
+                    &pane_styles,
                     width,
                     height,
                     pixels_per_point,
@@ -351,12 +358,22 @@ impl VvvApp {
                 continue;
             }
             let view_state = self.core.view_view_state_for(*view);
+            let pane_views: Vec<_> = self
+                .core
+                .view_panes(*view)
+                .into_iter()
+                .map(|pane| (pane, self.core.view_pane_view_state_for(*view, pane)))
+                .collect();
             let annotations = self.core.view_annotations_for(*view);
             let applied = if let Some(surface) = self.surfaces.get_mut(view) {
                 surface
                     .renderer
                     .apply_core_view_state(view_state, viewport_revision)
                     .is_ok()
+                    && surface
+                        .renderer
+                        .apply_core_pane_view_state(&pane_views, viewport_revision)
+                        .is_ok()
                     && surface
                         .renderer
                         .apply_annotations(annotations, annotations_generation, data_generation)
@@ -373,6 +390,8 @@ impl VvvApp {
         }
 
         let mut live_states = Vec::new();
+        let mut live_panes = Vec::new();
+        let mut pane_clicks: Vec<(ViewId, PaneId)> = Vec::new();
         for (view, _) in rects {
             let Some(view_events) = events.remove(view) else {
                 continue;
@@ -387,6 +406,15 @@ impl VvvApp {
                 continue;
             };
             for event in view_events {
+                if let InputEvent::PointerDown {
+                    pos,
+                    button: Button::Left,
+                    ..
+                } = &event
+                    && let Some(pane) = surface.renderer.chart_pane_at(*pos)
+                {
+                    pane_clicks.push((*view, pane));
+                }
                 let is_pointer = matches!(
                     &event,
                     InputEvent::PointerMove { .. }
@@ -404,8 +432,21 @@ impl VvvApp {
             if let Some(live) = surface.renderer.take_engine_view_state() {
                 live_states.push((*view, live));
             }
+            for (pane, state) in surface.renderer.take_engine_pane_view_states() {
+                live_panes.push((*view, pane, state));
+            }
         }
 
+        for (view, pane, state) in live_panes {
+            self.core
+                .record_engine_pane_view_state_for(view, pane, state);
+            ctx.request_repaint();
+        }
+        for (view, pane) in pane_clicks {
+            if self.core.set_view_active_pane(view, Some(pane)).is_ok() {
+                ctx.request_repaint();
+            }
+        }
         let revision_before = self.core.viewport_revision();
         for (view, live) in live_states {
             self.core.record_engine_view_state_for(view, live);
@@ -418,11 +459,21 @@ impl VvvApp {
                     continue;
                 }
                 let view_state = self.core.view_view_state_for(*view);
+                let pane_views: Vec<_> = self
+                    .core
+                    .view_panes(*view)
+                    .into_iter()
+                    .map(|pane| (pane, self.core.view_pane_view_state_for(*view, pane)))
+                    .collect();
                 let applied = if let Some(surface) = self.surfaces.get_mut(view) {
                     surface
                         .renderer
                         .apply_core_view_state(view_state, revision)
                         .is_ok()
+                        && surface
+                            .renderer
+                            .apply_core_pane_view_state(&pane_views, revision)
+                            .is_ok()
                 } else {
                     false
                 };
@@ -439,6 +490,7 @@ impl VvvApp {
         }
 
         let mut post_live = Vec::new();
+        let mut post_live_panes = Vec::new();
         for (view, _) in rects {
             if !dirty.contains_key(view) {
                 continue;
@@ -494,8 +546,16 @@ impl VvvApp {
             if let Some(live) = surface.renderer.take_engine_view_state() {
                 post_live.push((*view, live));
             }
+            for (pane, state) in surface.renderer.take_engine_pane_view_states() {
+                post_live_panes.push((*view, pane, state));
+            }
         }
 
+        for (view, pane, state) in post_live_panes {
+            self.core
+                .record_engine_pane_view_state_for(view, pane, state);
+            ctx.request_repaint();
+        }
         let revision_before = self.core.viewport_revision();
         for (view, live) in post_live {
             self.core.record_engine_view_state_for(view, live);

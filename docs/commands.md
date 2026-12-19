@@ -46,7 +46,7 @@ Complete lexical and addressing rules: [commands-model.ru.md](commands-model.ru.
 | Selector   | Arity           | Meaning |
 | :--------- | :-------------- | :------ |
 | `view=`    | one numeric id  | Target an existing view by stable session-scoped `View id`; omit for focused view. Never moves focus; unknown/malformed id is an error. Global commands reject it. |
-| `pane=`    | one numeric id  | Chart pane inside an OHLC view (`1` primary; `2` volume pane when an OHLC series sets `volume=pane` and real volume data exists). Current 2.12 code accepts it only in `chart`; planned `view-style`/`series-style` where applicable. |
+| `pane=`    | one numeric id  | Chart pane inside an OHLC view (`1` primary; `2` volume pane when an OHLC series sets `volume=pane` and real volume data exists). Accepted by `range`/`zoom`/`pan`/`fit`/`pin` (the selected pane's right scale; X is shared), `view-style` (pane chrome and height) and `series-style` (pane with view series; currently only pane 1). Generic/table views reject it. |
 | `axis=`    | exactly one id  | One concrete side (`bottom`, `top`, `left`, `right`) or a group (`x`, `y`, `all`) resolving to exactly one existing axis; comma list rejected. |
 | `axes=`    | comma list      | One or more sides/groups; duplicates collapse to first occurrence; mutually exclusive with `axis=`. |
 | `series=`  | comma list      | References to series present on the target view: view-scoped `Series id` (whole number) or exact display name; requires a graphical view. |
@@ -126,13 +126,13 @@ open data/day2.csv x=time y=close place=replace view=2
 
 ### 3.2 Viewport & Navigation
 
-| Command | Alias | Syntax                                      | Description |
-| :------ | :---- | :------------------------------------------ | :---------- |
-| `range` | `r`   | `range <min> <max> [axis=<id>] [view=<id>]` | Set a manual visible range on one axis. |
-| `zoom`  | `z`   | `zoom <factor> [axis=<id>] [view=<id>]`     | Zoom one axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
-| `pan`   | `p`   | `pan <dx> [dy] [axis=<id>] [view=<id>]`     | Shift the viewport by logical delta `dx` and optional `dy`. |
-| `fit`   | —     | `fit [axes=<list>] [view=<id>]`             | Fit the selected axes to the drawn series and return them to automatic mode. |
-| `pin`   | —     | `pin [axis=<id>] [view=<id>]`               | Freeze the current visible axis range as manual without refitting. |
+| Command | Alias | Syntax                                                  | Description |
+| :------ | :---- | :------------------------------------------------------ | :---------- |
+| `range` | `r`   | `range <min> <max> [axis=<id>] [pane=<id>] [view=<id>]` | Set a manual visible range on one axis. |
+| `zoom`  | `z`   | `zoom <factor> [axis=<id>] [pane=<id>] [view=<id>]`     | Zoom one axis around its center (`> 1.0` zooms in, `< 1.0` zooms out). |
+| `pan`   | `p`   | `pan <dx> [dy] [axis=<id>] [pane=<id>] [view=<id>]`     | Shift the viewport by logical delta `dx` and optional `dy`. |
+| `fit`   | —     | `fit [axes=<list>] [pane=<id>] [view=<id>]`             | Fit the selected axes to the drawn series and return them to automatic mode. |
+| `pin`   | —     | `pin [axis=<id>] [pane=<id>] [view=<id>]`               | Freeze the current visible axis range as manual without refitting. |
 
 **Selectors**
 
@@ -141,14 +141,16 @@ open data/day2.csv x=time y=close place=replace view=2
 | `axis`   | `bottom`, `top`, `left`, `right`, `x`, `y`, `all` (single id or group resolving to one existing axis) | `x` for `range`/`zoom`/`pin`; `right` for `pan` Y | Single axis the value applies to. |
 | `axes`   | comma-separated sides/groups `bottom`, `top`, `left`, `right`, `x`, `y`, `all` | `all` | Axes fitted by `fit`. |
 | `view`   | one `View id` | focused view | Target view without moving focus. |
+| `pane`   | one `Pane id` (`1` primary; `2` volume pane when available) | primary pane | OHLC pane whose right value scale is targeted; X remains the shared time axis. |
 
-A command accepts only the selectors it documents (`range`/`zoom`/`pan`/`pin`: `axis`, `view`; `fit`: `axes`, `view`). On timestamp X, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`; quote values with spaces); `pan` X accepts durations of `s`/`m`/`h`/`d`/`w` segments (`30m`, `1d5h32m`, `-2h30m`), bare numbers stay Unix seconds; Y values are always numbers. Axis modes, fit/pin behavior, auto-range margins and mouse parity: model §6.
+A command accepts only the selectors it documents (`range`/`zoom`/`pan`/`pin`: `axis`, `pane`, `view`; `fit`: `axes`, `pane`, `view`). With `pane=2` on OHLC, `axis=right`/`y` (or `fit axes=right`/`y`/`all`) target the volume pane's right scale; `axis=x`/`bottom` remains the shared time axis. On timestamp X, `range` accepts ISO-8601 datetimes (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, optional `±HH:MM`; quote values with spaces); `pan` X accepts durations of `s`/`m`/`h`/`d`/`w` segments (`30m`, `1d5h32m`, `-2h30m`), bare numbers stay Unix seconds; Y values are always numbers. Axis modes, fit/pin behavior, auto-range margins and mouse parity: model §6.
 
 ```text
 range 2024-01-02 2024-01-03 axis=bottom
 pan 1d5h32m
 fit axes=x,right
 pin axis=right
+range 0 2000000 axis=right pane=2
 ```
 
 ### 3.3 Logical Annotations
@@ -169,7 +171,7 @@ pin axis=right
 | `view`    | selector | one `View id` | focused view | Target view; never moves focus. |
 | `confirm` | option (`clear-annotations`) | `true` | — | Explicit opt-in for the destructive clear; follows the shared `confirm=true` policy (model §1.3). |
 
-Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
+Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. On OHLC `vline`/`zone` draw in every pane, their labels sit above the time axis under the bottom-most pane, and `hline` with its label stays in the primary pane. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
 
 ```text
 vline 42 label=Breakout
@@ -182,36 +184,38 @@ clear-annotations view=2 confirm=true
 
 | Command         | Alias | Syntax | Description |
 | :-------------- | :---- | :----- | :---------- |
-| `view-style`    | —     | `view-style [axes=<list>] [view=<id>] [pane=<id>] [key=value ...]` | *planned* — Set view chrome: axes, axis lines, grid, overlay height. Replaces the view half of `chart`; no alias. |
-| `series-style`  | —     | `series-style [view=<id>] [series=<list>] [pane=<id>] [key=value ...]` | *planned* — Set presentation of existing series. Replaces the series half of `chart`; no alias. |
-| `chart`         | `c`   | `chart [axes=<list>] [series=<list>] [dataset=<ref>] [pane=<id>] [view=<id>] [key=value ...]` | *interim* — Combined chart/series presentation in current code; replaced by `view-style` + `series-style`. |
+| `view-style`    | —     | `view-style [axes=<list>] [pane=<id>] [view=<id>] [key=value ...]` | Set view chrome: axes, axis lines, grid, overlay height and auxiliary pane chrome/height. Has no alias. |
+| `series-style`  | —     | `series-style [view=<id>] [series=<list>] [pane=<id>] [key=value ...]` | Set presentation of existing series, including the OHLC volume mode. Has no alias. |
 | `series-add`    | —     | `series-add [view=<id>] dataset=<id\|name> [mapping ...]` | Add series from a registered dataset without rereading the file. |
 | `series-remove` | —     | `series-remove [view=<id>] series=<list> [dataset=<ref>]` | Remove existing series from the target view. |
 | `series-list`   | —     | `series-list [view=<id>]` | List series on the target view, including hidden series. |
 
-Command responsibility boundaries and style semantics: model §10.1–§10.2. In current code `chart` accepts the union of the view and series keys below, with `volume=`/`volume-size=` as view-level keys (unlike the planned split) and `dataset=` for series selection.
+Command responsibility boundaries and style semantics: model §10.1–§10.2. The former `chart` command is removed without an alias; view chrome and series presentation are split between `view-style` and `series-style`, and `volume=` lives on the OHLC series presentation (`series-style`), while `overlay-height=` is view chrome (`view-style`).
 
-**`view-style` selectors and keys** (no positionals; requires at least one option; rejects `series=`, `dataset=` and series keys)
+**`view-style` selectors and keys** (no positionals; requires at least one applicable option; rejects `series=`, `dataset=` and series keys)
 
 | Option / selector | Values | Default | Meaning |
 | :---------------- | :----- | :------ | :------ |
-| `axes`            | `bottom`, `top`, `left`, `right`, `x`, `y`, `all`; comma-separated list (Multi-target) | `all` | Axis selector scoping `axis`, `axis-line` and `grid`; must accompany at least one of those three. |
+| `axes`            | `bottom`, `top`, `left`, `right`, `x`, `y`, `all`; comma-separated list (Multi-target) | `all` | Axis selector scoping `axis`, `axis-line` and `grid`; must accompany at least one of those three. On secondary `pane=`, only `right`, `y` or `all` are allowed. |
 | `axis`            | `true`/`false`/`auto` (+ `1`/`0`, `yes`/`no`) | `auto` | Ticks and labels on the selected axes. |
 | `axis-line`       | same | `auto` | Axis line only, independent of ticks, labels and grid. |
 | `grid`            | same | `auto` | Grid lines on the selected axes. |
-| `overlay-height`  | finite number `0.05..=0.5` (OHLC volume currently) | `0.25` | Fraction of visible height used by an auxiliary overlay/pane (currently volume). Replaces `volume-size=`; exact bounds and general pane height are refined in Group A. |
+| `overlay-height`  | finite number `0 < h < 1` (OHLC overlay only) | `0.25` | Fraction of visible height used by the auxiliary overlay in the primary pane (currently OHLC volume overlay). Replaces `volume-size=`; rejected on non-OHLC views. |
+| `height`          | finite number `0 < h < 1` | `0.25` | Fraction of visible height used by the selected auxiliary pane; requires `pane=` (e.g. `pane=2`). |
 | `view`            | one `View id` | focused view | Target view without moving focus. |
-| `pane`            | `1` (primary) or `2` (volume pane when available) | primary pane | Chart pane selector; requires at least one applicable option. |
+| `pane`            | `1` (primary) or `2` (volume pane when available) | primary pane | Chart pane selector; pane 1 edits the primary chrome, pane 2 edits the auxiliary pane's right-axis chrome and height. Requires at least one applicable option; `overlay-height` with pane 2 is rejected. |
 
-In `view-style`, `axis` is a boolean/`auto` presentation option, not an axis selector; `axes=` is its axis selector. `legend` is a reserved future `view-style` key (no values fixed yet). `view-style` is OHLC-aware for `overlay-height=` only; axis values follow model §2.3 (`top` rejected, `left` unavailable on OHLC, `y` resolves to the right axis on OHLC and is rejected by single-axis selectors on generic views). Chart style is view state and is preserved by `open` replacement.
+In `view-style`, `axis` is a boolean/`auto` presentation option, not an axis selector; `axes=` is its axis selector. `legend` is a reserved future `view-style` key (no values fixed yet). Axis values follow model §2.3 (`top` rejected, `left` unavailable on OHLC, `y` resolves to the right axis on OHLC and is rejected by single-axis selectors on generic views). On a secondary `pane=`, `grid` controls that pane's horizontal (price-axis) grid; the shared vertical time grid is view-level (`axes=x` on the primary pane). View chrome and pane styles are view state and are preserved by `open` replacement.
 
-**`series-style` selectors and keys** (no positionals; requires at least one option; rejects `axes=`, `axis=`, `axis-line=`, `grid=`, `overlay-height=` and `dataset=`; does not add or remove series)
+Vendor height bounds: the vendored pane layout accepts any finite positive stretch factor (`stretch = h/(1-h)`), so the command range is the open interval `0 < h < 1` (no arbitrary `0.05..=0.5` cap). Interactive separator drags clamp both adjacent panes to the vendor minimum `MIN_PANE_CSS = 24` CSS px; headless command validation has no pixel size and therefore validates only the fraction.
+
+**`series-style` selectors and keys** (no positionals; requires at least one series option; rejects `axes=`, `axis=`, `axis-line=`, `grid=`, `overlay-height=`, `height=` and `dataset=`; does not add or remove series)
 
 | Option / selector | Values | Default | Meaning |
 | :---------------- | :----- | :------ | :------ |
 | `view`            | one `View id` | focused view | Target view without moving focus. |
 | `series`          | `Series id` or unique view display name; comma-separated list (Multi-target) | sole series on the view | Target of the series-level keys; requires at least one series key. |
-| `pane`            | `1` (primary) or `2` (volume pane when available) | primary pane | Chart pane selector where applicable. |
+| `pane`            | `1` (primary) or `2` (volume pane when available) | primary pane | Chart pane selector where applicable; currently only pane 1 has view series, so `pane=2` is rejected. |
 | `mark`            | `line`, `area`, `scatter`, `bars`, `candles`, `ohlc-bars` (`ohlc` token synonym) | `line` (X–Y), `candles` (OHLC) | Mark kind; `candles`/`ohlc-bars` are OHLC-only. |
 | `color`           | `#rrggbb` or `#up,#down`; `color=` clears both | palette | Explicit series color(s); an empty side keeps its current color. |
 | `line-width`      | finite number `> 0` | `2.0` | Stroke width of lines/area edges; rejected on `scatter`; ignored by `bars`. |
@@ -225,7 +229,7 @@ In `view-style`, `axis` is a boolean/`auto` presentation option, not an axis sel
 | `stack`           | name; empty clears | overlay | Bars/area stack group; same name and mark kind add from 0. |
 | `visible`         | boolean | `true` | Draw the series; `false` hides without removing it from the view. |
 | `band`            | finite number `0 < band <= 1` | vendor | Bar slot fraction; unset keeps the vendor gap. |
-| `volume`          | `overlay`, `pane`, `off`; `true`/`1`/`yes` → `overlay`, `false`/`0`/`no` → `off` | `overlay` | OHLC series only: draw volume as an overlay, in its own pane (`pane` requires real volume data), or hidden; independent of `mark`. |
+| `volume`          | `overlay`, `pane`, `off`; `true`/`1`/`yes` → `overlay`, `false`/`0`/`no` → `off` | `overlay` | OHLC series only: draw volume as an overlay, in its own pane (`pane` requires real volume data), or hidden; independent of `mark` and stored per OHLC series (`Presentation`). |
 
 **Key support by mark.** `XY` = generic `Plot`; `OHLC` = market chart; `XY+OHLC` = both; `—` = not applicable/rejected on that engine; `XY*` = accepted on Plot and stored without a visual effect.
 
@@ -251,6 +255,7 @@ In `view-style`, `axis` is a boolean/`auto` presentation option, not an axis sel
 view-style axes=x grid=false axis-line=true
 view-style axes=left axis-line=true
 view-style overlay-height=0.35
+view-style pane=2 height=0.25
 series-style series=close mark=bars color=#fb4934 line-width=1.5 line-style=dashed
 series-style series=1,2 mark=bars stack=total
 series-style series=ohlc volume=pane
@@ -352,7 +357,7 @@ table search="open high"
 | :------------ | :------ |
 | `dataset`     | Dataset path of the focused view, or `<none>`. |
 | `datasets`    | Registered datasets as `id=name path` entries separated by `; `, with ` displayed` appended when the dataset feeds series in the focused view or is shown in the open table panel; `<none>` when empty. |
-| `focus`       | Compact focus coordinates (`v:<id>`, optional `p:<id>` for a non-primary pane), or `<none>`. |
+| `focus`       | Compact focus coordinates (`v:<id>`, plus `p:<id>` when an OHLC view has several panes — showing the active pane including the primary — or for a non-primary pane), or `<none>`. |
 | `axis`        | Axis kind (`continuous-numeric`, `continuous-datetime`, `discrete-indexed`, `xy`, `categorical`) of the focused view, or `<none>`. |
 | `series`      | Loaded series names in mapping order; omitted when there are none. |
 | `data`        | Exact domain bounds as `x [min, max] y [min, max]`; omitted when no data is loaded. |

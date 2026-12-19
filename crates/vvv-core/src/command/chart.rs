@@ -1,45 +1,201 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Chart-level and per-series presentation command.
+//! View chrome (`view-style`) and per-series presentation (`series-style`).
 
-use crate::focus::PRIMARY_PANE;
-use crate::{CoreState, LineStyle, MarkKind, PaneId, Presentation, VolumeMode, YAxis};
-
-use super::series::{resolve_dataset_in_view, resolve_series_in_view};
+use crate::focus::{PRIMARY_PANE, PaneId};
+use crate::{CoreState, LineStyle, MarkKind, ViewId, VolumeMode, YAxis};
 
 use super::options::{
-    ChartKey, ColorUpdate, apply_chart_axis_style, parse_axes_list, parse_band, parse_color_option,
-    parse_fill_alpha, parse_finite_number, parse_line_width, parse_marker_size, parse_option_bool,
-    parse_option_tristate, parse_volume_mode, parse_volume_size, split_strict_list,
-    tri_state_label, validate_log_conflicts,
+    ChartKey, ColorUpdate, apply_axis_style, apply_chart_axis_style, parse_axes_list, parse_band,
+    parse_color_option, parse_fill_alpha, parse_finite_number, parse_fraction_height,
+    parse_line_width, parse_marker_size, parse_option_bool, parse_option_tristate,
+    parse_volume_mode, split_strict_list, tri_state_label, validate_log_conflicts,
 };
+use super::series::resolve_series_in_view;
 use super::syntax::{Command, CommandError, CommandOutput};
 
+const VIEW_STYLE_HINT: &str =
+    "options are key=value, e.g. `view-style grid=false` or `view-style overlay-height=0.3`";
+const SERIES_STYLE_HINT: &str = "options are key=value, e.g. `series-style mark=bars` or `series-style series=close volume=pane`";
+
 impl CoreState {
-    /// Sets chart-level and per-series presentation from `key=value` options.
+    /// Sets view chrome (axes, grid, overlay height) and auxiliary pane chrome.
     ///
-    /// Every value, the target series and the resulting log axis are validated
-    /// before any state changes, so a bad command leaves the chart untouched.
-    pub(super) fn command_chart(
+    /// Every value, selector and combination is validated before any state
+    /// changes, so a bad command leaves the view untouched.
+    pub(super) fn command_view_style(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        const HINT: &str =
-            "options are key=value, e.g. `chart grid=false` or `chart series=close mark=bars`";
-        const SERIES_KEYS: &str = "mark, color, line-width, marker-size, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band";
-        const OHLC_BLOCKED_KEYS: &[&str] = &["y-axis", "stack", "band"];
         const ALLOWED: &[&str] = &[
             "axes",
             "axis",
             "axis-line",
             "grid",
-            "volume",
-            "volume-size",
+            "overlay-height",
+            "height",
+            "pane",
+            "view",
+        ];
+        if !command.positional.is_empty() {
+            return Err(CommandError::execution(format!(
+                "view-style: unexpected argument(s) `{}`; {VIEW_STYLE_HINT}",
+                command.positional.join(" ")
+            )));
+        }
+        if command.options.is_empty() {
+            return Err(CommandError::execution(format!(
+                "view-style: expected at least one option; {VIEW_STYLE_HINT}"
+            )));
+        }
+        super::options::ensure_options(command, ALLOWED)?;
+        let view = self.target_view(command)?;
+        let on_ohlc = self.view_is_ohlc(view);
+        let pane = self.target_pane(command, view)?;
+        let secondary = pane.filter(|&pane| pane != PRIMARY_PANE);
+
+        let mut axes_value: Option<String> = None;
+        let mut axis: Option<Option<bool>> = None;
+        let mut axis_line: Option<Option<bool>> = None;
+        let mut grid: Option<Option<bool>> = None;
+        let mut overlay_height: Option<f32> = None;
+        let mut height: Option<f32> = None;
+        for (key, value) in &command.options {
+            match key.as_str() {
+                "axes" => axes_value = Some(value.clone()),
+                "axis" => axis = Some(parse_option_tristate("view-style", "axis", value)?),
+                "axis-line" => {
+                    axis_line = Some(parse_option_tristate("view-style", "axis-line", value)?);
+                }
+                "grid" => grid = Some(parse_option_tristate("view-style", "grid", value)?),
+                "overlay-height" => {
+                    overlay_height = Some(parse_fraction_height(
+                        "view-style",
+                        "overlay-height",
+                        value,
+                    )?);
+                }
+                "height" => height = Some(parse_fraction_height("view-style", "height", value)?),
+                "pane" | "view" => {}
+                other => {
+                    return Err(CommandError::execution(format!(
+                        "view-style: unknown option `{other}`; {VIEW_STYLE_HINT}"
+                    )));
+                }
+            }
+        }
+
+        let has_axis_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
+        if axes_value.is_some() && !has_axis_keys {
+            return Err(CommandError::execution(
+                "view-style: axes= needs at least one option (axis, axis-line, grid)",
+            ));
+        }
+        let has_setting = has_axis_keys || overlay_height.is_some() || height.is_some();
+        if !has_setting {
+            return Err(CommandError::execution(format!(
+                "view-style: expected at least one option; {VIEW_STYLE_HINT}"
+            )));
+        }
+
+        if let Some(pane) = secondary {
+            if overlay_height.is_some() {
+                return Err(CommandError::execution(format!(
+                    "view-style: overlay-height= applies to the main pane overlay, not pane {pane}"
+                )));
+            }
+            if let Some(value) = &axes_value {
+                parse_secondary_axes(value, pane)?;
+            }
+            let mut pane_style = self.view_pane_style_for(view, pane);
+            let mut items = Vec::new();
+            if axes_value.is_some() {
+                items.push("axes right".to_string());
+            }
+            if let Some(value) = axis {
+                apply_axis_style(&mut pane_style.right, ChartKey::Visible, value);
+                items.push(format!("axis {}", tri_state_label(value)));
+            }
+            if let Some(value) = axis_line {
+                apply_axis_style(&mut pane_style.right, ChartKey::Line, value);
+                items.push(format!("axis-line {}", tri_state_label(value)));
+            }
+            if let Some(value) = grid {
+                apply_axis_style(&mut pane_style.right, ChartKey::Grid, value);
+                items.push(format!("grid {}", tri_state_label(value)));
+            }
+            if let Some(value) = height {
+                pane_style.height = value;
+                items.push(format!("height {value}"));
+            }
+            if let Some(content) = self.content_mut(view) {
+                content.pane_styles.insert(pane, pane_style);
+            }
+            self.touch_presentation();
+            return Ok(CommandOutput::new(format!(
+                "view-style pane {pane}: {}",
+                items.join(", ")
+            )));
+        }
+
+        if height.is_some() {
+            return Err(CommandError::execution(
+                "view-style: height= needs an auxiliary pane= (for example pane=2)",
+            ));
+        }
+        if !on_ohlc && overlay_height.is_some() {
+            return Err(CommandError::execution(
+                "view-style: overlay-height is only available for OHLC datasets",
+            ));
+        }
+        let axes = match &axes_value {
+            Some(value) => parse_axes_list("view-style", value, on_ohlc)?,
+            None => parse_axes_list("view-style", "all", on_ohlc)?,
+        };
+        let mut style = self.view_chart_style_for(view);
+        let mut items = Vec::new();
+        if axes_value.is_some() {
+            let tokens: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
+            items.push(format!("axes {}", tokens.join(",")));
+        }
+        if let Some(value) = axis {
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Visible, value);
+            items.push(format!("axis {}", tri_state_label(value)));
+        }
+        if let Some(value) = axis_line {
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Line, value);
+            items.push(format!("axis-line {}", tri_state_label(value)));
+        }
+        if let Some(value) = grid {
+            apply_chart_axis_style(&mut style, &axes, ChartKey::Grid, value);
+            items.push(format!("grid {}", tri_state_label(value)));
+        }
+        if let Some(value) = overlay_height {
+            style.overlay_height = value;
+            items.push(format!("overlay-height {value}"));
+        }
+        if let Some(content) = self.content_mut(view) {
+            content.chart_style = style;
+        }
+        self.touch_presentation();
+        Ok(CommandOutput::new(format!(
+            "view-style: {}",
+            items.join(", ")
+        )))
+    }
+
+    /// Sets presentation of existing series without adding or removing any.
+    pub(super) fn command_series_style(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        const SERIES_KEYS: &str = "mark, color, line-width, marker-size, line-style, fill-alpha, base, step, y-axis, log, stack, visible, band, volume";
+        const OHLC_BLOCKED_KEYS: &[&str] = &["y-axis", "stack", "band"];
+        const ALLOWED: &[&str] = &[
             "pane",
             "view",
             "series",
-            "dataset",
             "mark",
             "color",
             "line-width",
@@ -53,31 +209,32 @@ impl CoreState {
             "stack",
             "visible",
             "band",
+            "volume",
         ];
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
-                "chart: unexpected argument(s) `{}`; {HINT}",
+                "series-style: unexpected argument(s) `{}`; {SERIES_STYLE_HINT}",
                 command.positional.join(" ")
             )));
         }
         if command.options.is_empty() {
             return Err(CommandError::execution(format!(
-                "chart: expected at least one option; {HINT}"
+                "series-style: expected at least one option; {SERIES_STYLE_HINT}"
             )));
         }
         super::options::ensure_options(command, ALLOWED)?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
+        if let Some(pane) = self.target_pane(command, view)?
+            && pane != PRIMARY_PANE
+        {
+            return Err(CommandError::execution(format!(
+                "series-style: pane {pane} has no view series; OHLC series belong to pane {}",
+                PRIMARY_PANE.get()
+            )));
+        }
 
-        let mut axes_value: Option<String> = None;
-        let mut axis: Option<Option<bool>> = None;
-        let mut axis_line: Option<Option<bool>> = None;
-        let mut grid: Option<Option<bool>> = None;
-        let mut volume: Option<VolumeMode> = None;
-        let mut volume_size: Option<f32> = None;
-        let mut pane_ref: Option<&str> = None;
         let mut series_ref: Option<Vec<String>> = None;
-        let mut dataset_ref: Option<String> = None;
         let mut mark: Option<MarkKind> = None;
         let mut color: Option<(ColorUpdate, ColorUpdate)> = None;
         let mut line_width: Option<f32> = None;
@@ -91,95 +248,83 @@ impl CoreState {
         let mut stack: Option<Option<String>> = None;
         let mut visible: Option<bool> = None;
         let mut band: Option<f32> = None;
+        let mut volume: Option<VolumeMode> = None;
 
         for (key, value) in &command.options {
             match key.as_str() {
-                "axes" => axes_value = Some(value.clone()),
-                "axis" => axis = Some(parse_option_tristate("chart", "axis", value)?),
-                "axis-line" => {
-                    axis_line = Some(parse_option_tristate("chart", "axis-line", value)?);
-                }
-                "grid" => grid = Some(parse_option_tristate("chart", "grid", value)?),
-                "volume" => volume = Some(parse_volume_mode(value)?),
-                "volume-size" => volume_size = Some(parse_volume_size(value)?),
-                "pane" => pane_ref = Some(value.as_str()),
+                "pane" | "view" => {}
                 "series" => {
                     if value.trim().is_empty() {
                         return Err(CommandError::execution(
-                            "chart: series= needs a name or a 1-based series number",
+                            "series-style: series= needs a name or a 1-based series number",
                         ));
                     }
-                    series_ref = Some(split_strict_list("chart", "series", value)?);
+                    series_ref = Some(split_strict_list("series-style", "series", value)?);
                 }
-                "dataset" => {
-                    if value.trim().is_empty() {
-                        return Err(CommandError::execution(
-                            "chart: dataset= needs a dataset id or name",
-                        ));
-                    }
-                    dataset_ref = Some(value.clone());
-                }
-                "view" => {}
                 "mark" => {
                     mark = Some(MarkKind::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown mark `{value}`; expected line, area, scatter, bars, candles or ohlc-bars"
+                            "series-style: unknown mark `{value}`; expected line, area, scatter, bars, candles or ohlc-bars"
                         ))
                     })?);
                 }
-                "color" => color = Some(parse_color_option("chart", value)?),
-                "line-width" => line_width = Some(parse_line_width(value)?),
-                "marker-size" => marker_size = Some(parse_marker_size(value)?),
+                "color" => color = Some(parse_color_option("series-style", value)?),
+                "line-width" => line_width = Some(parse_line_width("series-style", value)?),
+                "marker-size" => marker_size = Some(parse_marker_size("series-style", value)?),
                 "line-style" => {
                     line_style = Some(LineStyle::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown line-style `{value}`; expected solid, dashed or dotted"
+                            "series-style: unknown line-style `{value}`; expected solid, dashed or dotted"
                         ))
                     })?);
                 }
-                "fill-alpha" => fill_alpha = Some(parse_fill_alpha(value)?),
-                "base" => base = Some(parse_finite_number("chart", "base", value)?),
-                "step" => step = Some(parse_option_bool("chart", "step", value)?),
+                "fill-alpha" => fill_alpha = Some(parse_fill_alpha("series-style", value)?),
+                "base" => base = Some(parse_finite_number("series-style", "base", value)?),
+                "step" => step = Some(parse_option_bool("series-style", "step", value)?),
                 "y-axis" => {
                     y_axis = Some(YAxis::from_token(value).ok_or_else(|| {
                         CommandError::execution(format!(
-                            "chart: unknown y-axis `{value}`; expected left or right"
+                            "series-style: unknown y-axis `{value}`; expected left or right"
                         ))
                     })?);
                 }
-                "log" => log = Some(parse_option_bool("chart", "log", value)?),
+                "log" => log = Some(parse_option_bool("series-style", "log", value)?),
                 "stack" => stack = Some((!value.is_empty()).then(|| value.clone())),
-                "visible" => visible = Some(parse_option_bool("chart", "visible", value)?),
-                "band" => band = Some(parse_band(value)?),
+                "visible" => visible = Some(parse_option_bool("series-style", "visible", value)?),
+                "band" => band = Some(parse_band("series-style", value)?),
+                "volume" => volume = Some(parse_volume_mode("series-style", value)?),
                 other => {
                     return Err(CommandError::execution(format!(
-                        "chart: unknown option `{other}`; {HINT}"
+                        "series-style: unknown option `{other}`; {SERIES_STYLE_HINT}"
                     )));
                 }
             }
         }
 
-        let parsed_axes = match &axes_value {
-            Some(value) => Some(parse_axes_list("chart", value, on_ohlc)?),
-            None => None,
-        };
-        let pane = pane_ref
-            .map(|raw| {
-                PaneId::parse(raw)
-                    .map_err(|error| CommandError::execution(format!("chart: {error}")))
-            })
-            .transpose()?;
-        if let Some(pane) = pane {
-            if !on_ohlc {
-                return Err(CommandError::execution(
-                    "chart: pane= is only available on OHLC views",
-                ));
-            }
-            if !self.view_panes(view).contains(&pane) {
-                return Err(CommandError::execution(format!(
-                    "chart: pane {pane} is not available on the target view"
-                )));
-            }
+        let has_series_keys = mark.is_some()
+            || color.is_some()
+            || line_width.is_some()
+            || marker_size.is_some()
+            || line_style.is_some()
+            || fill_alpha.is_some()
+            || base.is_some()
+            || step.is_some()
+            || y_axis.is_some()
+            || log.is_some()
+            || stack.is_some()
+            || visible.is_some()
+            || band.is_some()
+            || volume.is_some();
+
+        if series_ref.is_some() && !has_series_keys {
+            return Err(CommandError::execution(format!(
+                "series-style: series= needs at least one series option ({SERIES_KEYS})"
+            )));
+        }
+        if !has_series_keys {
+            return Err(CommandError::execution(format!(
+                "series-style: expected at least one series option ({SERIES_KEYS})"
+            )));
         }
 
         if on_ohlc {
@@ -194,7 +339,7 @@ impl CoreState {
                 });
                 if !has_volume {
                     return Err(CommandError::execution(
-                        "chart: volume=pane requires volume data",
+                        "series-style: volume=pane requires volume data",
                     ));
                 }
             }
@@ -206,362 +351,267 @@ impl CoreState {
             if !blocked.is_empty() {
                 let verb = if blocked.len() == 1 { "is" } else { "are" };
                 return Err(CommandError::execution(format!(
-                    "chart: {} {verb} not applicable to OHLC datasets; supported series options are mark, color, line-width, marker-size, line-style, fill-alpha, base, step, log and visible",
+                    "series-style: {} {verb} not applicable to OHLC datasets; supported series options are mark, color, line-width, marker-size, line-style, fill-alpha, base, step, log, visible and volume",
                     blocked.join(", ")
                 )));
             }
-            let current = self
-                .content(view)
-                .and_then(|content| content.data.first())
-                .map_or(MarkKind::Candles, |named| named.presentation.mark);
-            let effective = mark.unwrap_or(current);
-            if effective == MarkKind::Scatter && line_width.is_some() {
-                return Err(CommandError::execution(
-                    "chart: line-width is not applicable to scatter marks; use marker-size",
-                ));
-            }
-            if marker_size.is_some() && effective != MarkKind::Scatter {
-                return Err(CommandError::execution(
-                    "chart: marker-size is only applicable to scatter marks",
-                ));
-            }
-            for (key, allowed) in [
-                (
-                    "line-width",
-                    matches!(effective, MarkKind::Line | MarkKind::Area),
-                ),
-                (
-                    "line-style",
-                    matches!(effective, MarkKind::Line | MarkKind::Area),
-                ),
-                ("step", matches!(effective, MarkKind::Line | MarkKind::Area)),
-                ("base", matches!(effective, MarkKind::Area | MarkKind::Bars)),
-            ] {
-                if command.options.contains_key(key) && !allowed {
-                    return Err(CommandError::execution(format!(
-                        "chart: {key} is not applicable to mark={} on OHLC datasets",
-                        effective.as_str()
-                    )));
-                }
-            }
         } else if volume.is_some() {
             return Err(CommandError::execution(
-                "chart: volume is only available for OHLC datasets",
-            ));
-        } else if volume_size.is_some() {
-            return Err(CommandError::execution(
-                "chart: volume-size is only available for OHLC datasets",
+                "series-style: volume is only available for OHLC datasets",
             ));
         } else if let Some(kind) = mark
             && matches!(kind, MarkKind::Candles | MarkKind::OhlcBars)
         {
             return Err(CommandError::execution(format!(
-                "chart: mark={} is only available for OHLC datasets",
+                "series-style: mark={} is only available for OHLC datasets",
                 kind.as_str()
             )));
         }
 
-        let has_axis_chart_keys = axis.is_some() || axis_line.is_some() || grid.is_some();
-        let has_chart_keys = has_axis_chart_keys || volume.is_some() || volume_size.is_some();
-        let has_series_keys = mark.is_some()
-            || color.is_some()
-            || line_width.is_some()
-            || marker_size.is_some()
-            || line_style.is_some()
-            || fill_alpha.is_some()
-            || base.is_some()
-            || step.is_some()
-            || y_axis.is_some()
-            || log.is_some()
-            || stack.is_some()
-            || visible.is_some()
-            || band.is_some();
-
-        if series_ref.is_some() && !has_series_keys {
-            return Err(CommandError::execution(format!(
-                "chart: series= needs at least one series option ({SERIES_KEYS})"
-            )));
-        }
-        if dataset_ref.is_some() && !has_series_keys {
-            return Err(CommandError::execution(format!(
-                "chart: dataset= needs at least one series option ({SERIES_KEYS})"
-            )));
-        }
-        if axes_value.is_some() && !has_axis_chart_keys {
+        let content = self.content(view).ok_or_else(|| {
+            CommandError::execution(
+                "series-style: no dataset on the target view; open a file first",
+            )
+        })?;
+        if content.data.series.is_empty() || content.series.is_empty() {
             return Err(CommandError::execution(
-                "chart: axes= needs at least one chart option (axis, axis-line, grid)",
+                "series-style: no dataset on the target view; open a file first",
             ));
         }
-        if let Some(pane) = pane {
-            if !has_chart_keys && !has_series_keys {
-                return Err(CommandError::execution(
-                    "chart: pane= needs at least one option applicable to that pane",
-                ));
-            }
-            if pane != PRIMARY_PANE {
-                return Err(CommandError::execution(if has_series_keys {
-                    format!(
-                        "chart: pane {pane} has no view series; OHLC series belong to pane {}",
-                        PRIMARY_PANE.get()
-                    )
-                } else {
-                    format!("chart: chart-level options are not applicable to pane {pane}")
-                }));
-            }
-        }
-        if !has_chart_keys && !has_series_keys {
-            return Err(CommandError::execution(format!(
-                "chart: expected at least one option; {HINT}"
-            )));
-        }
-
-        let axes = match parsed_axes {
-            Some(axes) => axes,
-            None => parse_axes_list("chart", "all", on_ohlc)?,
-        };
-        let mut style = self.view_chart_style_for(view);
-        let mut chart_items = Vec::new();
-        if axes_value.is_some() {
-            let tokens: Vec<&str> = axes.iter().map(|axis| axis.as_str()).collect();
-            chart_items.push(format!("axes {}", tokens.join(",")));
-        }
-        if let Some(value) = axis {
-            apply_chart_axis_style(&mut style, &axes, ChartKey::Visible, value);
-            chart_items.push(format!("axis {}", tri_state_label(value)));
-        }
-        if let Some(value) = axis_line {
-            apply_chart_axis_style(&mut style, &axes, ChartKey::Line, value);
-            chart_items.push(format!("axis-line {}", tri_state_label(value)));
-        }
-        if let Some(value) = grid {
-            apply_chart_axis_style(&mut style, &axes, ChartKey::Grid, value);
-            chart_items.push(format!("grid {}", tri_state_label(value)));
-        }
-        if let Some(value) = volume {
-            style.volume = value;
-            chart_items.push(format!("volume {}", value.as_str()));
-        }
-        if let Some(value) = volume_size {
-            style.volume_size = value;
-            chart_items.push(format!("volume-size {value}"));
-        }
-
-        let mut series_apply: Vec<(usize, Presentation, String)> = Vec::new();
-        if has_series_keys {
-            let content = self.content(view).ok_or_else(|| {
-                CommandError::execution("chart: no dataset on the target view; open a file first")
-            })?;
-            if content.data.series.is_empty() || content.series.is_empty() {
-                return Err(CommandError::execution(
-                    "chart: no dataset on the target view; open a file first",
-                ));
-            }
-            let dataset_filter = match &dataset_ref {
-                Some(reference) => Some(resolve_dataset_in_view(
-                    content,
-                    &self.datasets,
-                    reference,
-                    "chart",
-                )?),
-                None => None,
-            };
-            let targets = match &series_ref {
-                Some(refs) => {
-                    let mut indices = Vec::with_capacity(refs.len());
-                    for reference in refs {
-                        let index =
-                            resolve_series_in_view(content, reference, dataset_filter, "chart")?;
-                        if !indices.contains(&index) {
-                            indices.push(index);
-                        }
+        let targets = match &series_ref {
+            Some(refs) => {
+                let mut indices = Vec::with_capacity(refs.len());
+                for reference in refs {
+                    let index = resolve_series_in_view(content, reference, None, "series-style")?;
+                    if !indices.contains(&index) {
+                        indices.push(index);
                     }
-                    indices
                 }
-                None => {
-                    let candidates: Vec<usize> = content
+                indices
+            }
+            None => {
+                if content.series.len() == 1 {
+                    vec![0]
+                } else {
+                    let names: Vec<&str> = content
+                        .data
                         .series
                         .iter()
-                        .enumerate()
-                        .filter(|(_, series)| dataset_filter.is_none_or(|id| series.dataset == id))
-                        .map(|(index, _)| index)
+                        .map(|named| named.name.as_str())
                         .collect();
-                    if candidates.len() == 1 {
-                        candidates
-                    } else if candidates.is_empty() {
-                        let suffix = dataset_filter
-                            .map(|id| format!(" in dataset {id}"))
-                            .unwrap_or_default();
+                    return Err(CommandError::execution(format!(
+                        "series-style: dataset has {} series; add series=<name|number> ({})",
+                        content.series.len(),
+                        names.join(", ")
+                    )));
+                }
+            }
+        };
+
+        let stack_set = stack.is_some();
+        let stack_value = stack.flatten();
+        let mut updates = Vec::with_capacity(targets.len());
+        for target in targets {
+            let mut presentation = content.series[target].presentation.clone();
+            let mut series_items = Vec::new();
+            if let Some(value) = mark {
+                presentation.mark = value;
+                series_items.push(format!("mark {}", presentation.mark));
+            }
+            let effective = presentation.mark;
+            if effective == MarkKind::Scatter && line_width.is_some() {
+                return Err(CommandError::execution(
+                    "series-style: line-width is not applicable to scatter marks; use marker-size",
+                ));
+            }
+            if marker_size.is_some() && effective != MarkKind::Scatter {
+                return Err(CommandError::execution(
+                    "series-style: marker-size is only applicable to scatter marks",
+                ));
+            }
+            if on_ohlc {
+                for (key, allowed) in [
+                    (
+                        "line-width",
+                        matches!(effective, MarkKind::Line | MarkKind::Area),
+                    ),
+                    (
+                        "line-style",
+                        matches!(effective, MarkKind::Line | MarkKind::Area),
+                    ),
+                    ("step", matches!(effective, MarkKind::Line | MarkKind::Area)),
+                    ("base", matches!(effective, MarkKind::Area | MarkKind::Bars)),
+                ] {
+                    if command.options.contains_key(key) && !allowed {
                         return Err(CommandError::execution(format!(
-                            "chart: no series{suffix} on the target view"
-                        )));
-                    } else {
-                        let names: Vec<&str> = candidates
-                            .iter()
-                            .filter_map(|&index| content.data.series.get(index))
-                            .map(|named| named.name.as_str())
-                            .collect();
-                        return Err(CommandError::execution(format!(
-                            "chart: dataset has {} series; add series=<name|number> ({})",
-                            candidates.len(),
-                            names.join(", ")
+                            "series-style: {key} is not applicable to mark={} on OHLC datasets",
+                            effective.as_str()
                         )));
                     }
                 }
-            };
-
-            let stack_set = stack.is_some();
-            let stack_value = stack.flatten();
-
-            let mut updates = Vec::with_capacity(targets.len());
-            for target in targets {
-                let mut presentation = content.series[target].presentation.clone();
-                let mut series_items = Vec::new();
-                if let Some(value) = mark {
-                    presentation.mark = value;
-                    series_items.push(format!("mark {}", presentation.mark));
-                }
-                if line_width.is_some() && presentation.mark == MarkKind::Scatter {
-                    return Err(CommandError::execution(
-                        "chart: line-width is not applicable to scatter marks; use marker-size",
-                    ));
-                }
-                if marker_size.is_some() && presentation.mark != MarkKind::Scatter {
-                    return Err(CommandError::execution(
-                        "chart: marker-size is only applicable to scatter marks",
-                    ));
-                }
-                if let Some((up, down)) = color {
-                    match up {
-                        ColorUpdate::Unchanged => {}
-                        ColorUpdate::Clear => {
-                            presentation.color = None;
-                            series_items.push("color palette".to_string());
-                        }
-                        ColorUpdate::Set(value) => {
-                            presentation.color = Some(value);
-                            series_items.push(format!("color {}", value.to_token()));
-                        }
+            }
+            if let Some((up, down)) = color {
+                match up {
+                    ColorUpdate::Unchanged => {}
+                    ColorUpdate::Clear => {
+                        presentation.color = None;
+                        series_items.push("color palette".to_string());
                     }
-                    match down {
-                        ColorUpdate::Unchanged => {}
-                        ColorUpdate::Clear => {
-                            presentation.down_color = None;
-                            series_items.push("down palette".to_string());
-                        }
-                        ColorUpdate::Set(value) => {
-                            presentation.down_color = Some(value);
-                            series_items.push(format!("down {}", value.to_token()));
-                        }
+                    ColorUpdate::Set(value) => {
+                        presentation.color = Some(value);
+                        series_items.push(format!("color {}", value.to_token()));
                     }
                 }
-                if let Some(value) = line_width {
-                    presentation.line_width = value;
-                    series_items.push(format!("line-width {value}"));
-                }
-                if let Some(value) = marker_size {
-                    presentation.marker_size = Some(value);
-                    series_items.push(format!("marker-size {value}"));
-                }
-                if let Some(value) = line_style {
-                    presentation.line_style = value;
-                    series_items.push(format!("line-style {}", presentation.line_style));
-                }
-                if let Some(value) = fill_alpha {
-                    presentation.fill_alpha = Some(value);
-                    series_items.push(format!("fill-alpha {value}"));
-                }
-                if let Some(value) = base {
-                    presentation.base = value;
-                    series_items.push(format!("base {value}"));
-                }
-                if let Some(value) = step {
-                    presentation.step = value;
-                    series_items.push(format!("step {}", presentation.step));
-                }
-                if let Some(value) = y_axis {
-                    presentation.y_axis = value;
-                    series_items.push(format!("y-axis {}", presentation.y_axis));
-                }
-                if let Some(value) = log {
-                    presentation.log = value;
-                    series_items.push(format!("log {}", presentation.log));
-                }
-                if stack_set {
-                    presentation.stack = stack_value.clone();
-                    match &presentation.stack {
-                        Some(value) => {
-                            let note = match presentation.mark {
-                                MarkKind::Bars | MarkKind::Area => "",
-                                MarkKind::Line
-                                | MarkKind::Scatter
-                                | MarkKind::Candles
-                                | MarkKind::OhlcBars => " (inactive until mark=bars|area)",
-                            };
-                            series_items.push(format!("stack {value}{note}"));
-                        }
-                        None => series_items.push("stack cleared".to_string()),
+                match down {
+                    ColorUpdate::Unchanged => {}
+                    ColorUpdate::Clear => {
+                        presentation.down_color = None;
+                        series_items.push("down palette".to_string());
+                    }
+                    ColorUpdate::Set(value) => {
+                        presentation.down_color = Some(value);
+                        series_items.push(format!("down {}", value.to_token()));
                     }
                 }
-                if let Some(value) = visible {
-                    presentation.visible = value;
-                    series_items.push(format!("visible {}", presentation.visible));
+            }
+            if let Some(value) = line_width {
+                presentation.line_width = value;
+                series_items.push(format!("line-width {value}"));
+            }
+            if let Some(value) = marker_size {
+                presentation.marker_size = Some(value);
+                series_items.push(format!("marker-size {value}"));
+            }
+            if let Some(value) = line_style {
+                presentation.line_style = value;
+                series_items.push(format!("line-style {}", presentation.line_style));
+            }
+            if let Some(value) = fill_alpha {
+                presentation.fill_alpha = Some(value);
+                series_items.push(format!("fill-alpha {value}"));
+            }
+            if let Some(value) = base {
+                presentation.base = value;
+                series_items.push(format!("base {value}"));
+            }
+            if let Some(value) = step {
+                presentation.step = value;
+                series_items.push(format!("step {}", presentation.step));
+            }
+            if let Some(value) = y_axis {
+                presentation.y_axis = value;
+                series_items.push(format!("y-axis {}", presentation.y_axis));
+            }
+            if let Some(value) = log {
+                presentation.log = value;
+                series_items.push(format!("log {}", presentation.log));
+            }
+            if stack_set {
+                presentation.stack = stack_value.clone();
+                match &presentation.stack {
+                    Some(value) => {
+                        let note = match presentation.mark {
+                            MarkKind::Bars | MarkKind::Area => "",
+                            MarkKind::Line
+                            | MarkKind::Scatter
+                            | MarkKind::Candles
+                            | MarkKind::OhlcBars => " (inactive until mark=bars|area)",
+                        };
+                        series_items.push(format!("stack {value}{note}"));
+                    }
+                    None => series_items.push("stack cleared".to_string()),
                 }
-                if let Some(value) = band {
-                    presentation.band = Some(value);
-                    series_items.push(format!("band {value}"));
-                }
+            }
+            if let Some(value) = visible {
+                presentation.visible = value;
+                series_items.push(format!("visible {}", presentation.visible));
+            }
+            if let Some(value) = band {
+                presentation.band = Some(value);
+                series_items.push(format!("band {value}"));
+            }
+            if let Some(value) = volume {
+                presentation.volume = value;
+                series_items.push(format!("volume {}", value.as_str()));
+            }
 
-                let stacking_mark = matches!(presentation.mark, MarkKind::Bars | MarkKind::Area);
-                if (base.is_some() || stack_set)
-                    && stacking_mark
-                    && presentation.stack.is_some()
-                    && presentation.base != 0.0
-                {
-                    series_items.push(format!(
-                        "base {} ignored while stacked (stacks start at 0)",
-                        presentation.base
-                    ));
-                }
-
-                let name = content.data.series[target].name.clone();
-                updates.push((
-                    target,
-                    presentation,
-                    format!("series {name}: {}", series_items.join(", ")),
+            let stacking_mark = matches!(presentation.mark, MarkKind::Bars | MarkKind::Area);
+            if (base.is_some() || stack_set)
+                && stacking_mark
+                && presentation.stack.is_some()
+                && presentation.base != 0.0
+            {
+                series_items.push(format!(
+                    "base {} ignored while stacked (stacks start at 0)",
+                    presentation.base
                 ));
             }
 
-            validate_log_conflicts(&content.data, &updates)?;
-            series_apply = updates;
+            let name = content.data.series[target].name.clone();
+            updates.push((
+                target,
+                presentation,
+                format!("series {name}: {}", series_items.join(", ")),
+            ));
         }
 
-        let mut parts = Vec::new();
-        if has_chart_keys {
-            parts.push(format!("chart {}", chart_items.join(", ")));
-        }
-        for (_, _, message) in &series_apply {
-            parts.push(message.clone());
-        }
-        let mut changed = false;
+        validate_log_conflicts("series-style", &content.data, &updates)?;
+        let mut parts: Vec<String> = updates
+            .iter()
+            .map(|(_, _, message)| message.clone())
+            .collect();
         if let Some(content) = self.content_mut(view) {
-            for (target, presentation, _) in &series_apply {
+            for (target, presentation, _) in &updates {
                 if let (Some(series), Some(named)) = (
                     content.series.get_mut(*target),
                     content.data.series.get_mut(*target),
                 ) {
                     series.presentation = presentation.clone();
                     named.presentation = presentation.clone();
-                    changed = true;
                 }
             }
-            if has_chart_keys {
-                content.chart_style = style;
-                changed = true;
-            }
         }
-        if changed {
-            self.touch_presentation();
+        self.touch_presentation();
+        self.normalize_active_pane(view);
+        if parts.is_empty() {
+            parts.push("series-style applied".to_string());
         }
         Ok(CommandOutput::new(parts.join("; ")))
     }
+
+    /// Keeps a view's remembered active pane valid after pane availability
+    /// changes (for example hiding the volume pane).
+    pub(crate) fn normalize_active_pane(&mut self, view: ViewId) {
+        let panes = self.view_panes(view);
+        if panes.len() > 1 {
+            return;
+        }
+        let focused = self.focus.path().view == Some(view);
+        if focused
+            && self
+                .focus
+                .active_pane()
+                .is_some_and(|pane| !panes.contains(&pane))
+        {
+            let fallback = panes.first().copied();
+            let _ = self.focus.set_view_active_pane(view, fallback);
+        }
+    }
+}
+
+/// Secondary panes expose only their right value axis; the time axis is shared
+/// with the primary pane.
+fn parse_secondary_axes(value: &str, pane: PaneId) -> Result<(), CommandError> {
+    let tokens = split_strict_list("view-style", "axes", value)?;
+    for token in tokens {
+        match token.to_ascii_lowercase().as_str() {
+            "right" | "y" | "all" => {}
+            _ => {
+                return Err(CommandError::execution(format!(
+                    "view-style: pane {pane} has only a right value axis; the time axis is shared"
+                )));
+            }
+        }
+    }
+    Ok(())
 }

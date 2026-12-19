@@ -331,6 +331,9 @@ impl CoreState {
                 let chart_style = replace_target
                     .and_then(|view| self.content(view))
                     .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
+                let pane_styles = replace_target
+                    .and_then(|view| self.content(view))
+                    .map_or_else(Default::default, |content| content.pane_styles.clone());
                 let series: Vec<ViewSeries> = dataset
                     .series
                     .iter()
@@ -389,6 +392,8 @@ impl CoreState {
                     series,
                     data: dataset,
                     chart_style,
+                    pane_styles,
+                    pane_views: Default::default(),
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
                 };

@@ -321,7 +321,7 @@ fn series_remove_preserves_remaining_series_colors() -> TestResult {
         "x,a,b,c\n1,1,2,3\n2,4,5,6\n",
         "a,b,c",
     )?;
-    state.execute("chart series=2 color=#112233")?;
+    state.execute("series-style series=2 color=#112233")?;
     state.execute("series-remove series=1")?;
     let series = state.view_series();
     assert_eq!(series.len(), 2);
@@ -438,7 +438,7 @@ fn series_remove_rejects_ambiguous_names_and_resolves_dataset() -> TestResult {
 #[test]
 fn series_list_reports_hidden_series_and_is_read_only() -> TestResult {
     let mut state = open_chart_dataset("series-list", "x,a,b\n1,1,2\n2,4,5\n", "a,b")?;
-    state.execute("chart series=2 mark=bars visible=false")?;
+    state.execute("series-style series=2 mark=bars visible=false")?;
     let one = state.focus_path().view.ok_or("view one")?;
     let two = state.create_view();
     let dataset_name = state

@@ -270,6 +270,24 @@ impl ViewState {
     }
 }
 
+/// Per-axis state of one auxiliary chart pane.
+///
+/// Auxiliary panes share the chart's time axis (`ViewState::x`); only their
+/// right price scale has independent auto/manual state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneViewState {
+    /// Right value axis of the pane.
+    pub right: AxisView,
+}
+
+impl Default for PaneViewState {
+    fn default() -> Self {
+        Self {
+            right: AxisView::auto(),
+        }
+    }
+}
+
 /// Logical 2D viewport in domain coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {

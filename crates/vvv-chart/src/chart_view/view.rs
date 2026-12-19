@@ -6,7 +6,9 @@
 use ferrochart_core::Error;
 use ferrochart_core::data::TimeIndex;
 use ferrochart_core::price_scale::ScaleSide;
-use vvv_core::{AxisView, ViewMode, ViewState};
+use vvv_core::{
+    AxisView, PRIMARY_PANE, PaneId as CorePaneId, PaneViewState, VOLUME_PANE, ViewMode, ViewState,
+};
 
 use super::ChartView;
 
@@ -68,6 +70,88 @@ impl ChartView {
         self.applied_revision = Some(revision);
         self.synced_view = Some(self.snapshot_view(x_mode));
         Ok(true)
+    }
+
+    /// Applies the core right-axis state of an auxiliary pane once per
+    /// `revision`, without touching the primary pane.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the range is not finite and increasing.
+    pub fn apply_pane_view(
+        &mut self,
+        pane: CorePaneId,
+        state: PaneViewState,
+        revision: u64,
+    ) -> Result<bool, Error> {
+        if self.applied_pane_revisions.get(&pane) == Some(&revision) {
+            return Ok(false);
+        }
+        let Some(vendor_pane) = self.vendor_pane_for(pane) else {
+            return Ok(false);
+        };
+        if let Some(scale) = self.chart.price_scale(vendor_pane, ScaleSide::Right) {
+            match state.right.mode {
+                ViewMode::Auto => {
+                    scale.set_auto_scale(true);
+                    scale.set_margins(0.1, 0.1)?;
+                }
+                ViewMode::Manual => {
+                    scale.set_range(state.right.min, state.right.max)?;
+                    scale.set_margins(0.0, 0.0)?;
+                }
+            }
+            let live = PaneViewState {
+                right: AxisView {
+                    mode: if scale.auto_scale() {
+                        ViewMode::Auto
+                    } else {
+                        ViewMode::Manual
+                    },
+                    min: scale.range().0,
+                    max: scale.range().1,
+                },
+            };
+            self.synced_panes.insert(pane, live);
+        }
+        self.applied_pane_revisions.insert(pane, revision);
+        Ok(true)
+    }
+
+    /// Live auxiliary pane states that changed since the last read-back.
+    pub fn take_engine_pane_view_states(&mut self) -> Vec<(CorePaneId, PaneViewState)> {
+        let Some(vendor_pane) = self.volume_pane else {
+            return Vec::new();
+        };
+        let Some(scale) = self.chart.price_scale(vendor_pane, ScaleSide::Right) else {
+            return Vec::new();
+        };
+        let live = PaneViewState {
+            right: AxisView {
+                mode: if scale.auto_scale() {
+                    ViewMode::Auto
+                } else {
+                    ViewMode::Manual
+                },
+                min: scale.range().0,
+                max: scale.range().1,
+            },
+        };
+        if self.synced_panes.get(&VOLUME_PANE) == Some(&live) {
+            return Vec::new();
+        }
+        self.synced_panes.insert(VOLUME_PANE, live);
+        vec![(VOLUME_PANE, live)]
+    }
+
+    fn vendor_pane_for(&self, pane: CorePaneId) -> Option<ferrochart_core::data::PaneId> {
+        if pane == PRIMARY_PANE {
+            Some(self.chart.main_pane())
+        } else if pane == VOLUME_PANE {
+            self.volume_pane
+        } else {
+            None
+        }
     }
 
     /// The live per-axis view when it moved since the last sync.

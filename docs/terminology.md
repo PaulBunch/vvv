@@ -20,8 +20,8 @@ Related: [architecture.md](architecture.md) · [spec.md](spec.md) · [commands.m
 | **Volume series**          | A linked render series that reads its source OHLC series' volume. It is not an independent dataset series.  | Vendor `SeriesKind::Volume`       | A primary price series.                 |
 | **Derived series / layer** | A series or layer computed from a primary series (indicator, counts, band). It is not in the source table.  | Vendor indicators, planned counts | A primary series.                       |
 | **Mark**                   | How a series is drawn: `line`, `area`, `scatter`, `bars`, `candles`, `ohlc-bars`.                           | `Presentation::mark`              | A series or a view.                     |
-| **Presentation**           | Per-series drawing settings (mark, colors, width, axis side, visibility, stacking).                         | `Presentation`                    | Chart style.                            |
-| **Chart style**            | Per-view axis chrome and volume placement.                                                                  | `ChartStyle`                      | Per-series presentation.                |
+| **Presentation**           | Per-series drawing settings (mark, colors, width, axis side, visibility, stacking, volume mode).            | `Presentation`                    | Chart style.                            |
+| **Chart style**            | Per-view axis chrome, overlay height and per-pane chrome/height.                                            | `ChartStyle`, `PaneStyle`         | Per-series presentation.                |
 | **ViewState**              | Per-axis mode and range for X, left Y and right Y; the canonical desired viewport.                          | `ViewState`                       | The legacy X+right `Viewport`.          |
 | **Viewport**               | A legacy pair of X and right-Y bounds. Prefer `ViewState` when all axes matter.                             | `Viewport`                        | `ViewState`.                            |
 | **Engine**                 | A vendored rendering and interaction engine. There are two families.                                        | `Chart` / `Plot`                  | A first-party view or renderer.         |
@@ -202,9 +202,9 @@ Rules:
 | Logarithmic value scale    | Right scale                                              | Its own right scale             | Per side         |
 | Percentage / indexed scale | 3.9 (vendor-native)                                      | Not applicable (volume)         | Planned 3.10     |
 | Manual X range             | Shared; panning any pane moves time                      | Shared                          | Per view/axis    |
-| Manual Y range             | Right scale                                              | Own right scale (command later) | Left/right       |
-| `fit`                      | X + right                                                | X + own right later             | Per axis         |
-| Core annotations           | `vline`/`zone` across panes; `hline` on the primary pane | `vline`/`zone` only             | Rules and labels |
+| Manual Y range             | Right scale                                              | Own right scale (`pane=2`)      | Left/right       |
+| `fit`                      | X + right                                                | Shared X + own right (`pane=2`) | Per axis         |
+| Core annotations           | `vline`/`zone` across panes; `hline` on the primary pane; vertical labels above the bottom-most pane | `vline`/`zone` only | Rules and labels |
 
 The market chart has only a right price scale. Multiple price series (3.8) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
 
@@ -216,7 +216,7 @@ Status values: **now** = implemented today; **0.1.0** = planned for the release 
 | :--------------------------------------------------- | :-------------------------------------------------------- | :------------------------------- | :------------------------------- |
 | Primary data                                         | One OHLC price series                                     | One or more value series         | OHLC multiple series: post 3.8   |
 | Mark kinds                                           | Candles, OHLC bars, close line/area/scatter/bars          | Line, area, scatter, bars        | Both now                         |
-| Volume                                               | Overlay, separate pane or off (`volume=`, `volume-size=`) | Not applicable                   | Now                              |
+| Volume                                               | Overlay, separate pane or off (`series-style volume=`; heights `view-style overlay-height=`/`height=`) | Not applicable | Now   |
 | Value axes                                           | Right only                                                | Left and right                   | OHLC left axis stays unavailable |
 | Multiple marks with independent Y                    | No (one price series now)                                 | Yes                              | OHLC multiple series: post 3.8   |
 | Chart panes                                          | Volume pane now; indicator panes later                    | No pane concept                  | Now                              |
@@ -263,8 +263,8 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 | `open`          | Load a source table into a dataset                            | dataset                      | Not a view. Dataset-only when mapping is ambiguous; explicit mapping or a documented unambiguous case creates/replaces a view. |
 | `range`, `zoom`, `pan`, `fit`, `pin` | Axis ranges, fitting and manual pinning  | axis range, `ViewState`      | Apply to the target axis; `fit` refits and returns to automatic, `pin` freezes the urrent visible range as manual. |
 | `layout`        | Layout of views via one global side (`split=left\|right\|top\|bottom`, default `right`: horizontal row or vertical column); becomes targeted for tab-group split layout in 4.15 | view, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
-| `chart`         | Presentation of the target view and its series (both engines) | presentation, chart style    | The lowercase command is not the `Chart` engine.                                    |
-| `chart volume=overlay\|pane\|off` | Volume overlay, separate volume pane or hidden in OHLC; `volume-size=0.05..=0.5` sets its height fraction | chart style, chart pane (volume) | Pane 2 is a chart pane sharing time with its own right price scale; `pane=` is accepted only by `chart`. |
+| `view-style`    | Chrome of the target graphical view: axes, grid, overlay height, auxiliary pane height | chart style, chart pane | `overlay-height=` sets the overlay share; `pane=<id> height=` sets an auxiliary pane's height; axes/grid/height are per-pane where applicable. |
+| `series-style`  | Presentation of existing series on the target view (both engines), including `volume=overlay\|pane\|off` | presentation | Does not add or remove series; `volume=` is stored per OHLC series (`Presentation`). |
 | `table`         | Dataset-addressed data-table UI panel and its state           | UI panel, dataset table      | `table dataset=<id\|name>` selects the dataset; not a chart pane or graphical view. |
 | `vline`, `hline`, `zone`, `clear-annotations` | Logical annotations             | annotation                   | Anchored to the domain, not pixels.                                                 |
 | `status`        | A state report                                                | status                       | Reports datasets, focus coordinates and the per-axis `ViewState`.                   |

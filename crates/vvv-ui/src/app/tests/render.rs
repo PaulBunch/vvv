@@ -78,7 +78,7 @@ fn chart_grid_command_redraws_without_a_new_dataset() -> Result<(), String> {
     let mut renderer = ChartRenderer::cpu();
     let before = render_core(&core, &mut renderer)?;
 
-    apply_line(&mut core, &mut status, "chart grid=false");
+    apply_line(&mut core, &mut status, "view-style grid=false");
     assert_eq!(core.chart_style().x.grid, Some(false));
     assert_eq!(core.chart_style().left.grid, Some(false));
     assert_eq!(core.chart_style().right.grid, Some(false));
@@ -102,7 +102,7 @@ fn chart_axes_x_grid_command_redraws_without_a_new_dataset() -> Result<(), Strin
     let mut renderer = ChartRenderer::cpu();
     let before = render_core(&core, &mut renderer)?;
 
-    apply_line(&mut core, &mut status, "chart axes=x grid=false");
+    apply_line(&mut core, &mut status, "view-style axes=x grid=false");
     assert_eq!(core.chart_style().x.grid, Some(false));
     assert_eq!(core.chart_style().right.grid, None);
     assert_eq!(core.data_generation(), data_generation);
@@ -124,7 +124,7 @@ fn chart_series_command_reaches_mark_options() -> Result<(), String> {
     let mut renderer = ChartRenderer::cpu();
     let before = render_core(&core, &mut renderer)?;
 
-    apply_line(&mut core, &mut status, "chart series=y mark=scatter");
+    apply_line(&mut core, &mut status, "series-style series=y mark=scatter");
     assert_eq!(core.data_generation(), data_generation);
     assert_eq!(
         core.data()

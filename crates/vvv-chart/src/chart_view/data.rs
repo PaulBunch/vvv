@@ -9,9 +9,12 @@ use ferrochart_core::chart::{SeriesData, SeriesOptions};
 use ferrochart_core::data::{SeriesId, ValueColumns};
 use ferrochart_core::frame::SeriesKind;
 use ferrochart_core::geom::{Css, Rgba};
-use ferrochart_core::pane::PaneOptions;
+use ferrochart_core::pane::{PaneAppearance, PaneOptions};
 use ferrochart_core::price_scale::{PriceScaleMode, ScaleSide};
-use vvv_core::{ChartStyle, Dataset, MarkKind, Presentation, VolumeMode};
+use vvv_core::{
+    AxisStyle, ChartStyle, DEFAULT_OVERLAY_HEIGHT, DEFAULT_PANE_HEIGHT, Dataset, MarkKind,
+    PaneId as CorePaneId, PaneStyle, Presentation, VOLUME_PANE, VolumeMode,
+};
 
 use super::ChartView;
 use super::annotations::line_dash;
@@ -46,6 +49,24 @@ impl ChartView {
         data_revision: u64,
         presentation_revision: u64,
         style: ChartStyle,
+    ) -> Result<bool, Error> {
+        self.set_data_styled_with_panes(dataset, data_revision, presentation_revision, style, &[])
+    }
+
+    /// Installs the OHLC columns, presentation and auxiliary pane styles when
+    /// either revision changes.
+    ///
+    /// # Errors
+    ///
+    /// A [`ferrochart_core::Error`] if the chart rejects the data, the options
+    /// or the pane style.
+    pub fn set_data_styled_with_panes(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
+        pane_styles: &[(CorePaneId, PaneStyle)],
     ) -> Result<bool, Error> {
         let data_changed = self.data_revision != Some(data_revision);
         let presentation_changed = self.presentation_revision != Some(presentation_revision);
@@ -91,6 +112,7 @@ impl ChartView {
             self.data_revision = Some(data_revision);
             self.applied_revision = None;
             self.synced_view = None;
+            self.applied_pane_revisions.clear();
         }
 
         if presentation_changed {
@@ -127,9 +149,17 @@ impl ChartView {
 
                 // The volume follows the candle colors but stays translucent,
                 // as the theme's own volume colors do. It follows the series
-                // visibility and the chart-level volume switch, not the mark,
-                // so it stays under a close projection or OHLC-bars mark.
-                self.sync_volume(presentation, style.volume, style.volume_size)?;
+                // visibility and the series volume mode, not the mark, so it
+                // stays under a close projection or OHLC-bars mark.
+                let pane_height = pane_style_for(pane_styles, VOLUME_PANE)
+                    .map_or(DEFAULT_PANE_HEIGHT, |style| style.height);
+                self.sync_volume(
+                    presentation,
+                    presentation.volume,
+                    style.overlay_height,
+                    pane_height,
+                )?;
+                self.apply_auxiliary_pane_style(pane_styles)?;
 
                 // `mark=ohlc-bars` uses its own native `OhlcBar` series,
                 // created lazily and dropped when another mark takes over.
@@ -274,14 +304,31 @@ impl ChartView {
                 .find(|named| named.series.bars().is_some())
                 .map(|named| &named.presentation)
         {
-            let default = ChartStyle::default();
-            let (mode, size) = self
-                .volume_config
-                .unwrap_or((default.volume, default.volume_size));
-            self.sync_volume(presentation, mode, size)?;
+            let pane_height = pane_style_for(pane_styles, VOLUME_PANE)
+                .map_or(DEFAULT_PANE_HEIGHT, |style| style.height);
+            self.sync_volume(
+                presentation,
+                presentation.volume,
+                style.overlay_height,
+                pane_height,
+            )?;
+            self.apply_auxiliary_pane_style(pane_styles)?;
         }
 
         Ok(true)
+    }
+
+    /// Applies the secondary pane's right-axis chrome from core state.
+    fn apply_auxiliary_pane_style(
+        &mut self,
+        pane_styles: &[(CorePaneId, PaneStyle)],
+    ) -> Result<(), Error> {
+        let Some(pane) = self.volume_pane else {
+            return Ok(());
+        };
+        let style = pane_style_for(pane_styles, VOLUME_PANE).unwrap_or_default();
+        self.chart
+            .set_pane_appearance(pane, pane_appearance(style.right))
     }
 
     /// Places the volume series for the chart style: overlay in the main pane,
@@ -291,13 +338,11 @@ impl ChartView {
         &mut self,
         presentation: &Presentation,
         mode: VolumeMode,
-        size: f32,
+        overlay_height: f32,
+        pane_height: f32,
     ) -> Result<(), Error> {
-        let size = if size.is_finite() {
-            size.clamp(0.05, 0.5)
-        } else {
-            0.25
-        };
+        let overlay_height = sanitize_height(overlay_height, DEFAULT_OVERLAY_HEIGHT);
+        let pane_height = sanitize_height(pane_height, DEFAULT_PANE_HEIGHT);
         let main = self.chart.main_pane();
         // `Off` hides an overlay volume in place; a volume pane is dropped.
         let in_main = self.volume.and_then(|id| self.chart.series_pane(id)) == Some(main);
@@ -306,7 +351,7 @@ impl ChartView {
         let mut pane_created = false;
         if want_pane && self.volume_pane.is_none() {
             let pane = self.chart.add_pane(PaneOptions {
-                stretch_factor: size,
+                stretch_factor: pane_height,
             });
             self.volume_pane = Some(pane);
             pane_created = true;
@@ -327,6 +372,8 @@ impl ChartView {
         }
         if !want_pane && let Some(pane) = self.volume_pane.take() {
             let _ = self.chart.remove_pane(pane);
+            self.synced_panes.remove(&VOLUME_PANE);
+            self.applied_pane_revisions.remove(&VOLUME_PANE);
         }
         if want_series
             && self.volume.is_none()
@@ -339,21 +386,45 @@ impl ChartView {
             let options = volume_options(self.candle, presentation, mode);
             self.chart.set_series_options(id, options)?;
         }
-        let config = (mode, size);
+        let config = (mode, overlay_height, pane_height);
         if self.volume_config != Some(config) || pane_created {
             if want_pane {
                 if let Some(pane) = self.volume_pane {
-                    self.chart.set_pane_stretch(main, 1.0 - size)?;
-                    self.chart.set_pane_stretch(pane, size)?;
+                    self.chart.set_pane_stretch(main, 1.0 - pane_height)?;
+                    self.chart.set_pane_stretch(pane, pane_height)?;
                 }
             } else if mode == VolumeMode::Overlay
                 && let Some(scale) = self.chart.volume_scale(main)
             {
-                scale.set_margins(1.0 - size, 0.0)?;
+                scale.set_margins(1.0 - overlay_height, 0.0)?;
             }
         }
         self.volume_config = Some(config);
         Ok(())
+    }
+}
+
+fn sanitize_height(value: f32, default: f32) -> f32 {
+    if value.is_finite() && value > 0.0 && value < 1.0 {
+        value
+    } else {
+        default
+    }
+}
+
+fn pane_style_for(pane_styles: &[(CorePaneId, PaneStyle)], pane: CorePaneId) -> Option<PaneStyle> {
+    pane_styles
+        .iter()
+        .find(|(id, _)| *id == pane)
+        .map(|(_, style)| *style)
+}
+
+fn pane_appearance(right: AxisStyle) -> PaneAppearance {
+    PaneAppearance {
+        price_axis: right.visible,
+        price_axis_line: right.line_visible,
+        grid_horizontal: right.grid,
+        grid_vertical: None,
     }
 }
 

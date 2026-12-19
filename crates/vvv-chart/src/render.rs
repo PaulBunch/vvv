@@ -24,6 +24,7 @@
 use std::fmt;
 
 use ferrochart_core::chart::ChartDataView;
+use ferrochart_core::geom::PointCss;
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::render::{RenderError, Renderer};
 use ferrochart_core::text::TextMeasurer;
@@ -31,7 +32,9 @@ use ferrochart_plot::Plot;
 use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, SharedResources, WgpuRenderer};
 use ferrochart_text::TextEngine;
-use vvv_core::{Annotation, ChartStyle, Dataset, ViewState};
+use vvv_core::{
+    Annotation, ChartStyle, Dataset, PaneId as CorePaneId, PaneStyle, PaneViewState, ViewState,
+};
 
 use crate::{ChartView, PlotView};
 
@@ -297,6 +300,35 @@ impl ChartRenderer {
         height: u32,
         dpr: f32,
     ) -> Result<(), RenderError> {
+        self.prepare_chart_with_panes(
+            dataset,
+            data_revision,
+            presentation_revision,
+            style,
+            &[],
+            width,
+            height,
+            dpr,
+        )
+    }
+
+    /// Installs OHLC candles, volume, view style and auxiliary pane styles.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the chart cannot be created or rejects the data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_chart_with_panes(
+        &mut self,
+        dataset: &Dataset,
+        data_revision: u64,
+        presentation_revision: u64,
+        style: ChartStyle,
+        pane_styles: &[(CorePaneId, PaneStyle)],
+        width: u32,
+        height: u32,
+        dpr: f32,
+    ) -> Result<(), RenderError> {
         if self.chart.is_none() {
             self.chart =
                 Some(Box::new(ChartView::new().map_err(|_| {
@@ -309,7 +341,13 @@ impl ChartRenderer {
             .ok_or(RenderError::Backend("chart could not be created"))?;
         chart.resize(width, height, dpr);
         chart
-            .set_data_styled(dataset, data_revision, presentation_revision, style)
+            .set_data_styled_with_panes(
+                dataset,
+                data_revision,
+                presentation_revision,
+                style,
+                pane_styles,
+            )
             .map_err(|_| RenderError::Backend("chart rejected the data"))?;
         self.set_active(ActiveView::Chart);
         Ok(())
@@ -341,6 +379,49 @@ impl ChartRenderer {
                     .map_err(|_| RenderError::Backend("chart rejected the viewport")),
                 None => Ok(()),
             },
+        }
+    }
+
+    /// Applies auxiliary pane axis states once per `revision`.
+    ///
+    /// # Errors
+    ///
+    /// A [`RenderError`] if the engine rejects a manual range.
+    pub fn apply_core_pane_view_state(
+        &mut self,
+        panes: &[(CorePaneId, PaneViewState)],
+        revision: u64,
+    ) -> Result<(), RenderError> {
+        if self.active == ActiveView::Chart
+            && let Some(chart) = self.chart.as_mut()
+        {
+            for &(pane, state) in panes {
+                chart
+                    .apply_pane_view(pane, state, revision)
+                    .map_err(|_| RenderError::Backend("chart rejected the pane viewport"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Logical chart pane under a CSS point, when the chart engine is active.
+    #[must_use]
+    pub fn chart_pane_at(&self, pos: PointCss) -> Option<CorePaneId> {
+        if self.active != ActiveView::Chart {
+            return None;
+        }
+        self.chart.as_ref().and_then(|chart| chart.pane_at(pos))
+    }
+
+    /// Live auxiliary pane states that changed since the last read-back.
+    pub fn take_engine_pane_view_states(&mut self) -> Vec<(CorePaneId, PaneViewState)> {
+        match self.active {
+            ActiveView::Plot => Vec::new(),
+            ActiveView::Chart => self
+                .chart
+                .as_mut()
+                .map(|chart| chart.take_engine_pane_view_states())
+                .unwrap_or_default(),
         }
     }
 

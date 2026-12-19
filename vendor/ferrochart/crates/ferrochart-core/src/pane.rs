@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `PaneAppearance` for per-pane right-axis and grid overrides.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Panes: plot areas stacked vertically that share the time scale, each with
 //! its own price scale.
 //!
@@ -50,11 +58,29 @@ pub struct PaneLayout {
     pub price_axis: RectPx,
 }
 
+/// Per-pane chrome overriding the global [`crate::appearance::Appearance`].
+///
+/// `None` follows the chart-wide setting; the time axis and its gutter stay
+/// shared by all panes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaneAppearance {
+    /// Price labels and their gutter contribution for this pane.
+    pub price_axis: Option<bool>,
+    /// Price axis line segment for this pane.
+    pub price_axis_line: Option<bool>,
+    /// Horizontal grid lines in this pane.
+    pub grid_horizontal: Option<bool>,
+    /// Vertical grid lines in this pane.
+    pub grid_vertical: Option<bool>,
+}
+
 /// A pane of a chart.
 #[derive(Clone, Debug)]
 pub(crate) struct Pane {
     pub(crate) id: PaneId,
     pub(crate) stretch: f32,
+    /// Per-pane chrome overrides.
+    pub(crate) appearance: PaneAppearance,
     /// The right price scale.
     pub(crate) price_scale: PriceScale,
     /// Overlay scale of a volume series sharing the pane with candles.
@@ -89,6 +115,7 @@ impl Pane {
         Self {
             id,
             stretch: sanitize_stretch(stretch),
+            appearance: PaneAppearance::default(),
             price_scale: PriceScale::new(PRICE_MARGINS),
             volume_scale: PriceScale::new(VOLUME_MARGINS),
             ticks: Vec::with_capacity(256),

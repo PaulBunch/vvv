@@ -3,12 +3,16 @@
 
 //! Viewport application and live view read-back tests.
 
+use ferrochart_core::geom::PointCss;
 use ferrochart_core::interaction::{InputEvent, Key, Modifiers};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::testing::MonoMeasurer;
-use vvv_core::{AxisView, Dataset, NamedSeries, OhlcBars, Series, ViewMode, ViewState};
+use vvv_core::{
+    AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, PRIMARY_PANE, PaneViewState, Series,
+    VOLUME_PANE, ViewMode, ViewState, VolumeMode,
+};
 
-use super::support::{TestResult, view};
+use super::support::{TestResult, dataset, view};
 use crate::chart_view::ChartView;
 
 #[test]
@@ -249,6 +253,97 @@ fn empty_time_index_view_is_a_no_op() -> TestResult {
     assert!(view.apply_view(auto, 2)?);
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.take_engine_view_state(), None);
+    Ok(())
+}
+
+#[test]
+fn secondary_pane_view_is_applied_and_read_back_without_touching_primary() -> TestResult {
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 1.0);
+    view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let pane = view.volume_pane.ok_or("no volume pane")?;
+
+    let primary = ViewState {
+        x: AxisView::auto(),
+        left: AxisView::auto(),
+        right: AxisView::manual(90.0, 130.0),
+    };
+    assert!(view.apply_view(primary, 10)?);
+    let secondary = PaneViewState {
+        right: AxisView::manual(10.0, 20.0),
+    };
+    assert!(view.apply_pane_view(VOLUME_PANE, secondary, 10)?);
+    assert!(!view.apply_pane_view(VOLUME_PANE, secondary, 10)?);
+    view.build_frame(0.0, &MonoMeasurer);
+
+    let scale = view
+        .chart
+        .price_scale(pane, ScaleSide::Right)
+        .ok_or("no pane scale")?;
+    assert_eq!(scale.range(), (10.0, 20.0));
+    assert!(!scale.auto_scale());
+    let main_pane = view.chart.main_pane();
+    let main_scale = view
+        .chart
+        .price_scale(main_pane, ScaleSide::Right)
+        .ok_or("no main scale")?;
+    assert_eq!(main_scale.range(), (90.0, 130.0));
+    assert!(!main_scale.auto_scale());
+
+    // Applying a manual pane range is already in sync.
+    assert!(view.take_engine_pane_view_states().is_empty());
+
+    // An interactive change on the pane's scale is read back once.
+    view.chart
+        .price_scale(pane, ScaleSide::Right)
+        .ok_or("no pane scale")?
+        .set_range(30.0, 40.0)?;
+    let states = view.take_engine_pane_view_states();
+    assert_eq!(states.len(), 1, "expected one pane read-back");
+    assert_eq!(states[0].0, VOLUME_PANE);
+    assert_eq!(states[0].1.right.mode, ViewMode::Manual);
+    assert!((states[0].1.right.min - 30.0).abs() < 1e-6);
+    assert!((states[0].1.right.max - 40.0).abs() < 1e-6);
+    assert!(view.take_engine_pane_view_states().is_empty());
+    Ok(())
+}
+
+#[test]
+fn click_points_map_to_logical_panes() -> TestResult {
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 2.0);
+    view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let main = view.chart.main_pane();
+    let pane = view.volume_pane.ok_or("no volume pane")?;
+    let main_plot = view.chart.pane_layout(main).ok_or("main")?.plot;
+    let pane_plot = view.chart.pane_layout(pane).ok_or("pane")?.plot;
+    let main_mid = (main_plot.y + main_plot.h * 0.5) / 2.0;
+    let pane_mid = (pane_plot.y + pane_plot.h * 0.5) / 2.0;
+    assert_eq!(
+        view.pane_at(PointCss {
+            x: 40.0,
+            y: main_mid
+        }),
+        Some(PRIMARY_PANE)
+    );
+    assert_eq!(
+        view.pane_at(PointCss {
+            x: 40.0,
+            y: pane_mid
+        }),
+        Some(VOLUME_PANE)
+    );
+    assert_eq!(
+        view.pane_at(PointCss { x: 40.0, y: 99.0 }),
+        None,
+        "below the panes is outside"
+    );
     Ok(())
 }
 

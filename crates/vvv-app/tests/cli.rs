@@ -386,7 +386,7 @@ fn series_add_uses_registered_dataset_and_rejects_duplicates()
 }
 
 #[test]
-fn chart_volume_pane_size_and_pane_selector_errors() -> Result<(), Box<dyn std::error::Error>> {
+fn volume_pane_size_and_pane_style_commands() -> Result<(), Box<dyn std::error::Error>> {
     let ohlc = fixture("ohlc.csv");
     let open = format!(
         "{} ohlc=open,high,low,close volume=volume",
@@ -396,19 +396,28 @@ fn chart_volume_pane_size_and_pane_selector_errors() -> Result<(), Box<dyn std::
         .args([
             "exec",
             open.as_str(),
-            "chart volume=pane",
-            "chart volume-size=0.4",
-            "chart pane=1 series=1 mark=line",
+            "series-style volume=pane",
+            "view-style overlay-height=0.4",
+            "view-style pane=2 height=0.35",
+            "series-style pane=1 series=1 mark=line",
         ])
         .output()?;
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("chart volume pane"), "{stdout}");
-    assert!(stdout.contains("volume-size 0.4"), "{stdout}");
+    assert!(stdout.contains("volume pane"), "{stdout}");
+    assert!(stdout.contains("overlay-height 0.4"), "{stdout}");
+    assert!(
+        stdout.contains("view-style pane 2: height 0.35"),
+        "{stdout}"
+    );
     assert!(output.stderr.is_empty());
 
     let output = vvv()
-        .args(["exec", open.as_str(), "chart pane=2 grid=false"])
+        .args(["exec", open.as_str(), "view-style pane=2 grid=false"])
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr)?;
@@ -418,26 +427,24 @@ fn chart_volume_pane_size_and_pane_selector_errors() -> Result<(), Box<dyn std::
         .args([
             "exec",
             open.as_str(),
-            "chart volume=pane",
-            "chart pane=2 grid=false",
+            "series-style volume=pane",
+            "view-style pane=2 grid=false",
         ])
         .output()?;
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr)?;
     assert!(
-        stderr.contains("chart-level options are not applicable to pane 2"),
-        "{stderr}"
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("view-style pane 2: grid off"), "{stdout}");
 
     let output = vvv()
-        .args(["exec", open.as_str(), "range 0 1 pane=1"])
+        .args(["exec", open.as_str(), "range 0 1 pane=2"])
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr)?;
-    assert!(
-        stderr.contains("selector `pane=` is not supported"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("pane 2 is not available"), "{stderr}");
     Ok(())
 }
 

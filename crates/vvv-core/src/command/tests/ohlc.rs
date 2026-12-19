@@ -93,32 +93,32 @@ fn ohlc_rejects_left_value_axis() -> TestResult {
 }
 
 #[test]
-fn ohlc_chart_supports_color_visible_axis_grid() -> TestResult {
+fn ohlc_view_and_series_style_support_presentation_and_chrome() -> TestResult {
     let mut state = open_ohlc_fixture()?;
     let generation = state.data_generation();
 
-    state.execute("chart color=#8ec07c")?;
+    state.execute("series-style color=#8ec07c")?;
     assert_eq!(
         series_presentation(&state, 0).color,
         Some(Color::rgb(0x8e, 0xc0, 0x7c))
     );
 
-    state.execute("chart visible=false")?;
+    state.execute("series-style visible=false")?;
     assert!(!series_presentation(&state, 0).visible);
 
-    state.execute("chart axes=x grid=false")?;
+    state.execute("view-style axes=x grid=false")?;
     let style = state.chart_style();
     assert_eq!(style.x.grid, Some(false));
     assert_eq!(style.left.grid, None);
     assert_eq!(style.right.grid, None);
 
-    state.execute("chart axes=right axis=false")?;
+    state.execute("view-style axes=right axis=false")?;
     let style = state.chart_style();
     assert_eq!(style.right.visible, Some(false));
     assert_eq!(style.x.visible, None);
     assert_eq!(style.left.visible, None);
 
-    state.execute("chart axis=auto")?;
+    state.execute("view-style axis=auto")?;
     let style = state.chart_style();
     assert_eq!(style.x.visible, None);
     assert_eq!(style.left.visible, None);
@@ -129,10 +129,10 @@ fn ohlc_chart_supports_color_visible_axis_grid() -> TestResult {
 }
 
 #[test]
-fn ohlc_chart_sets_volume_mode_and_size() -> TestResult {
+fn ohlc_volume_mode_and_overlay_height_are_validated() -> TestResult {
     let mut state = open_ohlc_fixture()?;
-    assert_eq!(state.chart_style().volume, VolumeMode::Overlay);
-    assert_eq!(state.chart_style().volume_size, 0.25);
+    assert_eq!(series_presentation(&state, 0).volume, VolumeMode::Overlay);
+    assert_eq!(state.chart_style().overlay_height, 0.25);
 
     for (value, mode) in [
         ("false", VolumeMode::Off),
@@ -145,47 +145,58 @@ fn ohlc_chart_sets_volume_mode_and_size() -> TestResult {
         ("overlay", VolumeMode::Overlay),
         ("pane", VolumeMode::Pane),
     ] {
-        let output = state.execute(&format!("chart volume={value}"))?;
+        let output = state.execute(&format!("series-style volume={value}"))?;
         assert!(
             output
                 .message
-                .contains(&format!("chart volume {}", mode.as_str())),
+                .contains(&format!("volume {}", mode.as_str())),
             "{value}: {}",
             output.message
         );
-        assert_eq!(state.chart_style().volume, mode, "volume={value}");
+        assert_eq!(
+            series_presentation(&state, 0).volume,
+            mode,
+            "volume={value}"
+        );
     }
 
-    let output = state.execute("chart volume-size=0.4")?;
+    let output = state.execute("view-style overlay-height=0.4")?;
     assert!(
-        output.message.contains("volume-size 0.4"),
+        output.message.contains("overlay-height 0.4"),
         "{}",
         output.message
     );
-    assert!((state.chart_style().volume_size - 0.4).abs() < 1e-6);
+    assert!((state.chart_style().overlay_height - 0.4).abs() < 1e-6);
 
-    let before = state.chart_style();
+    let before_style = state.chart_style();
+    let before_volume = series_presentation(&state, 0).volume;
     for line in [
-        "chart volume-size=0.04",
-        "chart volume-size=0.51",
-        "chart volume-size=nan",
-        "chart volume-size=abc",
-        "chart volume=maybe",
+        "view-style overlay-height=0",
+        "view-style overlay-height=1",
+        "view-style overlay-height=nan",
+        "view-style overlay-height=abc",
+        "series-style volume=maybe",
+        "view-style volume-size=0.4",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
-        assert_eq!(state.chart_style(), before, "changed after `{line}`");
+        assert_eq!(state.chart_style(), before_style, "changed after `{line}`");
+        assert_eq!(
+            series_presentation(&state, 0).volume,
+            before_volume,
+            "volume changed after `{line}`"
+        );
     }
     Ok(())
 }
 
 #[test]
-fn volume_size_is_rejected_on_plain_datasets() -> TestResult {
+fn overlay_height_is_rejected_on_plain_datasets() -> TestResult {
     let mut state = open_chart_dataset("chart-volume-size-plain", "x,a\n1,10\n2,20\n", "a")?;
     let style = state.chart_style();
-    let error = state.execute("chart volume-size=0.3").unwrap_err();
+    let error = state.execute("view-style overlay-height=0.3").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: volume-size is only available for OHLC datasets"
+        "view-style: overlay-height is only available for OHLC datasets"
     );
     assert_eq!(state.chart_style(), style);
     Ok(())
@@ -198,35 +209,140 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
     assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
 
     for line in [
-        "chart pane=1",
-        "chart pane=0 grid=false",
-        "chart pane=abc grid=false",
-        "chart pane=2 grid=false",
-        "chart pane=3 grid=false",
-        "chart pane=2 mark=line",
-        "chart pane=2 series=1 mark=line",
+        "view-style pane=1",
+        "view-style pane=0 grid=false",
+        "view-style pane=abc grid=false",
+        "view-style pane=2 grid=false",
+        "view-style pane=3 grid=false",
+        "series-style pane=2 mark=line",
+        "series-style pane=0 mark=line",
+        "view-style pane=1 height=0.3",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
     }
     assert_eq!(state.chart_style(), ChartStyle::default());
 
-    // Pane 1 with series or chart keys is accepted.
-    state.execute("chart pane=1 series=1 mark=line")?;
+    // Pane 1 with series or chrome keys is accepted.
+    state.execute("series-style pane=1 series=1 mark=line")?;
     assert_eq!(series_presentation(&state, 0).mark, MarkKind::Line);
+    state.execute("view-style pane=1 grid=false")?;
+    assert_eq!(state.chart_style().right.grid, Some(false));
 
-    // Volume in pane mode makes Pane 2 available, but it still has no view
-    // series or chart-level options yet.
-    state.execute("chart volume=pane")?;
+    // Volume in pane mode makes Pane 2 available.
+    state.execute("series-style volume=pane")?;
     assert_eq!(state.view_panes(view), [PRIMARY_PANE, VOLUME_PANE]);
-    assert!(state.execute("chart pane=2 mark=line").is_err());
-    assert!(state.execute("chart pane=2 grid=false").is_err());
-    state.execute("chart volume=off")?;
+    assert_eq!(state.focus_coordinates(), "v:1 p:1");
+    state.set_view_active_pane(view, Some(VOLUME_PANE))?;
+    assert_eq!(state.focus_coordinates(), "v:1 p:2");
+    state.set_view_active_pane(view, Some(PRIMARY_PANE))?;
+
+    // Pane 2 has its own chrome, height and right scale, but no view series.
+    state.execute("view-style pane=2 grid=false axis=false")?;
+    let pane_style = state.view_pane_style_for(view, VOLUME_PANE);
+    assert_eq!(pane_style.right.grid, Some(false));
+    assert_eq!(pane_style.right.visible, Some(false));
+    assert_eq!(pane_style.height, DEFAULT_PANE_HEIGHT);
+    assert_eq!(state.chart_style().right.visible, None, "primary untouched");
+
+    state.execute("view-style pane=2 height=0.4")?;
+    assert!((state.view_pane_style_for(view, VOLUME_PANE).height - 0.4).abs() < 1e-6);
+    for line in [
+        "view-style pane=2 height=0",
+        "view-style pane=2 height=1",
+        "view-style pane=2 height=nan",
+        "view-style pane=2 overlay-height=0.3",
+        "view-style pane=2 axes=x grid=false",
+        "view-style pane=2 axes=left grid=false",
+        "series-style pane=2 mark=line",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+
+    state.execute("series-style volume=off")?;
     assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+    let error = state.execute("view-style pane=2 grid=false").unwrap_err();
+    assert!(
+        error.to_string().contains("pane 2 is not available"),
+        "{error}"
+    );
 
     let mut plain = open_chart_dataset("chart-pane-plain", "x,a\n1,10\n2,20\n", "a")?;
     let view = plain.focus_path().view.ok_or("view")?;
     assert!(plain.view_panes(view).is_empty());
-    assert!(plain.execute("chart pane=1 grid=false").is_err());
+    let error = plain.execute("view-style pane=1 grid=false").unwrap_err();
+    assert!(
+        error.to_string().contains("only available on OHLC views"),
+        "{error}"
+    );
+    let error = plain.execute("range 0 1 pane=1").unwrap_err();
+    assert!(
+        error.to_string().contains("only available on OHLC views"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn pane_viewport_commands_target_the_selected_right_scale() -> TestResult {
+    let mut state = open_ohlc_fixture()?;
+    let view = state.focus_path().view.ok_or("view")?;
+    state.execute("series-style volume=pane")?;
+    let primary_before = state.view_state();
+
+    state.execute("range 100 200 axis=right pane=2")?;
+    let pane = state.view_pane_view_state_for(view, VOLUME_PANE);
+    assert_eq!(pane.right.mode, ViewMode::Manual);
+    assert_eq!((pane.right.min, pane.right.max), (100.0, 200.0));
+    assert_eq!(state.view_state(), primary_before, "primary changed");
+
+    state.execute("zoom 2 axis=right pane=2")?;
+    let pane = state.view_pane_view_state_for(view, VOLUME_PANE);
+    assert!((pane.right.min - 125.0).abs() < 1e-6);
+    assert!((pane.right.max - 175.0).abs() < 1e-6);
+
+    state.execute("pan 0 5 axis=right pane=2")?;
+    let pane = state.view_pane_view_state_for(view, VOLUME_PANE);
+    assert!((pane.right.min - 130.0).abs() < 1e-6);
+    assert!((pane.right.max - 180.0).abs() < 1e-6);
+    assert_eq!(state.view_state(), primary_before, "primary changed");
+
+    state.execute("pin axis=right pane=2")?;
+    assert_eq!(
+        state.view_pane_view_state_for(view, VOLUME_PANE).right.mode,
+        ViewMode::Manual
+    );
+    state.execute("fit axes=right pane=2")?;
+    assert_eq!(
+        state.view_pane_view_state_for(view, VOLUME_PANE).right.mode,
+        ViewMode::Auto
+    );
+
+    // Shared time navigation with pane= still changes the shared X axis.
+    state.execute("range 1704153600 1704171600 pane=2")?;
+    assert_eq!(state.axis_view(ViewAxis::X).mode, ViewMode::Manual);
+    assert_eq!(state.axis_view(ViewAxis::X).min, 1_704_153_600.0);
+
+    for line in [
+        "range 0 10 axis=right pane=3",
+        "zoom 2 pane=2",
+        "fit axis=x pane=2",
+        "pin pane=2 axis=left",
+    ] {
+        if line == "zoom 2 pane=2" {
+            assert!(state.execute(line).is_ok(), "valid shared x zoom");
+        } else {
+            assert!(state.execute(line).is_err(), "accepted `{line}`");
+        }
+    }
+
+    state.execute("series-style volume=overlay")?;
+    let error = state
+        .execute("range 0 10 axis=right pane=2")
+        .expect_err("pane 2 gone");
+    assert!(
+        error.to_string().contains("pane 2 is not available"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -236,9 +352,12 @@ fn ohlc_without_volume_rejects_volume_pane() -> TestResult {
     let path = quote(&fixture("ohlc.csv").to_string_lossy());
     state.execute(&format!("open {path} ohlc=open,high,low,close"))?;
     let view = state.focus_path().view.ok_or("view")?;
-    let error = state.execute("chart volume=pane").unwrap_err();
-    assert_eq!(error.to_string(), "chart: volume=pane requires volume data");
-    assert_eq!(state.chart_style().volume, VolumeMode::Overlay);
+    let error = state.execute("series-style volume=pane").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "series-style: volume=pane requires volume data"
+    );
+    assert_eq!(series_presentation(&state, 0).volume, VolumeMode::Overlay);
     assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
     Ok(())
 }
@@ -247,21 +366,21 @@ fn ohlc_without_volume_rejects_volume_pane() -> TestResult {
 fn volume_is_rejected_on_plain_datasets_and_without_an_axis_option() -> TestResult {
     let mut state = open_chart_dataset("chart-volume-plain", "x,a\n1,10\n2,20\n", "a")?;
     let style = state.chart_style();
-    let error = state.execute("chart volume=false").unwrap_err();
+    let error = state.execute("series-style volume=false").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: volume is only available for OHLC datasets"
+        "series-style: volume is only available for OHLC datasets"
     );
     assert_eq!(state.chart_style(), style);
 
-    // `volume` is chart-level but not axis-scoped, so `axes=` still needs a
-    // real axis option next to it.
     let mut ohlc = open_ohlc_fixture()?;
     let style = ohlc.chart_style();
-    let error = ohlc.execute("chart axes=x volume=false").unwrap_err();
+    let error = ohlc
+        .execute("view-style axes=x overlay-height=0.3")
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: axes= needs at least one chart option (axis, axis-line, grid)"
+        "view-style: axes= needs at least one option (axis, axis-line, grid)"
     );
     assert_eq!(ohlc.chart_style(), style);
     Ok(())
@@ -281,14 +400,13 @@ fn ohlc_defaults_to_candles_and_accepts_every_mark() -> TestResult {
         ("ohlc-bars", MarkKind::OhlcBars),
         ("ohlc", MarkKind::OhlcBars),
     ] {
-        state.execute(&format!("chart mark={token}"))?;
+        state.execute(&format!("series-style mark={token}"))?;
         assert_eq!(series_presentation(&state, 0).mark, kind, "mark={token}");
     }
 
-    // `fill-alpha` applies to every OHLC mark; `base` needs `area`/`bars`.
-    state.execute("chart fill-alpha=0.4")?;
+    state.execute("series-style fill-alpha=0.4")?;
     assert_eq!(series_presentation(&state, 0).fill_alpha, Some(0.4));
-    state.execute("chart mark=area base=100")?;
+    state.execute("series-style mark=area base=100")?;
     let presentation = series_presentation(&state, 0);
     assert_eq!(presentation.base, 100.0);
     Ok(())
@@ -299,101 +417,82 @@ fn candles_mark_is_rejected_on_plain_datasets() -> TestResult {
     let mut state = open_chart_dataset("chart-candles-plain", "x,a\n1,10\n2,20\n", "a")?;
     let before = series_presentation(&state, 0).clone();
 
-    let error = state.execute("chart mark=candles").unwrap_err();
+    let error = state.execute("series-style mark=candles").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: mark=candles is only available for OHLC datasets"
+        "series-style: mark=candles is only available for OHLC datasets"
     );
     assert_eq!(series_presentation(&state, 0), &before);
 
-    let error = state.execute("chart mark=ohlc-bars").unwrap_err();
+    let error = state.execute("series-style mark=ohlc-bars").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: mark=ohlc-bars is only available for OHLC datasets"
+        "series-style: mark=ohlc-bars is only available for OHLC datasets"
     );
     assert_eq!(series_presentation(&state, 0), &before);
     Ok(())
 }
 
 #[test]
-fn ohlc_chart_rejects_inapplicable_keys() -> TestResult {
+fn ohlc_series_style_rejects_inapplicable_keys() -> TestResult {
     let mut state = open_ohlc_fixture()?;
     let style = state.chart_style();
     let presentation = series_presentation(&state, 0).clone();
 
-    // These stay unavailable on OHLC datasets for every mark.
     for key in ["y-axis=left", "stack=x", "band=0.5"] {
-        let command = format!("chart {key}");
+        let command = format!("series-style {key}");
         assert!(
             matches!(state.execute(&command), Err(CommandError::Execution(message)) if message.contains("not applicable to OHLC datasets")),
             "accepted {command}"
         );
-        assert_eq!(
-            state.chart_style(),
-            style,
-            "style changed after `{command}`"
-        );
-        assert_eq!(
-            series_presentation(&state, 0),
-            &presentation,
-            "presentation changed after `{command}`"
-        );
+        assert_eq!(state.chart_style(), style);
+        assert_eq!(series_presentation(&state, 0), &presentation);
     }
 
-    // Candles (the default) do not apply the close-projection-only keys.
     for (option, expected) in [
         (
             "line-width=2",
-            "chart: line-width is not applicable to mark=candles on OHLC datasets",
+            "series-style: line-width is not applicable to mark=candles on OHLC datasets",
         ),
         (
             "line-style=dashed",
-            "chart: line-style is not applicable to mark=candles on OHLC datasets",
+            "series-style: line-style is not applicable to mark=candles on OHLC datasets",
         ),
         (
             "step=true",
-            "chart: step is not applicable to mark=candles on OHLC datasets",
+            "series-style: step is not applicable to mark=candles on OHLC datasets",
         ),
         (
             "base=1",
-            "chart: base is not applicable to mark=candles on OHLC datasets",
+            "series-style: base is not applicable to mark=candles on OHLC datasets",
         ),
     ] {
-        let command = format!("chart {option}");
+        let command = format!("series-style {option}");
         assert!(
             matches!(state.execute(&command), Err(CommandError::Execution(message)) if message == expected),
             "accepted {command}"
         );
-        assert_eq!(
-            state.chart_style(),
-            style,
-            "style changed after `{command}`"
-        );
-        assert_eq!(
-            series_presentation(&state, 0),
-            &presentation,
-            "presentation changed after `{command}`"
-        );
+        assert_eq!(state.chart_style(), style);
+        assert_eq!(series_presentation(&state, 0), &presentation);
     }
 
-    // `fill-alpha` is supported on OHLC and changes the series.
-    state.execute("chart fill-alpha=0.5")?;
+    state.execute("series-style fill-alpha=0.5")?;
     assert_eq!(series_presentation(&state, 0).fill_alpha, Some(0.5));
 
-    // `axis-line` is supported on OHLC: it changes the chart-level style.
-    state.execute("chart axes=right axis-line=false")?;
+    state.execute("view-style axes=right axis-line=false")?;
     assert_eq!(state.chart_style().right.line_visible, Some(false));
-    state.execute("chart axes=x axis-line=true")?;
+    state.execute("view-style axes=x axis-line=true")?;
     assert_eq!(state.chart_style().x.line_visible, Some(true));
     Ok(())
 }
 
 #[test]
-fn ohlc_chart_accepts_close_keys_on_the_matching_marks() -> TestResult {
+fn ohlc_series_style_accepts_close_keys_on_the_matching_marks() -> TestResult {
     let mut state = open_ohlc_fixture()?;
 
-    // Area: line-width, line-style, step, base and log all apply.
-    state.execute("chart mark=area line-width=3 line-style=dashed step=true base=100 log=true")?;
+    state.execute(
+        "series-style mark=area line-width=3 line-style=dashed step=true base=100 log=true",
+    )?;
     let presentation = series_presentation(&state, 0);
     assert_eq!(presentation.mark, MarkKind::Area);
     assert_eq!(presentation.line_width, 3.0);
@@ -402,75 +501,68 @@ fn ohlc_chart_accepts_close_keys_on_the_matching_marks() -> TestResult {
     assert_eq!(presentation.base, 100.0);
     assert!(presentation.log);
 
-    // Bars: base and fill-alpha apply.
-    state.execute("chart mark=bars base=50 fill-alpha=0.4")?;
+    state.execute("series-style mark=bars base=50 fill-alpha=0.4")?;
     let presentation = series_presentation(&state, 0);
     assert_eq!(presentation.mark, MarkKind::Bars);
     assert_eq!(presentation.base, 50.0);
     assert_eq!(presentation.fill_alpha, Some(0.4));
 
-    // Scatter: marker-size is the marker diameter.
-    state.execute("chart mark=scatter marker-size=5")?;
+    state.execute("series-style mark=scatter marker-size=5")?;
     assert_eq!(series_presentation(&state, 0).marker_size, Some(5.0));
 
-    // `log=false` is always accepted, even on non-positive prices.
-    state.execute("chart log=false")?;
+    state.execute("series-style log=false")?;
     assert!(!series_presentation(&state, 0).log);
     Ok(())
 }
 
 #[test]
-fn ohlc_chart_rejects_close_keys_by_mark() -> TestResult {
+fn ohlc_series_style_rejects_close_keys_by_mark() -> TestResult {
     let mut state = open_ohlc_fixture()?;
     let presentation = series_presentation(&state, 0).clone();
 
     for (command, expected) in [
         (
-            "chart mark=candles line-width=2",
-            "chart: line-width is not applicable to mark=candles on OHLC datasets",
+            "series-style mark=candles line-width=2",
+            "series-style: line-width is not applicable to mark=candles on OHLC datasets",
         ),
         (
-            "chart mark=ohlc-bars line-width=2",
-            "chart: line-width is not applicable to mark=ohlc-bars on OHLC datasets",
+            "series-style mark=ohlc-bars line-width=2",
+            "series-style: line-width is not applicable to mark=ohlc-bars on OHLC datasets",
         ),
         (
-            "chart mark=scatter line-style=dashed",
-            "chart: line-style is not applicable to mark=scatter on OHLC datasets",
+            "series-style mark=scatter line-style=dashed",
+            "series-style: line-style is not applicable to mark=scatter on OHLC datasets",
         ),
         (
-            "chart mark=bars line-style=dashed",
-            "chart: line-style is not applicable to mark=bars on OHLC datasets",
+            "series-style mark=bars line-style=dashed",
+            "series-style: line-style is not applicable to mark=bars on OHLC datasets",
         ),
         (
-            "chart mark=scatter step=true",
-            "chart: step is not applicable to mark=scatter on OHLC datasets",
+            "series-style mark=scatter step=true",
+            "series-style: step is not applicable to mark=scatter on OHLC datasets",
         ),
         (
-            "chart mark=bars step=true",
-            "chart: step is not applicable to mark=bars on OHLC datasets",
+            "series-style mark=bars step=true",
+            "series-style: step is not applicable to mark=bars on OHLC datasets",
         ),
         (
-            "chart mark=line base=1",
-            "chart: base is not applicable to mark=line on OHLC datasets",
+            "series-style mark=line base=1",
+            "series-style: base is not applicable to mark=line on OHLC datasets",
         ),
         (
-            "chart mark=scatter line-width=5",
-            "chart: line-width is not applicable to scatter marks; use marker-size",
+            "series-style mark=scatter line-width=5",
+            "series-style: line-width is not applicable to scatter marks; use marker-size",
         ),
         (
-            "chart mark=line marker-size=5",
-            "chart: marker-size is only applicable to scatter marks",
+            "series-style mark=line marker-size=5",
+            "series-style: marker-size is only applicable to scatter marks",
         ),
     ] {
         assert!(
             matches!(state.execute(command), Err(CommandError::Execution(message)) if message == expected),
             "accepted {command}"
         );
-        assert_eq!(
-            series_presentation(&state, 0),
-            &presentation,
-            "presentation changed after `{command}`"
-        );
+        assert_eq!(series_presentation(&state, 0), &presentation);
     }
     Ok(())
 }
@@ -490,15 +582,14 @@ fn ohlc_log_rejects_non_positive_prices() -> TestResult {
     let _ = std::fs::remove_file(&dataset);
     let before = series_presentation(&state, 0).clone();
 
-    let error = state.execute("chart log=true").unwrap_err();
+    let error = state.execute("series-style log=true").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "chart: log axis needs positive prices; series `ohlc` has non-positive lows"
+        "series-style: log axis needs positive prices; series `ohlc` has non-positive lows"
     );
     assert_eq!(series_presentation(&state, 0), &before);
 
-    // Disabling log is always accepted.
-    state.execute("chart log=false")?;
+    state.execute("series-style log=false")?;
     assert!(!series_presentation(&state, 0).log);
     Ok(())
 }

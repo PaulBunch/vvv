@@ -108,7 +108,7 @@ fn help_groups_commands_and_aligns_descriptions() -> TestResult {
     assert!(
         output
             .message
-            .starts_with("zoom <factor> [axis=<id>] [view=<id>]\n  Zoom one axis")
+            .starts_with("zoom <factor> [axis=<id>] [pane=<id>] [view=<id>]\n  Zoom one axis")
     );
     assert!(output.message.contains("aliases: z"));
     assert!(output.message.contains("category: Viewport & Navigation"));
@@ -472,25 +472,46 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
 }
 
 #[test]
-fn help_chart_lists_the_command_and_category() -> TestResult {
+fn help_view_and_series_style_list_their_keys() -> TestResult {
     let mut state = CoreState::new();
-    let detail = state.execute("help chart")?;
-    assert!(detail.message.starts_with(
-        "chart [axes=<selector>] [series=<ref>] [pane=<id>] [view=<id>] [key=value ...]"
-    ));
+    let detail = state.execute("help view-style")?;
+    assert!(
+        detail
+            .message
+            .starts_with("view-style [axes=<list>] [pane=<id>] [view=<id>] [key=value ...]")
+    );
     for key in [
         "axes=<bottom|top|left|right|x|y|all>",
         "axis=<bool|auto>",
         "axis-line=<bool|auto>",
         "grid=<bool|auto>",
+        "overlay-height=<0..1>",
+        "height=<0..1>",
+        "pane=<id>",
+    ] {
+        assert!(
+            detail.message.contains(key),
+            "help view-style missing `{key}`:\n{}",
+            detail.message
+        );
+    }
+    assert!(detail.message.contains("category: Chart & Series"));
+    assert!(detail.message.contains("examples:"));
+
+    let detail = state.execute("help series-style")?;
+    assert!(
+        detail
+            .message
+            .starts_with("series-style [series=<list>] [pane=<id>] [view=<id>] [key=value ...]")
+    );
+    for key in [
         "volume=<overlay|pane|off|bool>",
-        "volume-size=<0.05..=0.5>",
         "pane=<id>",
         "series=<id|name>",
-        "dataset=<id|name>",
         "mark=<line|area|scatter|bars|candles|ohlc-bars>",
         "color=<#rrggbb[,<#rrggbb>]|empty>",
         "line-width=<n>",
+        "marker-size=<n>",
         "line-style=<solid|dashed|dotted>",
         "fill-alpha=<0..1>",
         "base=<n>",
@@ -503,20 +524,23 @@ fn help_chart_lists_the_command_and_category() -> TestResult {
     ] {
         assert!(
             detail.message.contains(key),
-            "help chart missing `{key}`:\n{}",
+            "help series-style missing `{key}`:\n{}",
             detail.message
         );
     }
-    assert!(detail.message.contains("aliases: c"));
-    assert!(detail.message.contains("category: Chart & Series"));
+    assert!(!detail.message.contains("aliases:"));
+    assert!(!detail.message.contains("dataset=<id|name>"));
+    assert!(!detail.message.contains("overlay-height="));
     assert!(detail.message.contains("multi-target"));
     assert!(detail.message.contains("examples:"));
 
     let catalog = state.execute("help")?;
     assert!(catalog.message.contains("\n\nChart & Series\n"));
-    assert!(catalog.message.contains("\n  chart "));
+    assert!(catalog.message.contains("\n  view-style "));
+    assert!(catalog.message.contains("\n  series-style "));
+    assert!(!catalog.message.contains("\n  chart "));
     assert!(!catalog.message.contains("\n  chart ["));
-    assert_eq!(CATALOG.len(), 24);
+    assert_eq!(CATALOG.len(), 25);
     Ok(())
 }
 

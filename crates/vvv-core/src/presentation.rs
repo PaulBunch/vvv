@@ -14,6 +14,11 @@
 //! [`ChartStyle`] holds the view-level axis chrome (ticks/labels, axis line and
 //! grid) that is independent of any one series.
 
+/// Default fraction of the chart height used by an auxiliary overlay.
+pub const DEFAULT_OVERLAY_HEIGHT: f32 = 0.25;
+/// Default fraction of the chart height used by an auxiliary pane.
+pub const DEFAULT_PANE_HEIGHT: f32 = 0.25;
+
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -329,12 +334,26 @@ impl fmt::Display for VolumeMode {
     }
 }
 
+impl Serialize for VolumeMode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for VolumeMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::from_token(&token)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown volume mode `{token}`")))
+    }
+}
+
 /// Chart-level presentation shared by every series in a view.
 ///
-/// Each axis carries its own [`AxisStyle`], so `chart axes=` can target one
-/// side without touching the others. Series keep their own [`Presentation`];
-/// this struct only covers view-level axis chrome plus the OHLC volume mode
-/// and pane height.
+/// Each axis carries its own [`AxisStyle`], so `view-style axes=` can target
+/// one side without touching the others. Series keep their own
+/// [`Presentation`]; this struct only covers view-level axis chrome and the
+/// overlay height.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartStyle {
     /// Horizontal (X) axis chrome.
@@ -343,10 +362,9 @@ pub struct ChartStyle {
     pub left: AxisStyle,
     /// Right value axis chrome.
     pub right: AxisStyle,
-    /// Where OHLC volume is drawn; ignored by non-OHLC datasets.
-    pub volume: VolumeMode,
-    /// Fraction of the chart height used by the volume pane (`0.05..=0.5`).
-    pub volume_size: f32,
+    /// Fraction of the chart height used by an auxiliary overlay
+    /// (`0 < overlay_height < 1`).
+    pub overlay_height: f32,
 }
 
 impl Default for ChartStyle {
@@ -355,8 +373,28 @@ impl Default for ChartStyle {
             x: AxisStyle::default(),
             left: AxisStyle::default(),
             right: AxisStyle::default(),
-            volume: VolumeMode::Overlay,
-            volume_size: 0.25,
+            overlay_height: DEFAULT_OVERLAY_HEIGHT,
+        }
+    }
+}
+
+/// Chrome and height of one auxiliary chart pane.
+///
+/// The primary pane keeps its chrome in [`ChartStyle`]; auxiliary panes (now
+/// the volume pane) carry their own right-axis chrome and height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneStyle {
+    /// Right value axis chrome of this pane.
+    pub right: AxisStyle,
+    /// Fraction of the chart height used by this pane (`0 < height < 1`).
+    pub height: f32,
+}
+
+impl Default for PaneStyle {
+    fn default() -> Self {
+        Self {
+            right: AxisStyle::default(),
+            height: DEFAULT_PANE_HEIGHT,
         }
     }
 }
@@ -401,6 +439,8 @@ pub struct Presentation {
     pub visible: bool,
     /// Fraction of a slot a bar fills; `None` keeps the vendor default.
     pub band: Option<f32>,
+    /// Where OHLC volume is drawn; ignored by non-OHLC series.
+    pub volume: VolumeMode,
 }
 
 impl Default for Presentation {
@@ -423,6 +463,7 @@ impl Default for Presentation {
             stack: None,
             visible: true,
             band: None,
+            volume: VolumeMode::Overlay,
         }
     }
 }
@@ -451,6 +492,7 @@ mod tests {
         assert_eq!(presentation.stack, None);
         assert!(presentation.visible);
         assert_eq!(presentation.band, None);
+        assert_eq!(presentation.volume, VolumeMode::Overlay);
     }
 
     #[test]
@@ -460,8 +502,7 @@ mod tests {
         assert_eq!(style.x, auto);
         assert_eq!(style.left, auto);
         assert_eq!(style.right, auto);
-        assert_eq!(style.volume, VolumeMode::Overlay);
-        assert_eq!(style.volume_size, 0.25);
+        assert_eq!(style.overlay_height, 0.25);
         assert_eq!(auto.visible, None);
         assert_eq!(auto.line_visible, None);
         assert_eq!(auto.grid, None);
@@ -539,6 +580,7 @@ mod tests {
             stack: Some("volume".to_string()),
             visible: false,
             band: Some(0.6),
+            volume: VolumeMode::Pane,
         };
         let json = serde_json::to_value(&presentation)?;
         assert_eq!(json["mark"], json!("candles"));
@@ -547,6 +589,7 @@ mod tests {
         assert_eq!(json["marker_size"], json!(4.0));
         assert_eq!(json["line_style"], json!("dashed"));
         assert_eq!(json["y_axis"], json!("right"));
+        assert_eq!(json["volume"], json!("pane"));
         assert!(
             json["band"]
                 .as_f64()

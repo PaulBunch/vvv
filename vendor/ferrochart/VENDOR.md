@@ -40,6 +40,8 @@ The ninth aligns double-click and axis panning across both engines: in `Chart`, 
 
 The tenth adds `Chart::volume_scale(PaneId)`, exposing a pane's overlay volume scale so the host can set the volume overlay height; `chart.rs` carries the dual copyright header.
 
+The eleventh adds per-pane chrome overrides: `ferrochart_core::pane::PaneAppearance` (`price_axis`, `price_axis_line`, `grid_horizontal`, `grid_vertical`) on `Pane`, plus `Chart::pane_appearance(PaneId)` / `Chart::set_pane_appearance(PaneId, PaneAppearance)`; axis gutter/label layout, `price_axis_line` and grid emission honour each pane's overrides. `pane.rs` and `chart.rs` carry the dual copyright header.
+
 `ferrochart-text` adds `TextEngine::set_default_font`, the font that answers `FontId(0)`, so the host can make its own font the engine default without changing `Plot`/`Chart`; its `src/lib.rs` carries the dual copyright header. The first-party Lilex font lives outside the vendor tree in `crates/vvv-chart/assets/fonts`; the bundled JetBrains subset stays in the engine as the fallback for glyphs Lilex lacks (`□ ▲ ▼`).
 
 All other library source files (`src/`) are unmodified from upstream. Keyboard navigation for time-charts stays in `ferrochart-core`; the `ferrochart-plot` implementation is a separate, minimal copy of the same semantics, so the two crates remain independent. A shared helper can be considered if the duplication becomes a problem or the changes are sent upstream.

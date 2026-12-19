@@ -170,77 +170,85 @@ pub(super) fn parse_option_tristate(
     }
 }
 
-pub(super) fn parse_line_width(value: &str) -> Result<f32, CommandError> {
+pub(super) fn parse_line_width(command: &str, value: &str) -> Result<f32, CommandError> {
     value
         .parse::<f32>()
         .ok()
         .filter(|width| width.is_finite() && *width > 0.0)
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "chart: line-width must be a finite number > 0, got `{value}`"
+                "{command}: line-width must be a finite number > 0, got `{value}`"
             ))
         })
 }
 
-pub(super) fn parse_marker_size(value: &str) -> Result<f32, CommandError> {
+pub(super) fn parse_marker_size(command: &str, value: &str) -> Result<f32, CommandError> {
     value
         .parse::<f32>()
         .ok()
         .filter(|size| size.is_finite() && *size > 0.0)
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "chart: marker-size must be a finite number > 0, got `{value}`"
+                "{command}: marker-size must be a finite number > 0, got `{value}`"
             ))
         })
 }
 
 /// Area fill opacity: a finite number in `0..=1`.
-pub(super) fn parse_fill_alpha(value: &str) -> Result<f32, CommandError> {
+pub(super) fn parse_fill_alpha(command: &str, value: &str) -> Result<f32, CommandError> {
     value
         .parse::<f32>()
         .ok()
         .filter(|alpha| alpha.is_finite() && (0.0..=1.0).contains(alpha))
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "chart: fill-alpha must be a finite number in 0..=1, got `{value}`"
+                "{command}: fill-alpha must be a finite number in 0..=1, got `{value}`"
             ))
         })
 }
 
 /// Bar slot fraction: a finite number in `0..=1` with a positive width.
-pub(super) fn parse_band(value: &str) -> Result<f32, CommandError> {
+pub(super) fn parse_band(command: &str, value: &str) -> Result<f32, CommandError> {
     value
         .parse::<f32>()
         .ok()
         .filter(|band| band.is_finite() && *band > 0.0 && *band <= 1.0)
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "chart: band must be a finite number in 0..=1, got `{value}`"
+                "{command}: band must be a finite number in 0..=1, got `{value}`"
             ))
         })
 }
 
 /// Parses `volume=`: `overlay`, `pane`, `off` or boolean synonyms.
-pub(super) fn parse_volume_mode(value: &str) -> Result<VolumeMode, CommandError> {
+pub(super) fn parse_volume_mode(command: &str, value: &str) -> Result<VolumeMode, CommandError> {
     match value.to_ascii_lowercase().as_str() {
         "overlay" | "true" | "1" | "yes" => Ok(VolumeMode::Overlay),
         "pane" => Ok(VolumeMode::Pane),
         "off" | "false" | "0" | "no" => Ok(VolumeMode::Off),
         _ => Err(CommandError::execution(format!(
-            "chart: volume must be overlay, pane, off or a boolean, got `{value}`"
+            "{command}: volume must be overlay, pane, off or a boolean, got `{value}`"
         ))),
     }
 }
 
-/// Volume pane height fraction: a finite number in `0.05..=0.5`.
-pub(super) fn parse_volume_size(value: &str) -> Result<f32, CommandError> {
+/// Height fraction of an auxiliary overlay or pane.
+///
+/// The vendor lays panes out by any finite positive stretch factor, so a
+/// fraction in the open interval `(0, 1)` maps directly to a valid stretch
+/// pair (`fraction`, `1 - fraction`); pixel minimums are a UI drag concern.
+pub(super) fn parse_fraction_height(
+    command: &str,
+    key: &str,
+    value: &str,
+) -> Result<f32, CommandError> {
     value
         .parse::<f32>()
         .ok()
-        .filter(|size| size.is_finite() && (0.05..=0.5).contains(size))
+        .filter(|height| height.is_finite() && *height > 0.0 && *height < 1.0)
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "chart: volume-size must be a finite number in 0.05..=0.5, got `{value}`"
+                "{command}: {key} must be a finite number in 0..1 (exclusive), got `{value}`"
             ))
         })
 }
@@ -461,6 +469,7 @@ pub(super) fn value_axis_option(
 /// Rejects a log axis whose visible series on the prospective side have
 /// non-positive values, naming the first offending series.
 pub(super) fn validate_log_conflicts(
+    command: &str,
     dataset: &Dataset,
     updates: &[(usize, Presentation, String)],
 ) -> Result<(), CommandError> {
@@ -483,13 +492,13 @@ pub(super) fn validate_log_conflicts(
                     || bars.high.iter().any(|&high| high <= 0.0)
                 {
                     return Err(CommandError::execution(format!(
-                        "chart: log axis needs positive prices; series `{}` has non-positive lows",
+                        "{command}: log axis needs positive prices; series `{}` has non-positive lows",
                         named.name
                     )));
                 }
             } else if named.series.points().iter().any(|point| point.y <= 0.0) {
                 return Err(CommandError::execution(format!(
-                    "chart: log axis on the {} side needs positive values; series `{}` has non-positive Y",
+                    "{command}: log axis on the {} side needs positive values; series `{}` has non-positive Y",
                     side.as_str(),
                     named.name
                 )));
@@ -685,6 +694,15 @@ pub(super) fn ohlc_left_axis_error(command: &str) -> CommandError {
     ))
 }
 
+/// Applies one axis key to a single [`crate::AxisStyle`].
+pub(super) fn apply_axis_style(style: &mut crate::AxisStyle, key: ChartKey, value: Option<bool>) {
+    match key {
+        ChartKey::Visible => style.visible = value,
+        ChartKey::Line => style.line_visible = value,
+        ChartKey::Grid => style.grid = value,
+    }
+}
+
 /// Applies one axis key to a chart-style axis set.
 pub(super) fn apply_chart_axis_style(
     style: &mut ChartStyle,
@@ -700,11 +718,7 @@ pub(super) fn apply_chart_axis_style(
                     ViewAxis::Left => &mut style.left,
                     ViewAxis::Right => &mut style.right,
                 };
-                if key == ChartKey::Visible {
-                    slot.visible = value;
-                } else {
-                    slot.line_visible = value;
-                }
+                apply_axis_style(slot, key, value);
             }
             ChartKey::Grid => match axis {
                 ViewAxis::X => style.x.grid = value,

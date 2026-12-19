@@ -3,11 +3,20 @@
 
 //! Annotation overlay tests.
 
+use ferrochart_core::chart::{SeriesData, SeriesOptions};
+use ferrochart_core::frame::SeriesKind;
+use ferrochart_core::pane::PaneOptions;
 use ferrochart_core::testing::MonoMeasurer;
 use vvv_core::{
     Anchor, Annotation, AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, Series, ViewState,
     VolumeMode, YAxis,
 };
+
+fn pane_dataset() -> Dataset {
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    data
+}
 
 use super::support::{TestResult, annotation_lines, dataset, view};
 
@@ -114,12 +123,7 @@ fn annotations_survive_a_prepend() -> TestResult {
 #[test]
 fn annotations_draw_in_every_pane_with_labels_on_main() -> TestResult {
     let mut view = view()?;
-    let style = ChartStyle {
-        volume: VolumeMode::Pane,
-        volume_size: 0.25,
-        ..ChartStyle::default()
-    };
-    view.set_data_styled(&dataset(), 1, 1, style)?;
+    view.set_data_styled(&pane_dataset(), 1, 1, ChartStyle::default())?;
     let annotations = vec![
         Annotation::VerticalLine {
             x: Anchor::Continuous(120.0),
@@ -165,6 +169,77 @@ fn annotations_draw_in_every_pane_with_labels_on_main() -> TestResult {
     assert_eq!(labels("vline"), 1, "vline label duplicated");
     assert_eq!(labels("hline"), 1, "hline label duplicated");
     assert_eq!(labels("zone"), 1, "zone label duplicated");
+
+    let main_plot = view
+        .chart
+        .pane_layout(view.chart.main_pane())
+        .ok_or("main layout")?
+        .plot;
+    let volume_pane = view.volume_pane.ok_or("volume pane")?;
+    let volume_plot = view
+        .chart
+        .pane_layout(volume_pane)
+        .ok_or("volume layout")?
+        .plot;
+    let label_y = |needle: &str| {
+        frame
+            .pools
+            .text_runs
+            .iter()
+            .find(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+            .map(|run| run.pos.y)
+    };
+    let in_pane =
+        |y: f32, plot: ferrochart_core::geom::RectPx| y >= plot.y - 0.5 && y <= plot.bottom() + 0.5;
+    for needle in ["vline", "zone"] {
+        let y = label_y(needle).ok_or("missing vertical label")?;
+        assert!(
+            in_pane(y, volume_plot),
+            "{needle} label at {y} not in bottom pane {volume_plot:?}"
+        );
+        assert!(
+            !in_pane(y, main_plot),
+            "{needle} label at {y} still in the main pane {main_plot:?}"
+        );
+    }
+    let hline_y = label_y("hline").ok_or("missing hline label")?;
+    assert!(
+        in_pane(hline_y, main_plot),
+        "hline label at {hline_y} left the main pane"
+    );
+    Ok(())
+}
+
+#[test]
+fn vertical_labels_stay_above_the_last_of_three_panes() -> TestResult {
+    let mut view = view()?;
+    let _ = view.chart.add_pane(PaneOptions::default());
+    let third = view.chart.add_pane(PaneOptions::default());
+    let series = view
+        .chart
+        .add_series(third, SeriesKind::Line, SeriesOptions::default())?;
+    let columns = view.close_columns.clone().ok_or("no close columns")?;
+    view.chart.set_data(series, SeriesData::Value(columns))?;
+    let annotations = vec![Annotation::VerticalLine {
+        x: Anchor::Continuous(120.0),
+        label: Some("vline".to_string()),
+    }];
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(view.chart.panes().count(), 3);
+    let frame = view.frame();
+    let label_y = frame
+        .pools
+        .text_runs
+        .iter()
+        .find(|run| frame.pools.text.get(run.text.range()) == Some("vline"))
+        .map(|run| run.pos.y)
+        .ok_or("missing label")?;
+    let third_plot = view.chart.pane_layout(third).ok_or("third layout")?.plot;
+    assert!(
+        label_y >= third_plot.y && label_y <= third_plot.bottom(),
+        "label at {label_y} not in the bottom pane {third_plot:?}"
+    );
     Ok(())
 }
 
@@ -183,12 +258,7 @@ fn pane_switch_rebuilds_annotation_layers_without_new_revisions() -> TestResult 
         },
     ];
     assert!(view.apply_annotations(&annotations, 1, 1)?);
-    let pane_style = ChartStyle {
-        volume: VolumeMode::Pane,
-        volume_size: 0.25,
-        ..ChartStyle::default()
-    };
-    view.set_data_styled(&dataset(), 1, 2, pane_style)?;
+    view.set_data_styled(&pane_dataset(), 1, 2, ChartStyle::default())?;
     // Same annotation and data revisions, but the pane set changed.
     assert!(view.apply_annotations(&annotations, 1, 1)?);
     view.build_frame(0.0, &MonoMeasurer);
@@ -198,11 +268,9 @@ fn pane_switch_rebuilds_annotation_layers_without_new_revisions() -> TestResult 
         "annotation layers not rebuilt for two panes"
     );
 
-    let off = ChartStyle {
-        volume: VolumeMode::Off,
-        ..pane_style
-    };
-    view.set_data_styled(&dataset(), 1, 3, off)?;
+    let mut off = pane_dataset();
+    off.series[0].presentation.volume = VolumeMode::Off;
+    view.set_data_styled(&off, 1, 3, ChartStyle::default())?;
     assert!(view.apply_annotations(&annotations, 1, 1)?);
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.chart.panes().count(), 1);
@@ -258,10 +326,34 @@ fn annotation_label_plates_touch_the_plot_edge() -> TestResult {
         .find(|r| (r.y + r.h - plot.bottom()).abs() < 0.01)
         .ok_or("vertical plate not on the plot bottom")?;
     assert!(vertical.w > 0.0 && vertical.h > 0.0);
+
+    // A single pane is also the bottom pane: the vertical labels sit on its
+    // bottom edge while hline keeps the main-pane right edge.
     let horizontal = plates
         .iter()
         .find(|r| (r.x + r.w - plot.right()).abs() < 0.01)
         .ok_or("horizontal plate not on the plot right")?;
     assert!(horizontal.w > 0.0 && horizontal.h > 0.0);
+
+    let zone = Annotation::Zone {
+        x1: Anchor::Continuous(60.0),
+        x2: Anchor::Continuous(240.0),
+        label: Some("z".to_string()),
+    };
+    view.set_data_styled(&dataset(), 1, 2, ChartStyle::default())?;
+    assert!(view.apply_annotations(&[zone], 2, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    let frame = view.frame();
+    let zone_y = frame
+        .pools
+        .text_runs
+        .iter()
+        .find(|run| frame.pools.text.get(run.text.range()) == Some("z"))
+        .map(|run| run.pos.y)
+        .ok_or("zone label missing")?;
+    assert!(
+        zone_y > plot.y + plot.h * 0.5,
+        "zone label at {zone_y} not near the bottom "
+    );
     Ok(())
 }

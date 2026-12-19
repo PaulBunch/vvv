@@ -120,7 +120,10 @@ fn level_2_arguments_strip_the_command_name() {
     );
 
     let fit = vvv_core::command::find("fit").expect("fit");
-    assert_eq!(arguments_text(fit), Some("[axes=<list>] [view=<id>]"));
+    assert_eq!(
+        arguments_text(fit),
+        Some("[axes=<list>] [pane=<id>] [view=<id>]")
+    );
 }
 
 #[test]

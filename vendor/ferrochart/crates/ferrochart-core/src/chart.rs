@@ -6,7 +6,7 @@
 // Added `SeriesOptions::visible`; hidden series keep data and skip drawing, scaling and hit-testing.
 // Volume `SeriesOptions::color`/`down_color` override the theme colors; the axis lines are drawn independently of the axis gutters and labels; `set_fit_margin` leaves air around `fit_content`.
 // A volume series' visibility is independent of its source series; hiding the source leaves the volume drawn.
-// Added `Chart::volume_scale` to expose a pane's overlay volume scale.
+// Added `Chart::volume_scale` to expose a pane's overlay volume scale; `Chart::pane_appearance`/`set_pane_appearance` override right-axis labels/line and grid per pane.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
@@ -39,7 +39,9 @@ use crate::frame::{
 };
 use crate::geom::{Css, PointCss, PointPx, Px, RectPx, Rgba, SizeCss, SizePx, Span};
 use crate::interaction::{CrosshairMode, Drag, Interaction};
-use crate::pane::{PRICE_MARGINS, Pane, PaneLayout, PaneOptions, SEPARATOR_PX, stack};
+use crate::pane::{
+    PRICE_MARGINS, Pane, PaneAppearance, PaneLayout, PaneOptions, SEPARATOR_PX, stack,
+};
 use crate::plugin::{
     AxisMode, CustomChange, CustomSeries, CustomStore, Indicator, IndicatorInput, IndicatorOutputs,
     LayerCtx, LayerPlugin, LayerPosition, OutputKind, Placement, SeriesCtx, SeriesTransform,
@@ -1491,6 +1493,27 @@ impl Chart {
                 h: pane.plot.h,
             },
         })
+    }
+
+    /// The chrome overrides of a pane; `None` for unknown ids.
+    pub fn pane_appearance(&self, id: PaneId) -> Option<PaneAppearance> {
+        Some(self.panes.get(self.pane_index(id)?)?.appearance)
+    }
+
+    /// Sets per-pane chrome overrides (right-axis labels/line and grid).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownId`] if the pane does not exist.
+    pub fn set_pane_appearance(&mut self, id: PaneId, appearance: PaneAppearance) -> Result<()> {
+        let i = self.pane_index(id).ok_or(Error::UnknownId)?;
+        if let Some(pane) = self.panes.get_mut(i)
+            && pane.appearance != appearance
+        {
+            pane.appearance = appearance;
+            self.invalidation = Invalidation::Full;
+        }
+        Ok(())
     }
 
     /// The stretch factor of a pane; `None` for unknown ids.
@@ -3676,6 +3699,10 @@ impl Chart {
             let mut widest: f32 = 0.0;
             for i in 0..self.panes.len() {
                 let has_content = self.pane_has_content(i);
+                let price_visible = self.panes[i]
+                    .appearance
+                    .price_axis
+                    .unwrap_or(look.price_axis);
                 let pane = &mut self.panes[i];
                 if has_content {
                     pane.price_scale.ticks(
@@ -3686,11 +3713,13 @@ impl Chart {
                 } else {
                     pane.ticks.clear();
                 }
-                let labels = pane.labels.for_ticks(&pane.ticks);
-                for &p in &pane.ticks {
-                    let mut s = StackStr::<64>::new();
-                    write_label(&mut s, p, labels);
-                    widest = widest.max(text_width(text, s.as_str(), font));
+                if price_visible {
+                    let labels = pane.labels.for_ticks(&pane.ticks);
+                    for &p in &pane.ticks {
+                        let mut s = StackStr::<64>::new();
+                        write_label(&mut s, p, labels);
+                        widest = widest.max(text_width(text, s.as_str(), font));
+                    }
                 }
             }
             if !look.price_axis {
@@ -4692,12 +4721,15 @@ impl Chart {
         let Some(plot) = self.panes.get(i).map(|p| p.plot) else {
             return;
         };
-        let horizontal = if lines.horizontal {
+        let look = self.panes[i].appearance;
+        let horizontal_on = look.grid_horizontal.unwrap_or(lines.horizontal);
+        let vertical_on = look.grid_vertical.unwrap_or(lines.vertical);
+        let horizontal = if horizontal_on {
             self.panes[i].ticks.len()
         } else {
             0
         };
-        let vertical = if lines.vertical { self.placed.len() } else { 0 };
+        let vertical = if vertical_on { self.placed.len() } else { 0 };
         for k in 0..horizontal {
             let pane = &self.panes[i];
             let y = pane
@@ -5434,12 +5466,16 @@ impl Chart {
 
     /// Price labels of pane `i` on the right axis.
     fn emit_price_labels(&mut self, i: usize, line_h: f32, pad: f32, font: FontStyleRef) {
-        if !self.appearance.price_axis {
-            return;
-        }
         let Some(pane) = self.panes.get(i) else {
             return;
         };
+        if !pane
+            .appearance
+            .price_axis
+            .unwrap_or(self.appearance.price_axis)
+        {
+            return;
+        }
         let (plot, labels) = (pane.plot, pane.labels.for_ticks(&pane.ticks));
         for k in 0..self.panes[i].ticks.len() {
             let pane = &self.panes[i];
@@ -5979,21 +6015,27 @@ impl Chart {
         let look = self.appearance;
         // The axis lines are independent of the gutters and labels: without a
         // price gutter the line sits on the frame edge instead.
-        if look.price_axis_line {
-            let x = if look.price_axis {
-                layout.price_axis.x + 0.5
-            } else {
-                (w - 0.5).max(0.0)
-            };
-            let l = Self::line(
-                PointPx { x, y: 0.0 },
-                PointPx {
-                    x,
-                    y: layout.price_axis.bottom(),
-                },
-                axis,
-            );
-            self.frame.push_line(LayerId::Main, l);
+        let x = if look.price_axis {
+            layout.price_axis.x + 0.5
+        } else {
+            (w - 0.5).max(0.0)
+        };
+        for pane in &self.panes {
+            if pane
+                .appearance
+                .price_axis_line
+                .unwrap_or(look.price_axis_line)
+            {
+                let l = Self::line(
+                    PointPx { x, y: pane.plot.y },
+                    PointPx {
+                        x,
+                        y: pane.plot.bottom(),
+                    },
+                    axis,
+                );
+                self.frame.push_line(LayerId::Main, l);
+            }
         }
         // Separators: the 1-px rows between panes, across the price axis too.
         for k in 1..self.panes.len() {

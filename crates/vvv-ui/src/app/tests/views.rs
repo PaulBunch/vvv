@@ -129,7 +129,7 @@ fn cpu_render_creates_and_updates_unique_textures_per_view() {
         ]
     );
 
-    apply_line(&mut app.core, &mut app.status, "chart grid=false");
+    apply_line(&mut app.core, &mut app.status, "view-style grid=false");
     let mut second = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
     for (view, old_id) in views.iter().zip(ids) {
         let surface = app.surfaces.get(view).expect("surface");

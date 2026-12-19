@@ -306,7 +306,7 @@ const OPEN_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
     summary: "Replace this existing view without moving focus",
 }];
 
-const CHART_OPTIONS: &[OptionSpec] = &[
+const VIEW_STYLE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         key: "axis",
         value: "<bool|auto>",
@@ -323,15 +323,29 @@ const CHART_OPTIONS: &[OptionSpec] = &[
         summary: "Grid visibility",
     },
     OptionSpec {
-        key: "volume",
-        value: "<overlay|pane|off|bool>",
-        summary: "OHLC volume mode",
+        key: "overlay-height",
+        value: "<0..1>",
+        summary: "Auxiliary overlay height fraction",
     },
     OptionSpec {
-        key: "volume-size",
-        value: "<0.05..=0.5>",
-        summary: "OHLC volume pane height fraction",
+        key: "height",
+        value: "<0..1>",
+        summary: "Auxiliary pane height fraction (with pane=)",
     },
+];
+
+const VIEW_STYLE_SELECTORS: &[SelectorSpec] = &[
+    SelectorSpec {
+        key: "axes",
+        value: "<bottom|top|left|right|x|y|all>",
+        multi: true,
+        summary: "Axes for view chrome keys",
+    },
+    VIEW_SELECTOR,
+    PANE_SELECTOR,
+];
+
+const SERIES_STYLE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         key: "mark",
         value: "<line|area|scatter|bars|candles|ohlc-bars>",
@@ -397,40 +411,14 @@ const CHART_OPTIONS: &[OptionSpec] = &[
         value: "<0..=1>",
         summary: "Bar slot width fraction",
     },
+    OptionSpec {
+        key: "volume",
+        value: "<overlay|pane|off|bool>",
+        summary: "OHLC volume mode",
+    },
 ];
 
-const CHART_SELECTORS: &[SelectorSpec] = &[
-    SelectorSpec {
-        key: "axes",
-        value: "<bottom|top|left|right|x|y|all>",
-        multi: true,
-        summary: "Axes for chart keys",
-    },
-    SelectorSpec {
-        key: "series",
-        value: "<id|name>",
-        multi: true,
-        summary: "Series for series keys",
-    },
-    SelectorSpec {
-        key: "dataset",
-        value: "<id|name>",
-        multi: false,
-        summary: "Dataset filter for series",
-    },
-    SelectorSpec {
-        key: "view",
-        value: "<id>",
-        multi: false,
-        summary: "Target view without moving focus",
-    },
-    SelectorSpec {
-        key: "pane",
-        value: "<id>",
-        multi: false,
-        summary: "Chart pane for pane-scoped options",
-    },
-];
+const SERIES_STYLE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR, SERIES_SELECTOR, PANE_SELECTOR];
 
 const SERIES_ADD_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
@@ -520,7 +508,14 @@ const SERIES_SELECTOR: SelectorSpec = SelectorSpec {
     key: "series",
     value: "<id|name>",
     multi: true,
-    summary: "Series to remove (comma-separated Multi-target)",
+    summary: "Series selection (comma-separated Multi-target)",
+};
+
+const PANE_SELECTOR: SelectorSpec = SelectorSpec {
+    key: "pane",
+    value: "<id>",
+    multi: false,
+    summary: "Chart pane (1 primary; 2 volume pane when available)",
 };
 
 const SERIES_REMOVE_DATASET_SELECTOR: SelectorSpec = SelectorSpec {
@@ -572,7 +567,7 @@ const VIEW_SYNC_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
 }];
 
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 24] = [
+pub const CATALOG: [CommandSpec; 25] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -657,7 +652,7 @@ pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "range",
         aliases: &["r"],
-        syntax: "range <min> <max> [axis=<id>] [view=<id>]",
+        syntax: "range <min> <max> [axis=<id>] [pane=<id>] [view=<id>]",
         summary: "Set a manual visible range on one axis.",
         category: Category::Viewport,
         positionals: &[
@@ -673,7 +668,7 @@ pub const CATALOG: [CommandSpec; 24] = [
             },
         ],
         options: &[],
-        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXIS_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &[
@@ -685,7 +680,7 @@ pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "zoom",
         aliases: &["z"],
-        syntax: "zoom <factor> [axis=<id>] [view=<id>]",
+        syntax: "zoom <factor> [axis=<id>] [pane=<id>] [view=<id>]",
         summary: "Zoom one axis around its center (`> 1.0` zooms in).",
         category: Category::Viewport,
         positionals: &[PositionalSpec {
@@ -694,7 +689,7 @@ pub const CATALOG: [CommandSpec; 24] = [
             kind: ValueKind::Number,
         }],
         options: &[],
-        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXIS_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &["zoom 2", "zoom 0.5 axis=right", "zoom 2 view=2"],
@@ -702,7 +697,7 @@ pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "pan",
         aliases: &["p"],
-        syntax: "pan <dx> [dy] [axis=<id>] [view=<id>]",
+        syntax: "pan <dx> [dy] [axis=<id>] [pane=<id>] [view=<id>]",
         summary: "Shift the visible viewport by a logical delta.",
         category: Category::Viewport,
         positionals: &[
@@ -718,7 +713,7 @@ pub const CATALOG: [CommandSpec; 24] = [
             },
         ],
         options: &[],
-        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXIS_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &["pan 100", "pan 1 -2 axis=left", "pan 1h view=2"],
@@ -726,12 +721,12 @@ pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "fit",
         aliases: &[],
-        syntax: "fit [axes=<list>] [view=<id>]",
+        syntax: "fit [axes=<list>] [pane=<id>] [view=<id>]",
         summary: "Fit the selected axes to the drawn series and make them automatic.",
         category: Category::Viewport,
         positionals: &[],
         options: &[],
-        selectors: &[AXES_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXES_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &["fit", "fit axes=right", "fit axes=x,right view=2"],
@@ -739,12 +734,12 @@ pub const CATALOG: [CommandSpec; 24] = [
     CommandSpec {
         name: "pin",
         aliases: &[],
-        syntax: "pin [axis=<id>] [view=<id>]",
+        syntax: "pin [axis=<id>] [pane=<id>] [view=<id>]",
         summary: "Freeze the current visible axis range as manual without refitting.",
         category: Category::Viewport,
         positionals: &[],
         options: &[],
-        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXIS_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &["pin", "pin axis=right", "pin axis=x view=2"],
@@ -836,20 +831,37 @@ pub const CATALOG: [CommandSpec; 24] = [
         ],
     },
     CommandSpec {
-        name: "chart",
-        aliases: &["c"],
-        syntax: "chart [axes=<selector>] [series=<ref>] [pane=<id>] [view=<id>] [key=value ...]",
-        summary: "Set chart-level and per-series presentation.",
+        name: "view-style",
+        aliases: &[],
+        syntax: "view-style [axes=<list>] [pane=<id>] [view=<id>] [key=value ...]",
+        summary: "Set view chrome: axes, axis lines, grid, overlay and pane heights.",
         category: Category::ChartSeries,
         positionals: &[],
-        options: CHART_OPTIONS,
-        selectors: CHART_SELECTORS,
+        options: VIEW_STYLE_OPTIONS,
+        selectors: VIEW_STYLE_SELECTORS,
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &[
-            "chart grid=false",
-            "chart axes=x,right axis-line=true",
-            "chart series=1 mark=bars view=2",
+            "view-style grid=false",
+            "view-style axes=x,right axis-line=true",
+            "view-style overlay-height=0.3",
+        ],
+    },
+    CommandSpec {
+        name: "series-style",
+        aliases: &[],
+        syntax: "series-style [series=<list>] [pane=<id>] [view=<id>] [key=value ...]",
+        summary: "Set presentation of existing series, including OHLC volume mode.",
+        category: Category::ChartSeries,
+        positionals: &[],
+        options: SERIES_STYLE_OPTIONS,
+        selectors: SERIES_STYLE_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "series-style mark=bars",
+            "series-style series=1,2 mark=bars stack=total",
+            "series-style series=ohlc volume=pane",
         ],
     },
     CommandSpec {

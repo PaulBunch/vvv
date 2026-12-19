@@ -586,9 +586,25 @@ impl CoreState {
     }
 
     /// Compact focus coordinates for the status bar and command bar.
+    ///
+    /// A chart view with several panes always shows the focused pane, even
+    /// when it is the primary pane; a single-pane view keeps the short form.
     #[must_use]
     pub fn focus_coordinates(&self) -> String {
-        self.focus.coordinates()
+        let Some(view) = self.focus.path().view else {
+            return String::new();
+        };
+        let panes = self.view_panes(view);
+        if panes.len() <= 1 {
+            return self.focus.coordinates();
+        }
+        let active = self
+            .focus
+            .path()
+            .pane
+            .filter(|pane| panes.contains(pane))
+            .unwrap_or(PRIMARY_PANE);
+        format!("v:{} p:{}", view.get(), active.get())
     }
 
     /// Resolves `view=<id>` (or the focused view) without changing focus.

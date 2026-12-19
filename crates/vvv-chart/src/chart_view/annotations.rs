@@ -46,17 +46,14 @@ impl ChartView {
         }
         if !annotations.is_empty() {
             let main = self.chart.main_pane();
+            let bottom = key.2.last().copied();
             for &pane in &key.2 {
-                let role = if pane == main {
-                    PaneRole::Main
-                } else {
-                    PaneRole::Secondary
-                };
                 let id = self.chart.add_layer(
                     Some(pane),
                     Box::new(AnnotationOverlay {
                         items: annotations.to_vec(),
-                        role,
+                        hline: pane == main,
+                        vertical_labels: Some(pane) == bottom,
                     }),
                 )?;
                 self.annotations_layers.push(id);
@@ -67,18 +64,14 @@ impl ChartView {
     }
 }
 
-/// Whether a pane draws the full annotation set or only the shared vertical
-/// ones (lines and zones without labels).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PaneRole {
-    Main,
-    Secondary,
-}
-
 /// Overlay drawing the core annotations in logical coordinates.
 struct AnnotationOverlay {
     items: Vec<Annotation>,
-    role: PaneRole,
+    /// Horizontal lines belong to the primary pane only.
+    hline: bool,
+    /// Labels of vertical annotations sit above the time axis under the
+    /// bottom-most pane only.
+    vertical_labels: bool,
 }
 
 /// Vendor dash pattern for a core line style.
@@ -127,7 +120,7 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke,
                     );
-                    if self.role == PaneRole::Main
+                    if self.vertical_labels
                         && let Some(label) = label
                     {
                         let line_h = ctx.line_height(font);
@@ -158,7 +151,7 @@ impl LayerPlugin for AnnotationOverlay {
                     }
                 }
                 Annotation::HorizontalLine { y, label, .. } => {
-                    if self.role != PaneRole::Main {
+                    if !self.hline {
                         continue;
                     }
                     let Some(yp) = coords.y_of(*y) else {
@@ -228,7 +221,7 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke.color.with_alpha(0x1F),
                     );
-                    if self.role == PaneRole::Main
+                    if self.vertical_labels
                         && let Some(label) = label
                     {
                         let line_h = ctx.line_height(font);
@@ -247,7 +240,7 @@ impl LayerPlugin for AnnotationOverlay {
                                 .max(plot.x + pad);
                             (x, TextAlign::Left)
                         };
-                        let y = inside_y(plot, line_h * 0.5, plot.y + pad + line_h * 0.5);
+                        let y = inside_y(plot, line_h * 0.5, plot.bottom() - pad - line_h * 0.5);
                         out.text(
                             PointPx { x, y },
                             label,
