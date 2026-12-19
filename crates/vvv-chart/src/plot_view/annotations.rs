@@ -61,7 +61,7 @@ impl PlotView {
                 label: label.clone(),
                 ..style
             }),
-            Annotation::HorizontalLine { y, axis, label } => Some(RuleOptions {
+            Annotation::HorizontalLine { y, axis, label, .. } => Some(RuleOptions {
                 axis: match axis {
                     YAxis::Left => AxisId::Left,
                     YAxis::Right => AxisId::Right,

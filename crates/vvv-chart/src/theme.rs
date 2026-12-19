@@ -22,6 +22,9 @@ const fn series_color(color: Color) -> Rgba {
 /// Theme name shown by a future theme picker.
 pub const NAME: &str = "Gruvbox Dark";
 
+/// Empty space kept inside each chart/plot view around its content, in CSS px.
+pub const VIEW_PADDING: f32 = 8.0;
+
 /// Gruvbox Dark roles used by both the chart and the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {

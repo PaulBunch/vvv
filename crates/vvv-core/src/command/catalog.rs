@@ -416,6 +416,7 @@ const SERIES_STYLE_OPTIONS: &[OptionSpec] = &[
         value: "<overlay|pane|off|bool>",
         summary: "OHLC volume mode",
     },
+    CONFIRM_OPTION,
 ];
 
 const SERIES_STYLE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR, SERIES_SELECTOR, PANE_SELECTOR];
@@ -768,7 +769,7 @@ pub const CATALOG: [CommandSpec; 25] = [
     CommandSpec {
         name: "hline",
         aliases: &["hl"],
-        syntax: "hline <y> [label=<text>] [axis=<id>] [view=<id>]",
+        syntax: "hline <y> [label=<text>] [axis=<id>] [pane=<id>] [view=<id>]",
         summary: "Place a horizontal marker line at logical coordinate `y`.",
         category: Category::Annotations,
         positionals: &[PositionalSpec {
@@ -781,10 +782,14 @@ pub const CATALOG: [CommandSpec; 25] = [
             value: "<text>",
             summary: "Annotation label",
         }],
-        selectors: &[AXIS_SELECTOR, VIEW_SELECTOR],
+        selectors: &[AXIS_SELECTOR, PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::Always,
-        examples: &["hline 100", "hline 3 axis=left label=\"support\""],
+        examples: &[
+            "hline 100",
+            "hline 3 axis=left label=\"support\"",
+            "hline 1000 pane=2",
+        ],
     },
     CommandSpec {
         name: "zone",
@@ -817,17 +822,18 @@ pub const CATALOG: [CommandSpec; 25] = [
     CommandSpec {
         name: "clear-annotations",
         aliases: &["ca"],
-        syntax: "clear-annotations [view=<id>] [confirm=true]",
-        summary: "Remove all user annotations from the target view.",
+        syntax: "clear-annotations [view=<id>] [pane=<id>] [confirm=true]",
+        summary: "Remove user annotations from the target view or pane.",
         category: Category::Annotations,
         positionals: &[],
         options: &[CONFIRM_OPTION],
-        selectors: &[VIEW_SELECTOR],
+        selectors: &[PANE_SELECTOR, VIEW_SELECTOR],
         target: TargetClass::Targeted,
         availability: Availability::NeedsAnnotations,
         examples: &[
             "clear-annotations confirm=true",
             "clear-annotations view=2 confirm=true",
+            "clear-annotations pane=2 confirm=true",
         ],
     },
     CommandSpec {

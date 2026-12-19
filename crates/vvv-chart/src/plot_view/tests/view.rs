@@ -81,6 +81,25 @@ fn auto_y_refits_each_axis_after_a_series_moves() -> TestResult {
 }
 
 #[test]
+fn view_padding_insets_the_plot_area() -> TestResult {
+    use ferrochart_core::testing::MonoMeasurer;
+
+    let data = dataset(&numeric_series());
+    let mut view = PlotView::new();
+    view.resize(400, 240);
+    view.set_data_styled(&data, 1, 1, ChartStyle::default())?;
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    let layout = view.plot().layout();
+    let pad = crate::theme::VIEW_PADDING;
+    assert_eq!(layout.plot.x, pad);
+    assert_eq!(layout.plot.y, pad);
+    assert_eq!(layout.left_axis.x, pad);
+    assert_eq!(layout.x_axis.y + layout.x_axis.h, 240.0 - pad);
+    assert_eq!(layout.right_axis.x + layout.right_axis.w, 400.0 - pad);
+    Ok(())
+}
+
+#[test]
 fn applies_auto_x_and_y_axes() -> TestResult {
     use ferrochart_core::testing::MonoMeasurer;
 

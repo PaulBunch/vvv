@@ -46,7 +46,7 @@ Complete lexical and addressing rules: [commands-model.ru.md](commands-model.ru.
 | Selector   | Arity           | Meaning |
 | :--------- | :-------------- | :------ |
 | `view=`    | one numeric id  | Target an existing view by stable session-scoped `View id`; omit for focused view. Never moves focus; unknown/malformed id is an error. Global commands reject it. |
-| `pane=`    | one numeric id  | Chart pane inside an OHLC view (`1` primary; `2` volume pane when an OHLC series sets `volume=pane` and real volume data exists). Accepted by `range`/`zoom`/`pan`/`fit`/`pin` (the selected pane's right scale; X is shared), `view-style` (pane chrome and height) and `series-style` (pane with view series; currently only pane 1). Generic/table views reject it. |
+| `pane=`    | one numeric id  | Chart pane inside an OHLC view (`1` primary; `2` volume pane when an OHLC series sets `volume=pane` and real volume data exists). Accepted by `range`/`zoom`/`pan`/`fit`/`pin` (the selected pane's right scale; X is shared), `hline` (horizontal annotation on that pane's right scale; omitted means the target view's active pane), `clear-annotations` (pane-scoped clear), `view-style` (pane chrome and height) and `series-style` (pane with view series; currently only pane 1). Generic/table views reject it. |
 | `axis=`    | exactly one id  | One concrete side (`bottom`, `top`, `left`, `right`) or a group (`x`, `y`, `all`) resolving to exactly one existing axis; comma list rejected. |
 | `axes=`    | comma list      | One or more sides/groups; duplicates collapse to first occurrence; mutually exclusive with `axis=`. |
 | `series=`  | comma list      | References to series present on the target view: view-scoped `Series id` (whole number) or exact display name; requires a graphical view. |
@@ -171,12 +171,12 @@ range 0 2000000 axis=right pane=2
 
 ### 3.3 Logical Annotations
 
-| Command             | Alias | Syntax                                                  | Description |
-| :------------------ | :---- | :------------------------------------------------------ | :---------- |
-| `vline`             | `vl`  | `vline <x> [label=<text>] [axis=<id>] [view=<id>]`      | Place a vertical marker line at logical coordinate `x`. |
-| `hline`             | `hl`  | `hline <y> [label=<text>] [axis=<id>] [view=<id>]`      | Place a horizontal marker line at logical coordinate `y`. |
-| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>] [axis=<id>] [view=<id>]` | Highlight a logical X interval `[x1, x2]`. |
-| `clear-annotations` | `ca`  | `clear-annotations [view=<id>] [confirm=true]`          | Remove all user annotations from the target view (destructive). |
+| Command             | Alias | Syntax                                                         | Description |
+| :------------------ | :---- | :------------------------------------------------------------- | :---------- |
+| `vline`             | `vl`  | `vline <x> [label=<text>] [axis=<id>] [view=<id>]`             | Place a vertical marker line at logical coordinate `x`. |
+| `hline`             | `hl`  | `hline <y> [label=<text>] [axis=<id>] [pane=<id>] [view=<id>]` | Place a horizontal marker line at logical coordinate `y`. |
+| `zone`              | `zn`  | `zone <x1> <x2> [label=<text>] [axis=<id>] [view=<id>]`        | Highlight a logical X interval `[x1, x2]`. |
+| `clear-annotations` | `ca`  | `clear-annotations [view=<id>] [pane=<id>] [confirm=true]`     | Remove user annotations from the target view or pane (destructive). |
 
 **Options and selectors**
 
@@ -184,16 +184,19 @@ range 0 2000000 axis=right pane=2
 | :-------- | :--- | :--------------- | :------ | :------ |
 | `label`   | option (`vline`/`hline`/`zone`) | text; quote when it has spaces | none | Annotation caption shown with the marker. |
 | `axis`    | selector (`vline`/`hline`/`zone`) | `vline`/`zone`: `x` or `bottom` only; `hline`: `left`, `right`, or `y` when it resolves to one axis (right on OHLC; rejected on generic) | `x` for `vline`/`zone`; `right` for `hline` | Axis the annotation is anchored to. |
+| `pane`    | selector (`hline`/`clear-annotations`) | `1` (primary) or `2` (volume pane when available) | active pane of the target view | Chart pane targeted by the horizontal annotation or pane-scoped clear; generic/table views reject it. |
 | `view`    | selector | one `View id` | focused view | Target view; never moves focus. |
 | `confirm` | option (`clear-annotations`) | `true` | — | Explicit opt-in for the destructive clear; follows the shared `confirm=true` policy (model §1.3). |
 
-Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. On OHLC `vline`/`zone` draw in every pane: `vline` labels sit above the time axis under the bottom-most pane, the `zone` label stays at the top of the primary pane, and `hline` with its label stays in the primary pane. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
+Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. On OHLC `vline`/`zone` draw in every pane: `vline` labels sit above the time axis under the bottom-most pane, and the `zone` label stays at the top of the primary pane. `hline` belongs to one pane — the active pane of the target view by default, or explicit `pane=` — and is drawn only there against that pane's right axis. Removing an annotated pane (`series-style volume=off|overlay` or a future pane close) clears that pane's annotations under the shared `confirm=true` policy. `clear-annotations pane=<id>` clears only that pane's horizontal annotations; view-wide `vline`/`zone` stay. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
 
 ```text
 vline 42 label=Breakout
 hline 1.25 label=Resistance axis=right
+hline 1000 label=Volume pane=2
 zone 100 200 label="Entry zone"
 clear-annotations view=2 confirm=true
+clear-annotations pane=2 confirm=true
 ```
 
 ### 3.4 Series
@@ -207,7 +210,7 @@ clear-annotations view=2 confirm=true
 
 Command responsibility boundaries and style semantics: model §10.1–§10.2. The former `chart` command is removed without an alias; view chrome and series presentation are split between `view-style` (Views & Layout, §3.5) and `series-style`, and `volume=` lives on the OHLC series presentation (`series-style`), while `overlay-height=` is view chrome (`view-style`).
 
-**`series-style` selectors and keys** (no positionals; requires at least one series option; rejects `axes=`, `axis=`, `axis-line=`, `grid=`, `overlay-height=`, `height=` and `dataset=`; does not add or remove series)
+**`series-style` selectors and keys** (no positionals; requires at least one series option; rejects `axes=`, `axis=`, `axis-line=`, `grid=`, `overlay-height=`, `height=` and `dataset=`; does not add or remove series; removing an annotated pane clears its pane annotations under the shared `confirm=true` policy)
 
 | Option / selector | Values | Default | Meaning |
 | :---------------- | :----- | :------ | :------ |
@@ -227,7 +230,8 @@ Command responsibility boundaries and style semantics: model §10.1–§10.2. Th
 | `stack`           | name; empty clears | overlay | Bars/area stack group; same name and mark kind add from 0. |
 | `visible`         | boolean | `true` | Draw the series; `false` hides without removing it from the view. |
 | `band`            | finite number `0 < band <= 1` | vendor | Bar slot fraction; unset keeps the vendor gap. |
-| `volume`          | `overlay`, `pane`, `off`; `true`/`1`/`yes` → `overlay`, `false`/`0`/`no` → `off` | `overlay` | OHLC series only: draw volume as an overlay, in its own pane (`pane` requires real volume data), or hidden; independent of `mark` and stored per OHLC series (`Presentation`). |
+| `volume`          | `overlay`, `pane`, `off`; `true`/`1`/`yes` → `overlay`, `false`/`0`/`no` → `off` | `overlay` | OHLC series only: draw volume as an overlay, in its own pane (`pane` requires real volume data), or hidden; independent of `mark` and stored per OHLC series (`Presentation`). Removing an annotated pane clears its horizontal annotations and requires `confirm=true`. |
+| `confirm`         | `true` | — | Explicit opt-in when a `volume=` change removes a pane that holds annotations; follows the shared `confirm=true` policy (model §1.3). |
 
 **Key support by mark.** `XY` = generic `Plot`; `OHLC` = market chart; `XY+OHLC` = both; `—` = not applicable/rejected on that engine; `XY*` = accepted on Plot and stored without a visual effect.
 

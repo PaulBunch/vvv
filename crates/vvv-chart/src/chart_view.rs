@@ -11,10 +11,11 @@
 
 use std::collections::BTreeMap;
 
+use ferrochart_core::appearance::{Appearance, Padding};
 use ferrochart_core::chart::{ChartDataView, ChartOptions};
 use ferrochart_core::data::{LayerPluginId, PaneId, SeriesId, ValueColumns};
 use ferrochart_core::frame::{Frame, Invalidation, SeriesKind};
-use ferrochart_core::geom::{PointCss, SizeCss};
+use ferrochart_core::geom::{Css, PointCss, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
@@ -77,6 +78,10 @@ impl ChartView {
     pub fn new() -> Result<Self, Error> {
         let mut chart = Chart::new(ChartOptions {
             theme: crate::theme::GRUVBOX_DARK.chart_theme(),
+            appearance: Appearance {
+                padding: Padding::all(Css(crate::theme::VIEW_PADDING)),
+                ..Appearance::default()
+            },
             ..ChartOptions::default()
         });
         let candle = chart.add_candlestick()?;

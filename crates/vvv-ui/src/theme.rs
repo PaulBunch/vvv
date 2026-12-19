@@ -29,8 +29,7 @@ pub const CANDIDATE_INSET_X: f32 = 12.0;
 pub const CHROME_INSET_X: f32 = CANDIDATE_INSET_X;
 /// Maximum visible Level-1 rows.
 pub const CANDIDATE_ROWS: usize = 10;
-/// Chart breathing room from the panel edges.
-pub const CHART_INSET: f32 = 8.0;
+
 /// Group gap in the status bar.
 pub const STATUS_GAP: f32 = 24.0;
 /// Level-2 card padding.

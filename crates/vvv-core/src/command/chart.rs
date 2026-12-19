@@ -3,10 +3,11 @@
 
 //! View chrome (`view-style`) and per-series presentation (`series-style`).
 
-use crate::focus::{PRIMARY_PANE, PaneId};
+use crate::focus::{PRIMARY_PANE, PaneId, VOLUME_PANE};
+use crate::state::ViewContent;
 use crate::{
-    CoreState, LineStyle, MIN_PANE_HEIGHT_CSS, MarkKind, PANE_SEPARATOR_CSS, ViewId, VolumeMode,
-    YAxis,
+    Annotation, CoreState, LineStyle, MIN_PANE_HEIGHT_CSS, MarkKind, PANE_SEPARATOR_CSS,
+    Presentation, ViewId, VolumeMode, YAxis,
 };
 
 use super::options::{
@@ -239,6 +240,7 @@ impl CoreState {
         const ALLOWED: &[&str] = &[
             "pane",
             "view",
+            "confirm",
             "series",
             "mark",
             "color",
@@ -293,9 +295,13 @@ impl CoreState {
         let mut visible: Option<bool> = None;
         let mut band: Option<f32> = None;
         let mut volume: Option<VolumeMode> = None;
+        let mut confirm: Option<bool> = None;
 
         for (key, value) in &command.options {
             match key.as_str() {
+                "confirm" => {
+                    confirm = Some(parse_option_bool("series-style", "confirm", value)?);
+                }
                 "pane" | "view" => {}
                 "series" => {
                     if value.trim().is_empty() {
@@ -600,10 +606,42 @@ impl CoreState {
         }
 
         validate_log_conflicts("series-style", &content.data, &updates)?;
+        if confirm == Some(false) {
+            return Err(CommandError::execution(
+                "series-style: confirm must be true; repeat with confirm=true",
+            ));
+        }
+        let current_panes = self.view_panes(view);
+        let next_panes = prospective_panes(content, &updates);
+        let removed_panes: Vec<PaneId> = current_panes
+            .into_iter()
+            .filter(|pane| !next_panes.contains(pane))
+            .collect();
+        let clears_annotations = !removed_panes.is_empty()
+            && content.annotations.iter().any(|annotation| {
+                matches!(
+                    annotation,
+                    Annotation::HorizontalLine {
+                        pane: Some(target),
+                        ..
+                    } if removed_panes.contains(target)
+                )
+            });
+        if clears_annotations && confirm != Some(true) {
+            let labels = removed_panes
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(CommandError::confirmation_required(format!(
+                "series-style: removing pane {labels} would clear its annotations; repeat with confirm=true"
+            )));
+        }
         let mut parts: Vec<String> = updates
             .iter()
             .map(|(_, _, message)| message.clone())
             .collect();
+        let mut cleared = 0usize;
         if let Some(content) = self.content_mut(view) {
             for (target, presentation, _) in &updates {
                 if let (Some(series), Some(named)) = (
@@ -614,8 +652,26 @@ impl CoreState {
                     named.presentation = presentation.clone();
                 }
             }
+            if !removed_panes.is_empty() {
+                let before = content.annotations.len();
+                content.annotations.retain(|annotation| {
+                    !matches!(
+                        annotation,
+                        Annotation::HorizontalLine {
+                            pane: Some(target),
+                            ..
+                        } if removed_panes.contains(target)
+                    )
+                });
+                cleared = before - content.annotations.len();
+            }
         }
         self.touch_presentation();
+        if cleared > 0 {
+            self.touch_annotations();
+            let plural = if cleared == 1 { "" } else { "s" };
+            parts.push(format!("cleared {cleared} pane annotation{plural}"));
+        }
         self.normalize_active_pane(view);
         if parts.is_empty() {
             parts.push("series-style applied".to_string());
@@ -641,6 +697,42 @@ impl CoreState {
             let _ = self.focus.set_view_active_pane(view, fallback);
         }
     }
+}
+
+fn prospective_panes(
+    content: &ViewContent,
+    updates: &[(usize, Presentation, String)],
+) -> Vec<PaneId> {
+    if !content.data.has_bars() {
+        return Vec::new();
+    }
+    let mut panes = vec![PRIMARY_PANE];
+    let has_volume = content.data.series.iter().any(|named| {
+        named
+            .series
+            .bars()
+            .is_some_and(|bars| bars.volume.is_some())
+    });
+    let volume_in_pane = content
+        .series
+        .iter()
+        .enumerate()
+        .zip(&content.data.series)
+        .any(|((index, series), named)| {
+            let presentation = updates
+                .iter()
+                .find(|(target, _, _)| *target == index)
+                .map_or(&series.presentation, |(_, presentation, _)| presentation);
+            named
+                .series
+                .bars()
+                .is_some_and(|bars| bars.volume.is_some())
+                && presentation.volume == VolumeMode::Pane
+        });
+    if volume_in_pane && has_volume {
+        panes.push(VOLUME_PANE);
+    }
+    panes
 }
 
 /// Minimum fraction of the pane area one pane may occupy, when the host has

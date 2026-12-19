@@ -156,7 +156,7 @@ impl VvvApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::color(GRUVBOX_DARK.canvas)))
             .show(ui, |ui| {
-                let rect = ui.max_rect().shrink(theme::CHART_INSET);
+                let rect = ui.max_rect();
                 self.sync_surfaces();
                 let rects = view_rects(&self.core, rect);
                 self.update_chart(ui.ctx(), rect, &rects);

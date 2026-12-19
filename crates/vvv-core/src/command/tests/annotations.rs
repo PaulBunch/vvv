@@ -21,11 +21,13 @@ fn annotation_axis_selects_the_value_axis() -> TestResult {
                 y: 2.0,
                 axis: YAxis::Right,
                 label: None,
+                pane: None,
             },
             Annotation::HorizontalLine {
                 y: 3.0,
                 axis: YAxis::Left,
                 label: None,
+                pane: None,
             },
             Annotation::VerticalLine {
                 x: Anchor::Continuous(1.0),
@@ -65,6 +67,7 @@ fn annotations_add_and_clear() -> TestResult {
                 y: 2.0,
                 axis: YAxis::Right,
                 label: None,
+                pane: None,
             },
             Annotation::Zone {
                 x1: Anchor::Continuous(3.0),
@@ -202,6 +205,197 @@ fn category_axis_anchors_store_the_key() -> TestResult {
             label: None,
         }]
     );
+    Ok(())
+}
+
+#[test]
+fn horizontal_annotations_target_the_focused_pane_by_default() -> TestResult {
+    let mut state = open_ohlc_fixture()?;
+    let view = state.focus_path().view.ok_or("view")?;
+    state.execute("series-style volume=pane")?;
+
+    state.execute("hline 10")?;
+    assert_eq!(
+        state.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 10.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: Some(PRIMARY_PANE),
+        })
+    );
+
+    state.set_view_active_pane(view, Some(VOLUME_PANE))?;
+    state.execute("hline 1000 label=volume")?;
+    assert_eq!(
+        state.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 1000.0,
+            axis: YAxis::Right,
+            label: Some("volume".to_string()),
+            pane: Some(VOLUME_PANE),
+        })
+    );
+
+    state.execute("hline 20 pane=1 axis=y")?;
+    assert_eq!(
+        state.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 20.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: Some(PRIMARY_PANE),
+        })
+    );
+
+    // An explicit view uses that view's remembered active pane.
+    let other = state.create_view();
+    state.execute(&format!("hline 1500 view={}", view.get()))?;
+    assert_eq!(
+        state.view_annotations_for(view).last(),
+        Some(&Annotation::HorizontalLine {
+            y: 1500.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: Some(VOLUME_PANE),
+        })
+    );
+    assert!(state.view_annotations_for(other).is_empty());
+    assert_eq!(state.focus_path().view, Some(other));
+    state.activate_view(view)?;
+
+    for line in [
+        "hline 1 pane=0",
+        "hline 1 pane=3",
+        "hline 1 pane=2 axis=left",
+        "vline 1 pane=2",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+
+    let mut plain = open_chart_dataset("annotations-plain", "x,a\n1,10\n2,20\n", "a")?;
+    plain.execute("hline 5")?;
+    assert_eq!(
+        plain.annotations(),
+        [Annotation::HorizontalLine {
+            y: 5.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        }]
+    );
+    assert!(plain.execute("hline 5 pane=1").is_err());
+    Ok(())
+}
+
+#[test]
+fn clear_annotations_can_target_one_pane() -> TestResult {
+    let mut state = open_ohlc_fixture()?;
+    state.execute("series-style volume=pane")?;
+    state.execute("vline 1")?;
+    state.execute("hline 10 pane=1")?;
+    state.execute("hline 1000 pane=2")?;
+    assert_eq!(state.annotations().len(), 3);
+
+    let error = state
+        .execute("clear-annotations pane=2")
+        .expect_err("needs confirm");
+    assert!(error.is_confirmation_required(), "{error}");
+    assert_eq!(state.annotations().len(), 3);
+
+    let output = state.execute("clear-annotations pane=2 confirm=true")?;
+    assert!(output.message.contains("on pane 2"), "{}", output.message);
+    assert_eq!(state.annotations().len(), 2);
+    assert!(matches!(
+        state.annotations()[0],
+        Annotation::VerticalLine { .. }
+    ));
+    assert!(matches!(
+        state.annotations()[1],
+        Annotation::HorizontalLine {
+            pane: Some(PRIMARY_PANE),
+            ..
+        }
+    ));
+
+    let error = state
+        .execute("clear-annotations pane=2 confirm=true")
+        .expect_err("nothing left on pane 2");
+    assert!(!error.is_confirmation_required(), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("no annotations to clear on pane 2"),
+        "{error}"
+    );
+
+    state.execute("clear-annotations pane=1 confirm=true")?;
+    assert_eq!(state.annotations().len(), 1);
+    assert!(matches!(
+        state.annotations()[0],
+        Annotation::VerticalLine { .. }
+    ));
+    assert!(
+        state
+            .execute("clear-annotations pane=3 confirm=true")
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_an_annotated_pane_requires_confirmation_and_clears_it() -> TestResult {
+    let mut state = open_ohlc_fixture()?;
+    let view = state.focus_path().view.ok_or("view")?;
+    state.execute("series-style volume=pane")?;
+    state.execute("vline 1")?;
+    state.execute("hline 10 pane=1")?;
+    state.execute("hline 1000 pane=2")?;
+
+    let error = state
+        .execute("series-style volume=off")
+        .expect_err("needs confirm");
+    assert!(error.is_confirmation_required(), "{error}");
+    assert!(error.to_string().contains("confirm=true"), "{error}");
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE, VOLUME_PANE]);
+    assert_eq!(state.annotations().len(), 3);
+
+    let error = state
+        .execute("series-style volume=off confirm=false")
+        .expect_err("confirm must be true");
+    assert!(
+        error.to_string().contains("confirm must be true"),
+        "{error}"
+    );
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE, VOLUME_PANE]);
+
+    let output = state.execute("series-style volume=off confirm=true")?;
+    assert!(
+        output.message.contains("cleared 1 pane annotation"),
+        "{}",
+        output.message
+    );
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+    assert_eq!(state.annotations().len(), 2);
+    assert!(state.annotations().iter().all(|annotation| !matches!(
+        annotation,
+        Annotation::HorizontalLine {
+            pane: Some(VOLUME_PANE),
+            ..
+        }
+    )));
+
+    // Without pane annotations removing the pane needs no confirmation.
+    state.execute("series-style volume=pane")?;
+    state.execute("series-style volume=off")?;
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+
+    // An unrelated pane removal keeps the remaining annotations.
+    state.execute("series-style volume=pane")?;
+    state.execute("hline 2000 pane=2")?;
+    state.execute("series-style volume=overlay confirm=true")?;
+    assert_eq!(state.view_panes(view), [PRIMARY_PANE]);
+    assert_eq!(state.annotations().len(), 2);
     Ok(())
 }
 

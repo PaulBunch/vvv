@@ -7,6 +7,8 @@
 //! new dataset revision. Viewport changes only move the plot view, so repeated
 //! redraws on pan/zoom do not allocate new `MarkData`.
 
+use ferrochart_core::appearance::Padding;
+use ferrochart_core::geom::Css;
 use ferrochart_plot::{MarkId, Plot, PlotOptions, RuleId};
 use vvv_core::ViewState;
 
@@ -51,6 +53,7 @@ impl PlotView {
         Self {
             plot: Plot::new(PlotOptions {
                 theme: crate::theme::GRUVBOX_DARK.chart_theme(),
+                padding: Padding::all(Css(crate::theme::VIEW_PADDING)),
                 crosshair: true,
                 ..PlotOptions::default()
             }),

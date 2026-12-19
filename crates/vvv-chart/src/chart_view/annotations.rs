@@ -10,7 +10,7 @@ use ferrochart_core::drawing::{FrameBuilder, Label};
 use ferrochart_core::frame::{LineDash, StrokeStyle, TextAlign};
 use ferrochart_core::geom::{Css, PointPx, RectPx};
 use ferrochart_core::plugin::{LayerCtx, LayerPlugin, LayerPosition};
-use vvv_core::{Anchor, Annotation, LineStyle};
+use vvv_core::{Anchor, Annotation, LineStyle, PRIMARY_PANE, PaneId as CorePaneId, VOLUME_PANE};
 
 use super::ChartView;
 
@@ -46,13 +46,22 @@ impl ChartView {
         }
         if !annotations.is_empty() {
             let main = self.chart.main_pane();
+            let volume = self.volume_pane;
             let bottom = key.2.last().copied();
             for &pane in &key.2 {
+                let logical = if pane == main {
+                    Some(PRIMARY_PANE)
+                } else if Some(pane) == volume {
+                    Some(VOLUME_PANE)
+                } else {
+                    None
+                };
                 let id = self.chart.add_layer(
                     Some(pane),
                     Box::new(AnnotationOverlay {
                         items: annotations.to_vec(),
-                        main_pane: pane == main,
+                        pane: logical,
+                        zone_label: pane == main,
                         vertical_labels: Some(pane) == bottom,
                     }),
                 )?;
@@ -67,8 +76,10 @@ impl ChartView {
 /// Overlay drawing the core annotations in logical coordinates.
 struct AnnotationOverlay {
     items: Vec<Annotation>,
-    /// Horizontal lines and zone labels belong to the primary pane only.
-    main_pane: bool,
+    /// Logical pane this overlay draws in; `None` for unmapped extra panes.
+    pane: Option<CorePaneId>,
+    /// Zone labels belong to the primary pane only.
+    zone_label: bool,
     /// Vertical line labels sit above the time axis under the bottom-most
     /// pane only.
     vertical_labels: bool,
@@ -150,8 +161,13 @@ impl LayerPlugin for AnnotationOverlay {
                         );
                     }
                 }
-                Annotation::HorizontalLine { y, label, .. } => {
-                    if !self.main_pane {
+                Annotation::HorizontalLine {
+                    y,
+                    label,
+                    pane: target,
+                    ..
+                } => {
+                    if self.pane != Some(target.unwrap_or(PRIMARY_PANE)) {
                         continue;
                     }
                     let Some(yp) = coords.y_of(*y) else {
@@ -221,7 +237,7 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke.color.with_alpha(0x1F),
                     );
-                    if self.main_pane
+                    if self.zone_label
                         && let Some(label) = label
                     {
                         let line_h = ctx.line_height(font);

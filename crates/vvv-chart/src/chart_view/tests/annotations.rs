@@ -8,8 +8,8 @@ use ferrochart_core::frame::SeriesKind;
 use ferrochart_core::pane::PaneOptions;
 use ferrochart_core::testing::MonoMeasurer;
 use vvv_core::{
-    Anchor, Annotation, AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, Series, ViewState,
-    VolumeMode, YAxis,
+    Anchor, Annotation, AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, PRIMARY_PANE, Series,
+    VOLUME_PANE, ViewState, VolumeMode, YAxis,
 };
 
 fn pane_dataset() -> Dataset {
@@ -39,6 +39,7 @@ fn annotations_draw_lines_rects_and_labels() -> TestResult {
             y: 110.0,
             axis: YAxis::Right,
             label: Some("h".to_string()),
+            pane: None,
         },
         Annotation::Zone {
             x1: Anchor::Continuous(60.0),
@@ -133,6 +134,7 @@ fn annotations_draw_in_every_pane_with_split_labels() -> TestResult {
             y: 110.0,
             axis: YAxis::Right,
             label: Some("hline".to_string()),
+            pane: None,
         },
         Annotation::Zone {
             x1: Anchor::Continuous(60.0),
@@ -255,6 +257,65 @@ fn vertical_labels_stay_above_the_last_of_three_panes() -> TestResult {
 }
 
 #[test]
+fn horizontal_annotations_draw_on_their_target_pane() -> TestResult {
+    let mut view = view()?;
+    view.set_data_styled(&pane_dataset(), 1, 1, ChartStyle::default())?;
+    let annotations = vec![
+        Annotation::HorizontalLine {
+            y: 110.0,
+            axis: YAxis::Right,
+            label: Some("price".to_string()),
+            pane: Some(PRIMARY_PANE),
+        },
+        Annotation::HorizontalLine {
+            y: 1000.0,
+            axis: YAxis::Right,
+            label: Some("volume".to_string()),
+            pane: Some(VOLUME_PANE),
+        },
+    ];
+    assert!(view.apply_annotations(&annotations, 1, 1)?);
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(annotation_lines(&view), 2, "one line per target pane");
+    let frame = view.frame();
+    let label_y = |needle: &str| {
+        frame
+            .pools
+            .text_runs
+            .iter()
+            .find(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+            .map(|run| run.pos.y)
+    };
+    let main_plot = view
+        .chart
+        .pane_layout(view.chart.main_pane())
+        .ok_or("main layout")?
+        .plot;
+    let volume_plot = view
+        .chart
+        .pane_layout(view.volume_pane.ok_or("volume pane")?)
+        .ok_or("volume layout")?
+        .plot;
+    let in_pane =
+        |y: f32, plot: ferrochart_core::geom::RectPx| y >= plot.y - 0.5 && y <= plot.bottom() + 0.5;
+    let price_y = label_y("price").ok_or("missing price label")?;
+    assert!(
+        in_pane(price_y, main_plot),
+        "price label at {price_y} not in main pane {main_plot:?}"
+    );
+    let volume_y = label_y("volume").ok_or("missing volume label")?;
+    assert!(
+        in_pane(volume_y, volume_plot),
+        "volume label at {volume_y} not in volume pane {volume_plot:?}"
+    );
+    assert!(
+        !in_pane(volume_y, main_plot),
+        "volume label at {volume_y} leaked into the main pane"
+    );
+    Ok(())
+}
+
+#[test]
 fn pane_switch_rebuilds_annotation_layers_without_new_revisions() -> TestResult {
     let mut view = view()?;
     let annotations = vec![
@@ -266,6 +327,7 @@ fn pane_switch_rebuilds_annotation_layers_without_new_revisions() -> TestResult 
             y: 110.0,
             axis: YAxis::Right,
             label: Some("hline".to_string()),
+            pane: None,
         },
     ];
     assert!(view.apply_annotations(&annotations, 1, 1)?);
@@ -318,6 +380,7 @@ fn annotation_label_plates_touch_the_plot_edge() -> TestResult {
             y: 110.0,
             axis: YAxis::Right,
             label: Some("h".to_string()),
+            pane: None,
         },
     ];
     assert!(view.apply_annotations(&annotations, 1, 1)?);

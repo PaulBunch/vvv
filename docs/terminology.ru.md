@@ -188,7 +188,7 @@ Session
 | Ручной X         | Общий                | Общий                           | По виду/оси      |
 | Ручной Y         | Правая шкала         | Своя правая (`pane=2`)          | Left/right       |
 | `fit`            | X + right            | Общий X + своя right (`pane=2`) | По оси           |
-| Аннотации        | vline/zone во всех панелях; hline и подпись zone в pane 1; подпись vline над нижней осью | vline/zone во всех панелях | Rules/labels |
+| Аннотации        | vline/zone во всех панелях; hline на целевой панели; подпись zone в pane 1; подпись vline над нижней осью | vline/zone и hline на целевой панели | Rules/labels |
 
 ## 8. Кратко о возможностях
 

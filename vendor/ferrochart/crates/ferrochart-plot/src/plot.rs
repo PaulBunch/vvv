@@ -6,18 +6,20 @@
 // Inside rule labels do not reserve axis width and do not hide tick labels.
 // The axis line follows `line_visible`, while ticks and labels follow `visible`.
 // `axis_auto` exposes the existing automatic/manual axis state to the host.
+// `PlotOptions::padding` / `Plot::padding` / `Plot::set_padding` use the core `Padding` to inset the plot and axes.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
 //!
 
+use ferrochart_core::appearance::Padding;
 use ferrochart_core::drawing::{FrameBuilder, Label};
 use ferrochart_core::error::{Error, Result};
 use ferrochart_core::frame::{
     DrawCmd, FontId, FontStyleRef, Frame, Invalidation, LayerId, LineDash, Reveal, StrokeStyle,
     TextAlign,
 };
-use ferrochart_core::geom::{PointPx, Px, RectPx, SizeCss, SizePx};
+use ferrochart_core::geom::{Css, PointPx, Px, RectPx, SizeCss, SizePx};
 use ferrochart_core::text::{StackStr, TextMeasurer, text_width};
 use ferrochart_core::theme::Theme;
 
@@ -66,6 +68,8 @@ pub struct PlotOptions {
     pub left: AxisOptions,
     /// The right axis.
     pub right: AxisOptions,
+    /// Empty space around the plot area, in CSS px.
+    pub padding: Padding,
     /// The hovered element is highlighted.
     pub hover_highlight: bool,
     /// Crosshair lines through the hovered element.
@@ -80,6 +84,7 @@ impl Default for PlotOptions {
             x: AxisOptions::linear(),
             left: AxisOptions::linear().hidden(),
             right: AxisOptions::linear(),
+            padding: Padding::default(),
             hover_highlight: true,
             crosshair: false,
         }
@@ -117,6 +122,7 @@ pub struct PlotLayout {
 /// ```
 pub struct Plot {
     pub(crate) theme: Theme,
+    pub(crate) padding: Padding,
     pub(crate) hover_highlight: bool,
     pub(crate) crosshair: bool,
     pub(crate) x: Axis,
@@ -160,6 +166,7 @@ impl Plot {
         frame.reserve();
         Self {
             theme: options.theme,
+            padding: options.padding,
             hover_highlight: options.hover_highlight,
             crosshair: options.crosshair,
             x: Axis::new(options.x, true),
@@ -225,6 +232,19 @@ impl Plot {
     /// The theme.
     pub fn theme(&self) -> &Theme {
         &self.theme
+    }
+
+    /// Empty space around the plot area, in CSS px.
+    pub fn padding(&self) -> Padding {
+        self.padding
+    }
+
+    /// Sets the empty space around the plot area, in CSS px.
+    pub fn set_padding(&mut self, padding: Padding) {
+        if padding != self.padding {
+            self.padding = padding;
+            self.invalidation = Invalidation::Full;
+        }
     }
 
     /// Gradual display: marks, rules and labels are clipped to
@@ -918,7 +938,17 @@ impl Plot {
         pad: f32,
         size: SizePx,
     ) {
-        let (w, h) = (f64::from(size.w), f64::from(size.h));
+        let edge = |c: Css| c.to_px(self.dpr).0.max(0.0).round();
+        let (inset_t, inset_r, inset_b, inset_l) = (
+            edge(self.padding.top),
+            edge(self.padding.right),
+            edge(self.padding.bottom),
+            edge(self.padding.left),
+        );
+        let origin_x = f64::from(inset_l);
+        let origin_y = f64::from(inset_t);
+        let w = (f64::from(size.w) - origin_x - f64::from(inset_r)).max(0.0);
+        let h = (f64::from(size.h) - origin_y - f64::from(inset_b)).max(0.0);
         let (line, pad) = (f64::from(line_h), f64::from(pad));
         let xv = self.x.opts.visible;
         let x_h = if xv {
@@ -970,7 +1000,7 @@ impl Plot {
         }
         for (k, id) in [AxisId::Left, AxisId::Right].into_iter().enumerate() {
             let a = self.axis_mut(id);
-            a.start = top;
+            a.start = origin_y + top;
             a.len = plot_h;
             a.limit_category_span(ncat[k + 1], dpr);
             a.layout_ticks(line * 2.5);
@@ -986,7 +1016,7 @@ impl Plot {
         }
         let plot_x = widths[0];
         let plot_w = (w - widths[0] - widths[1]).max(0.0);
-        self.x.start = plot_x;
+        self.x.start = origin_x + plot_x;
         self.x.len = plot_w;
         // Tick spacing on x: the widest label of the range ends plus a gap.
         let spacing = match (self.x.opts.kind, self.x.opts.format) {
@@ -1027,11 +1057,13 @@ impl Plot {
             }
         }
         let plot = RectPx {
-            x: plot_x as f32,
-            y: top as f32,
+            x: (origin_x + plot_x) as f32,
+            y: (origin_y + top) as f32,
             w: plot_w as f32,
             h: plot_h as f32,
         };
+        let content_left = origin_x as f32;
+        let content_right = (origin_x + w) as f32;
         self.layout = PlotLayout {
             plot,
             x_axis: RectPx {
@@ -1041,15 +1073,15 @@ impl Plot {
                 h: (h - top - plot_h) as f32,
             },
             left_axis: RectPx {
-                x: 0.0,
+                x: content_left,
                 y: plot.y,
-                w: plot.x,
+                w: (plot.x - content_left).max(0.0),
                 h: plot.h,
             },
             right_axis: RectPx {
                 x: plot.right(),
                 y: plot.y,
-                w: (w as f32 - plot.right()).max(0.0),
+                w: (content_right - plot.right()).max(0.0),
                 h: plot.h,
             },
         };
@@ -1646,6 +1678,32 @@ mod tests {
         let layout = p.layout();
         assert!(layout.plot.x > 6.0, "left gutter {}", layout.plot.x);
         assert_eq!(layout.left_axis.w, layout.plot.x);
+    }
+
+    #[test]
+    fn padding_insets_the_plot_and_axes() {
+        use ferrochart_core::appearance::Padding;
+
+        let mut p = Plot::new(PlotOptions {
+            padding: Padding::all(Css(8.0)),
+            ..PlotOptions::default()
+        });
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 2.0);
+        p.build_frame(0.0, &MonoMeasurer);
+        let layout = p.layout();
+        assert_eq!(layout.plot.x, 16.0);
+        assert_eq!(layout.plot.y, 16.0);
+        assert_eq!(layout.left_axis.x, 16.0);
+        assert_eq!(layout.x_axis.y + layout.x_axis.h, 784.0);
+        assert_eq!(layout.right_axis.x + layout.right_axis.w, 1184.0);
+
+        let x = p.axis(AxisId::X).clone().hidden();
+        p.set_axis(AxisId::X, x).expect("x axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        let layout = p.layout();
+        assert_eq!(layout.x_axis.h, 0.0);
+        assert_eq!(layout.plot.bottom(), 784.0);
+        assert_eq!(layout.plot.y, 16.0);
     }
 
     #[test]

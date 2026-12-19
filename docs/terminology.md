@@ -204,7 +204,7 @@ Rules:
 | Manual X range             | Shared; panning any pane moves time                      | Shared                          | Per view/axis    |
 | Manual Y range             | Right scale                                              | Own right scale (`pane=2`)      | Left/right       |
 | `fit`                      | X + right                                                | Shared X + own right (`pane=2`) | Per axis         |
-| Core annotations           | `vline`/`zone` across panes; `hline` and `zone` labels on the primary pane; `vline` labels above the bottom-most pane | `vline`/`zone` only | Rules and labels |
+| Core annotations           | `vline`/`zone` across panes; `hline` on its target pane; `zone` label on the primary pane; `vline` labels above the bottom-most pane | `vline`/`zone`; `hline` on its target pane | Rules and labels |
 
 The market chart has only a right price scale. Multiple price series (3.8) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
 

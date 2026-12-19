@@ -357,8 +357,7 @@ fn wheel_syncs_x_across_views_and_keeps_y_independent() {
 
     let mut first = ctx.run_ui(raw(Vec::new()), |ui| app.chart_panel(ui));
     first.textures_delta.clear();
-    let area = screen.shrink(theme::CHART_INSET);
-    let rects = view_rects(&app.core, area);
+    let rects = view_rects(&app.core, screen);
     assert_eq!(rects.len(), 2);
     let pos = rects[0].1.center();
 
@@ -418,8 +417,7 @@ fn wheel_without_sync_group_changes_only_the_hovered_view() {
     first.textures_delta.clear();
     let x_before_left = app.core.view_view_state_for(left).x;
     let x_before_right = app.core.view_view_state_for(right).x;
-    let area = screen.shrink(theme::CHART_INSET);
-    let rects = view_rects(&app.core, area);
+    let rects = view_rects(&app.core, screen);
     let pos = rects[0].1.center();
 
     let mut wheel = ctx.run_ui(

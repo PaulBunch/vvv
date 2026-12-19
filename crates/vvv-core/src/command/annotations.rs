@@ -3,6 +3,7 @@
 
 //! Logical-coordinate annotation commands.
 
+use crate::focus::PRIMARY_PANE;
 use crate::{Annotation, CoreState};
 
 use super::options::{
@@ -43,22 +44,39 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["label", "axis", "view"])?;
+        ensure_options(command, &["label", "axis", "pane", "view"])?;
         let view = self.target_view(command)?;
         let on_ohlc = self.view_is_ohlc(view);
         ensure_max_positional(command, 1)?;
         let y = number_arg(command, 0, "<y>")?;
         let axis = value_axis_option(command, on_ohlc)?;
+        let pane = match self.target_pane(command, view)? {
+            Some(pane) => Some(pane),
+            None if on_ohlc => {
+                let panes = self.view_panes(view);
+                let active = self
+                    .focus
+                    .active_pane_for(view)
+                    .filter(|pane| panes.contains(pane));
+                Some(active.unwrap_or(PRIMARY_PANE))
+            }
+            None => None,
+        };
         if let Some(content) = self.content_mut(view) {
             content.annotations.push(Annotation::HorizontalLine {
                 y,
                 axis,
                 label: label_option(command),
+                pane,
             });
         }
+        let location = match pane {
+            Some(pane) if pane != PRIMARY_PANE => format!(" on {axis} pane {pane}"),
+            _ => format!(" on {axis}"),
+        };
         self.touch_annotations();
         Ok(CommandOutput::with_effects(
-            format!("horizontal line at {y} on {axis}"),
+            format!("horizontal line at {y}{location}"),
             Effects {
                 annotations_dirty: true,
                 ..Effects::default()
@@ -108,22 +126,39 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        ensure_options(command, &["view", "confirm"])?;
+        ensure_options(command, &["view", "pane", "confirm"])?;
         ensure_max_positional(command, 0)?;
         let view = self.target_view(command)?;
-        if self.view_annotations_for(view).is_empty() {
+        let pane = self.target_pane(command, view)?;
+        let matches = |annotation: &Annotation| match annotation {
+            Annotation::HorizontalLine { pane: target, .. } => {
+                pane.is_none_or(|pane| target.unwrap_or(PRIMARY_PANE) == pane)
+            }
+            _ => pane.is_none(),
+        };
+        if !self.view_annotations_for(view).iter().any(matches) {
+            let detail = match pane {
+                Some(pane) => format!("no annotations to clear on pane {pane}"),
+                None => "no annotations to clear".to_string(),
+            };
             return Err(CommandError::execution(format!(
-                "{}: no annotations to clear",
+                "{}: {detail}",
                 command.name
             )));
         }
         ensure_confirmed(command)?;
         if let Some(content) = self.content_mut(view) {
-            content.annotations.clear();
+            content
+                .annotations
+                .retain(|annotation| !matches(annotation));
         }
         self.touch_annotations();
+        let message = match pane {
+            Some(pane) => format!("annotations cleared on pane {pane}"),
+            None => "annotations cleared".to_string(),
+        };
         Ok(CommandOutput::with_effects(
-            "annotations cleared".to_string(),
+            message,
             Effects {
                 annotations_dirty: true,
                 ..Effects::default()

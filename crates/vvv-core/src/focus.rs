@@ -280,6 +280,15 @@ impl FocusState {
         self.path.pane
     }
 
+    /// The pane a view remembers as active, whether or not it is focused.
+    #[must_use]
+    pub fn active_pane_for(&self, view: ViewId) -> Option<PaneId> {
+        self.views
+            .iter()
+            .find(|entry| entry.id == view)
+            .and_then(|entry| entry.active_pane)
+    }
+
     /// Existing views in layout order.
     pub fn view_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
         self.views.iter().map(|view| view.id)

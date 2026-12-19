@@ -496,6 +496,7 @@ fn chart_annotations_render() -> TestResult {
             y: 110.0,
             axis: YAxis::Right,
             label: Some("h".to_string()),
+            pane: None,
         },
         Annotation::Zone {
             x1: Anchor::Timestamp(0),

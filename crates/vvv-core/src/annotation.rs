@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::focus::PaneId;
+
 /// A typed anchor on the horizontal axis.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Anchor {
@@ -64,6 +66,9 @@ pub enum Annotation {
         axis: crate::YAxis,
         /// Optional label.
         label: Option<String>,
+        /// Chart pane the line belongs to; `None` on pane-less views or as
+        /// the primary-pane default for older/plain annotations.
+        pane: Option<PaneId>,
     },
     /// Highlighted interval `[x1, x2]` on the X axis.
     Zone {

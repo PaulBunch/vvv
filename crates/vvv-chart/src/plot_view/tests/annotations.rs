@@ -26,6 +26,7 @@ fn annotations_rebuild_only_on_annotation_or_data_change() -> TestResult {
             y: 2.0,
             axis: YAxis::Right,
             label: None,
+            pane: None,
         },
         Annotation::Zone {
             x1: Anchor::Continuous(10.0),
@@ -90,6 +91,7 @@ fn annotations_use_solid_annotation_style() {
             y: 1.0,
             axis: YAxis::Right,
             label: Some("entry".to_string()),
+            pane: None,
         })
         .expect("horizontal rule");
     assert_eq!(rule.color, Some(crate::theme::GRUVBOX_DARK.annotation));
@@ -117,6 +119,7 @@ fn annotation_labels_are_drawn_inside_the_plot() -> TestResult {
             y: 0.5,
             axis: YAxis::Right,
             label: Some("hline".to_string()),
+            pane: None,
         },
         Annotation::Zone {
             x1: Anchor::Continuous(30.0),
