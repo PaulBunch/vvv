@@ -45,7 +45,7 @@ impl CoreState {
                 displayed: self.dataset_displayed(entry.id),
             })
             .collect();
-        let coordinates = self.focus_coordinates();
+        let coordinates = self.focus_coordinates_full();
         let focus = if coordinates.is_empty() {
             "<none>".to_string()
         } else {

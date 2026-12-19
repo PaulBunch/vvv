@@ -18,6 +18,10 @@
 pub const DEFAULT_OVERLAY_HEIGHT: f32 = 0.25;
 /// Default fraction of the chart height used by an auxiliary pane.
 pub const DEFAULT_PANE_HEIGHT: f32 = 0.25;
+/// Minimum pane height in CSS px, matching the vendor drag clamp.
+pub const MIN_PANE_HEIGHT_CSS: f32 = 24.0;
+/// Pane separator thickness in CSS px used for height clamping.
+pub const PANE_SEPARATOR_CSS: f32 = 1.0;
 
 use std::fmt;
 

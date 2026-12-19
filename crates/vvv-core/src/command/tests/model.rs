@@ -381,7 +381,7 @@ fn status_reports_datasets_and_focus() -> TestResult {
     let Some(Payload::Status(report)) = output.payload else {
         return Err("missing status payload".into());
     };
-    assert_eq!(report.focus, "v:1");
+    assert_eq!(report.focus, "view:1");
     assert_eq!(report.table_dataset, Some(DatasetId(2)));
     assert_eq!(report.datasets.len(), 2);
     assert!(!report.datasets[0].displayed);

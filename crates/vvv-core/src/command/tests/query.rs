@@ -35,7 +35,7 @@ fn status_returns_structured_payload() -> TestResult {
     assert_eq!(report.datasets[0].id.get(), 1);
     assert_eq!(report.datasets[0].name, "simple");
     assert!(report.datasets[0].displayed);
-    assert_eq!(report.focus, "v:1");
+    assert_eq!(report.focus, "view:1");
     assert_eq!(report.axis, Some(AxisKind::ContinuousNumeric));
     assert_eq!(report.annotations, 1);
     assert_eq!(report.dataset.as_deref(), Some(path.as_path()));
@@ -495,7 +495,7 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
             detail.message
         );
     }
-    assert!(detail.message.contains("category: Chart & Series"));
+    assert!(detail.message.contains("category: Views & Layout"));
     assert!(detail.message.contains("examples:"));
 
     let detail = state.execute("help series-style")?;
@@ -528,6 +528,7 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
             detail.message
         );
     }
+    assert!(detail.message.contains("category: Series"));
     assert!(!detail.message.contains("aliases:"));
     assert!(!detail.message.contains("dataset=<id|name>"));
     assert!(!detail.message.contains("overlay-height="));
@@ -535,9 +536,24 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
     assert!(detail.message.contains("examples:"));
 
     let catalog = state.execute("help")?;
-    assert!(catalog.message.contains("\n\nChart & Series\n"));
+    assert!(catalog.message.contains("\n\nSeries\n"));
     assert!(catalog.message.contains("\n  view-style "));
     assert!(catalog.message.contains("\n  series-style "));
+    let series = catalog.message.find("\n\nSeries\n").ok_or("Series")?;
+    let views = catalog
+        .message
+        .find("\n\nViews & Layout\n")
+        .ok_or("Views")?;
+    let view_style = catalog
+        .message
+        .find("\n  view-style ")
+        .ok_or("view-style")?;
+    let series_style = catalog
+        .message
+        .find("\n  series-style ")
+        .ok_or("series-style")?;
+    assert!(series < series_style && series_style < views);
+    assert!(views < view_style);
     assert!(!catalog.message.contains("\n  chart "));
     assert!(!catalog.message.contains("\n  chart ["));
     assert_eq!(CATALOG.len(), 25);

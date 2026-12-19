@@ -145,6 +145,7 @@ impl Palette {
             // The axis line follows `line_visible`; use the structural token so
             // `chart axis-line=1` is visible on the chart plane.
             axis_line: self.axis_line,
+            separator: self.separator,
             up: self.up,
             down: self.down,
             up_wick: self.up,
@@ -170,5 +171,6 @@ mod tests {
         let theme = GRUVBOX_DARK.chart_theme();
         assert_eq!(theme.axis_line, GRUVBOX_DARK.axis_line);
         assert_ne!(theme.axis_line, GRUVBOX_DARK.canvas);
+        assert_eq!(theme.separator, GRUVBOX_DARK.separator);
     }
 }

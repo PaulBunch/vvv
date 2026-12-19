@@ -17,8 +17,8 @@ pub enum Category {
     Viewport,
     /// Logical-coordinate annotations.
     Annotations,
-    /// Chart-level and per-series presentation.
-    ChartSeries,
+    /// Series composition and presentation.
+    Series,
     /// View lifecycle, layout and synchronization.
     ViewsLayout,
     /// Introspection and application control.
@@ -33,7 +33,7 @@ impl Category {
             Self::DataSession => "Data & Session",
             Self::Viewport => "Viewport & Navigation",
             Self::Annotations => "Logical Annotations",
-            Self::ChartSeries => "Chart & Series",
+            Self::Series => "Series",
             Self::ViewsLayout => "Views & Layout",
             Self::Control => "Introspection & Control",
         }
@@ -835,7 +835,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &[],
         syntax: "view-style [axes=<list>] [pane=<id>] [view=<id>] [key=value ...]",
         summary: "Set view chrome: axes, axis lines, grid, overlay and pane heights.",
-        category: Category::ChartSeries,
+        category: Category::ViewsLayout,
         positionals: &[],
         options: VIEW_STYLE_OPTIONS,
         selectors: VIEW_STYLE_SELECTORS,
@@ -852,7 +852,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &[],
         syntax: "series-style [series=<list>] [pane=<id>] [view=<id>] [key=value ...]",
         summary: "Set presentation of existing series, including OHLC volume mode.",
-        category: Category::ChartSeries,
+        category: Category::Series,
         positionals: &[],
         options: SERIES_STYLE_OPTIONS,
         selectors: SERIES_STYLE_SELECTORS,
@@ -869,7 +869,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &[],
         syntax: "series-add [view=<id>] dataset=<id|name> [mapping ...]",
         summary: "Add series from a registered dataset to a view without rereading the file.",
-        category: Category::ChartSeries,
+        category: Category::Series,
         positionals: &[],
         options: SERIES_ADD_OPTIONS,
         selectors: SERIES_ADD_SELECTORS,
@@ -886,7 +886,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &[],
         syntax: "series-remove [view=<id>] series=<list> [dataset=<ref>]",
         summary: "Remove existing series from the target view.",
-        category: Category::ChartSeries,
+        category: Category::Series,
         positionals: &[],
         options: &[],
         selectors: &[
@@ -906,7 +906,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &[],
         syntax: "series-list [view=<id>]",
         summary: "List series on the target view, including hidden series.",
-        category: Category::ChartSeries,
+        category: Category::Series,
         positionals: &[],
         options: &[],
         selectors: &[VIEW_SELECTOR],
@@ -966,7 +966,7 @@ pub const CATALOG: [CommandSpec; 25] = [
         aliases: &["t"],
         syntax: "table [dataset=<ref>] [key=value ...]",
         summary: "Toggle or configure the read-only dataset table panel.",
-        category: Category::Control,
+        category: Category::DataSession,
         positionals: &[],
         options: TABLE_OPTIONS,
         selectors: TABLE_SELECTORS,
@@ -1032,7 +1032,7 @@ const CATEGORY_ORDER: [Category; 6] = [
     Category::DataSession,
     Category::Viewport,
     Category::Annotations,
-    Category::ChartSeries,
+    Category::Series,
     Category::ViewsLayout,
     Category::Control,
 ];

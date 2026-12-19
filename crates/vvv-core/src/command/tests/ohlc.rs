@@ -246,6 +246,8 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
 
     state.execute("view-style pane=2 height=0.4")?;
     assert!((state.view_pane_style_for(view, VOLUME_PANE).height - 0.4).abs() < 1e-6);
+    state.execute("view-style pane=1 height=0.6")?;
+    assert!((state.view_pane_style_for(view, VOLUME_PANE).height - 0.4).abs() < 1e-6);
     for line in [
         "view-style pane=2 height=0",
         "view-style pane=2 height=1",
@@ -257,6 +259,71 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
     }
+
+    let mut clamped = open_ohlc_fixture()?;
+    let clamped_view = clamped.focus_path().view.ok_or("view")?;
+    clamped.execute("series-style volume=pane")?;
+    clamped.set_view_pane_area_height_css(clamped_view, 240.0);
+    let output = clamped.execute("view-style pane=2 height=0.999")?;
+    assert!(
+        output.message.contains("minimum pane height 24 px"),
+        "{}",
+        output.message
+    );
+    assert!(
+        output.message.contains("requested 0.999"),
+        "{}",
+        output.message
+    );
+    let volume = clamped
+        .view_pane_style_for(clamped_view, VOLUME_PANE)
+        .height;
+    assert!(volume < 0.9 && volume > 0.89, "clamped height {volume}");
+    let main = 1.0 - volume;
+    let available = 240.0 - PANE_SEPARATOR_CSS;
+    assert!(volume * available >= MIN_PANE_HEIGHT_CSS - 0.5);
+    assert!(main * available >= MIN_PANE_HEIGHT_CSS - 0.5);
+
+    let output = clamped.execute("view-style pane=2 height=0.001")?;
+    assert!(
+        output.message.contains("minimum pane height 24 px"),
+        "{}",
+        output.message
+    );
+    let volume = clamped
+        .view_pane_style_for(clamped_view, VOLUME_PANE)
+        .height;
+    assert!(volume >= MIN_PANE_HEIGHT_CSS / available - 0.001);
+
+    let output = clamped.execute("view-style pane=1 height=0.999")?;
+    assert!(
+        output.message.contains("minimum pane height 24 px"),
+        "{}",
+        output.message
+    );
+    let volume = clamped
+        .view_pane_style_for(clamped_view, VOLUME_PANE)
+        .height;
+    assert!(
+        (1.0 - volume) < 0.9 && (1.0 - volume) > 0.89,
+        "primary clamped to {}",
+        1.0 - volume
+    );
+    assert!(volume >= MIN_PANE_HEIGHT_CSS / available - 0.001);
+
+    let status = clamped.execute("status")?;
+    assert!(
+        status.message.contains("focus: view:1 pane:1"),
+        "{}",
+        status.message
+    );
+    clamped.set_view_active_pane(clamped_view, Some(VOLUME_PANE))?;
+    let status = clamped.execute("status")?;
+    assert!(
+        status.message.contains("focus: view:1 pane:2"),
+        "{}",
+        status.message
+    );
 
     state.execute("series-style volume=off")?;
     assert_eq!(state.view_panes(view), [PRIMARY_PANE]);

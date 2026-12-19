@@ -52,7 +52,7 @@ impl ChartView {
                     Some(pane),
                     Box::new(AnnotationOverlay {
                         items: annotations.to_vec(),
-                        hline: pane == main,
+                        main_pane: pane == main,
                         vertical_labels: Some(pane) == bottom,
                     }),
                 )?;
@@ -67,10 +67,10 @@ impl ChartView {
 /// Overlay drawing the core annotations in logical coordinates.
 struct AnnotationOverlay {
     items: Vec<Annotation>,
-    /// Horizontal lines belong to the primary pane only.
-    hline: bool,
-    /// Labels of vertical annotations sit above the time axis under the
-    /// bottom-most pane only.
+    /// Horizontal lines and zone labels belong to the primary pane only.
+    main_pane: bool,
+    /// Vertical line labels sit above the time axis under the bottom-most
+    /// pane only.
     vertical_labels: bool,
 }
 
@@ -151,7 +151,7 @@ impl LayerPlugin for AnnotationOverlay {
                     }
                 }
                 Annotation::HorizontalLine { y, label, .. } => {
-                    if !self.hline {
+                    if !self.main_pane {
                         continue;
                     }
                     let Some(yp) = coords.y_of(*y) else {
@@ -221,7 +221,7 @@ impl LayerPlugin for AnnotationOverlay {
                         },
                         stroke.color.with_alpha(0x1F),
                     );
-                    if self.vertical_labels
+                    if self.main_pane
                         && let Some(label) = label
                     {
                         let line_h = ctx.line_height(font);
@@ -240,7 +240,7 @@ impl LayerPlugin for AnnotationOverlay {
                                 .max(plot.x + pad);
                             (x, TextAlign::Left)
                         };
-                        let y = inside_y(plot, line_h * 0.5, plot.bottom() - pad - line_h * 0.5);
+                        let y = inside_y(plot, line_h * 0.5, plot.y + pad + line_h * 0.5);
                         out.text(
                             PointPx { x, y },
                             label,

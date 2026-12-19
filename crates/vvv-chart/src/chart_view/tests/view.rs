@@ -8,12 +8,47 @@ use ferrochart_core::interaction::{InputEvent, Key, Modifiers};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::testing::MonoMeasurer;
 use vvv_core::{
-    AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, PRIMARY_PANE, PaneViewState, Series,
-    VOLUME_PANE, ViewMode, ViewState, VolumeMode,
+    AxisView, ChartStyle, Dataset, NamedSeries, OhlcBars, PRIMARY_PANE, PaneStyle, PaneViewState,
+    Series, VOLUME_PANE, ViewMode, ViewState, VolumeMode,
 };
 
 use super::support::{TestResult, dataset, view};
 use crate::chart_view::ChartView;
+
+#[test]
+fn pane_separator_spans_the_view_with_the_separator_token() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 2.0);
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let panes = [(
+        VOLUME_PANE,
+        PaneStyle {
+            height: 0.25,
+            ..PaneStyle::default()
+        },
+    )];
+    view.set_data_styled_with_panes(&data, 1, 1, ChartStyle::default(), &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let frame = view.frame();
+    let separator = frame
+        .pools
+        .lines
+        .iter()
+        .find(|line| {
+            line.stroke.color == crate::theme::GRUVBOX_DARK.separator
+                && (line.from.y - line.to.y).abs() < 0.01
+        })
+        .ok_or("no pane separator")?;
+    assert_eq!(separator.from.x, 0.0);
+    assert_eq!(separator.to.x, frame.size_px.w);
+    assert_eq!(separator.stroke.width, ferrochart_core::geom::Px(2.0));
+    assert!(
+        view.pane_area_height_css()
+            .is_some_and(|height| height > 0.0)
+    );
+    Ok(())
+}
 
 #[test]
 fn right_axis_manual_view_is_read_back_once() -> TestResult {

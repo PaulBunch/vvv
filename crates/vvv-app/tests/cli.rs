@@ -265,7 +265,7 @@ fn open_defaults_to_place_new_and_focuses_the_new_view() -> Result<(), Box<dyn s
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("focus: v:2"), "{stdout}");
+    assert!(stdout.contains("focus: view:2"), "{stdout}");
     assert!(output.stderr.is_empty());
     Ok(())
 }
@@ -325,7 +325,7 @@ fn open_place_replace_on_explicit_view_keeps_focus() -> Result<(), Box<dyn std::
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("focus: v:2"), "{stdout}");
+    assert!(stdout.contains("focus: view:2"), "{stdout}");
     assert!(
         stdout.contains(&format!("dataset: {}", ohlc.display())),
         "{stdout}"

@@ -607,6 +607,34 @@ impl CoreState {
         format!("v:{} p:{}", view.get(), active.get())
     }
 
+    /// Full-key focus coordinates for the `status` report.
+    ///
+    /// Uses the same necessary levels as [`Self::focus_coordinates`] but keeps
+    /// the complete selector names (`view:<id>`, `pane:<id>`).
+    #[must_use]
+    pub fn focus_coordinates_full(&self) -> String {
+        let Some(view) = self.focus.path().view else {
+            return String::new();
+        };
+        let panes = self.view_panes(view);
+        let mut out = format!("view:{}", view.get());
+        let pane = if panes.len() > 1 {
+            Some(
+                self.focus
+                    .path()
+                    .pane
+                    .filter(|pane| panes.contains(pane))
+                    .unwrap_or(PRIMARY_PANE),
+            )
+        } else {
+            self.focus.path().pane.filter(|pane| *pane != PRIMARY_PANE)
+        };
+        if let Some(pane) = pane {
+            out.push_str(&format!(" pane:{}", pane.get()));
+        }
+        out
+    }
+
     /// Resolves `view=<id>` (or the focused view) without changing focus.
     ///
     /// # Errors

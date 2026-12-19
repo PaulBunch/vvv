@@ -151,6 +151,20 @@ impl ChartView {
             .is_none_or(|scale| scale.auto_scale())
     }
 
+    /// CSS height of the stacked pane area from the last built layout.
+    ///
+    /// Includes the separators between panes; `None` before the first frame
+    /// or when the layout has no area yet.
+    #[must_use]
+    pub fn pane_area_height_css(&self) -> Option<f32> {
+        let first = self.chart.panes().next()?;
+        let last = self.chart.panes().last()?;
+        let top = self.chart.pane_layout(first)?.plot.y;
+        let bottom = self.chart.pane_layout(last)?.plot.bottom();
+        let height = bottom - top;
+        (height > 0.0).then_some(height / self.dpr)
+    }
+
     /// Logical pane under a CSS point, using the last built layout.
     #[must_use]
     pub fn pane_at(&self, pos: PointCss) -> Option<CorePaneId> {

@@ -7,6 +7,7 @@
 // Volume `SeriesOptions::color`/`down_color` override the theme colors; the axis lines are drawn independently of the axis gutters and labels; `set_fit_margin` leaves air around `fit_content`.
 // A volume series' visibility is independent of its source series; hiding the source leaves the volume drawn.
 // Added `Chart::volume_scale` to expose a pane's overlay volume scale; `Chart::pane_appearance`/`set_pane_appearance` override right-axis labels/line and grid per pane.
+// Pane separators use the theme separator token at one CSS pixel and span the full chart width.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
@@ -6037,10 +6038,20 @@ impl Chart {
                 self.frame.push_line(LayerId::Main, l);
             }
         }
-        // Separators: the 1-px rows between panes, across the price axis too.
+        // Separators: full-width 1 CSS px rows between panes, across the price axis too.
+        let separator = self.theme.separator;
+        let separator_w = Px(self.dpr.max(1.0));
         for k in 1..self.panes.len() {
-            let y = self.panes[k].plot.y - SEPARATOR_PX + 0.5;
-            let l = Self::line(PointPx { x: 0.0, y }, PointPx { x: w, y }, axis);
+            let y = self.panes[k].plot.y - SEPARATOR_PX * 0.5;
+            let l = LineInst {
+                from: PointPx { x: 0.0, y },
+                to: PointPx { x: w, y },
+                stroke: StrokeStyle {
+                    width: separator_w,
+                    color: separator,
+                    dash: LineDash::Solid,
+                },
+            };
             self.frame.push_line(LayerId::Main, l);
         }
         if look.time_axis_line {

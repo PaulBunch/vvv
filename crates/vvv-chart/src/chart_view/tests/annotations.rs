@@ -121,7 +121,7 @@ fn annotations_survive_a_prepend() -> TestResult {
 }
 
 #[test]
-fn annotations_draw_in_every_pane_with_labels_on_main() -> TestResult {
+fn annotations_draw_in_every_pane_with_split_labels() -> TestResult {
     let mut view = view()?;
     view.set_data_styled(&pane_dataset(), 1, 1, ChartStyle::default())?;
     let annotations = vec![
@@ -191,17 +191,28 @@ fn annotations_draw_in_every_pane_with_labels_on_main() -> TestResult {
     };
     let in_pane =
         |y: f32, plot: ferrochart_core::geom::RectPx| y >= plot.y - 0.5 && y <= plot.bottom() + 0.5;
-    for needle in ["vline", "zone"] {
-        let y = label_y(needle).ok_or("missing vertical label")?;
-        assert!(
-            in_pane(y, volume_plot),
-            "{needle} label at {y} not in bottom pane {volume_plot:?}"
-        );
-        assert!(
-            !in_pane(y, main_plot),
-            "{needle} label at {y} still in the main pane {main_plot:?}"
-        );
-    }
+    let vline_y = label_y("vline").ok_or("missing vline label")?;
+    assert!(
+        in_pane(vline_y, volume_plot),
+        "vline label at {vline_y} not in bottom pane {volume_plot:?}"
+    );
+    assert!(
+        !in_pane(vline_y, main_plot),
+        "vline label at {vline_y} still in the main pane {main_plot:?}"
+    );
+    let zone_y = label_y("zone").ok_or("missing zone label")?;
+    assert!(
+        in_pane(zone_y, main_plot),
+        "zone label at {zone_y} not in the main pane {main_plot:?}"
+    );
+    assert!(
+        !in_pane(zone_y, volume_plot),
+        "zone label at {zone_y} leaked into the bottom pane {volume_plot:?}"
+    );
+    assert!(
+        zone_y < main_plot.y + main_plot.h * 0.5,
+        "zone label at {zone_y} is not near the top of the main pane"
+    );
     let hline_y = label_y("hline").ok_or("missing hline label")?;
     assert!(
         in_pane(hline_y, main_plot),
@@ -352,8 +363,8 @@ fn annotation_label_plates_touch_the_plot_edge() -> TestResult {
         .map(|run| run.pos.y)
         .ok_or("zone label missing")?;
     assert!(
-        zone_y > plot.y + plot.h * 0.5,
-        "zone label at {zone_y} not near the bottom "
+        zone_y < plot.y + plot.h * 0.5,
+        "zone label at {zone_y} not near the top"
     );
     Ok(())
 }

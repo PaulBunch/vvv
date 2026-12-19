@@ -223,7 +223,7 @@ pub struct StatusReport {
     pub dataset: Option<PathBuf>,
     /// Registered datasets with their display state.
     pub datasets: Vec<DatasetSummary>,
-    /// Compact focus coordinates (`<none>` when no view is focused).
+    /// Full-key focus coordinates (`<none>` when no view is focused).
     pub focus: String,
     /// Dataset selected in the data-table panel, if any.
     pub table_dataset: Option<DatasetId>,

@@ -188,6 +188,9 @@ pub(crate) struct ViewContent {
     pub(crate) chart_style: ChartStyle,
     pub(crate) pane_styles: BTreeMap<PaneId, PaneStyle>,
     pub(crate) pane_views: BTreeMap<PaneId, PaneViewState>,
+    /// CSS height of the rendered pane area reported by the host, used to
+    /// clamp pane height fractions to the vendor minimum.
+    pub(crate) pane_area_height_css: Option<f32>,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
 }
@@ -376,6 +379,27 @@ impl CoreState {
         self.views
             .get(&view)
             .map_or(&EMPTY_PANE_STYLES, |content| &content.pane_styles)
+    }
+
+    /// CSS height of the pane area reported by the host, if any.
+    #[must_use]
+    pub fn view_pane_area_height_css(&self, view: ViewId) -> Option<f32> {
+        self.views
+            .get(&view)
+            .and_then(|content| content.pane_area_height_css)
+    }
+
+    /// Records the CSS height of the rendered pane area for a view.
+    ///
+    /// Headless callers have no pixel layout; the GUI reports the height so
+    /// pane-height commands can respect the vendor minimum pane size.
+    pub fn set_view_pane_area_height_css(&mut self, view: ViewId, height_css: f32) {
+        if let Some(content) = self.views.get_mut(&view) {
+            let height = (height_css.is_finite() && height_css > 0.0).then_some(height_css);
+            if content.pane_area_height_css != height {
+                content.pane_area_height_css = height;
+            }
+        }
     }
 
     /// Per-axis state of an explicit auxiliary chart pane.

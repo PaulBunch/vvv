@@ -533,6 +533,9 @@ impl VvvApp {
                 surface.rendered = None;
                 continue;
             }
+            if let Some(area) = surface.renderer.pane_area_height_css() {
+                self.core.set_view_pane_area_height_css(*view, area);
+            }
             let name = format!("vvv-chart-{}", view.get());
             let _ = upload_or_mark(
                 ctx,

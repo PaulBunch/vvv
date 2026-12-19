@@ -41,6 +41,49 @@ fn ohlc_dataset_renders_candles_and_volume() -> Result<(), String> {
 }
 
 #[test]
+fn gui_reports_pane_area_height_and_clamps_view_style_height() {
+    let mut app = test_app();
+    let path = format!(
+        "{}/../vvv-core/tests/fixtures/ohlc.csv",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    app.run_line(&format!(
+        "open {} ohlc=open,high,low,close volume=volume",
+        quote(&path)
+    ));
+    app.run_line("series-style volume=pane");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let view = app.core.focus_path().view.expect("view");
+    assert!(
+        app.core
+            .view_pane_area_height_css(view)
+            .is_some_and(|height| height > 0.0),
+        "pane area height was not reported"
+    );
+    app.run_line("view-style pane=2 height=0.999");
+    assert!(
+        app.status.contains("minimum pane height 24 px"),
+        "{}",
+        app.status
+    );
+    let height = app
+        .core
+        .view_pane_style_for(view, vvv_core::VOLUME_PANE)
+        .height;
+    assert!(height > 0.0 && height < 0.999, "height {height}");
+}
+
+#[test]
 fn pointer_hover_and_wheel_do_not_change_the_focus_path() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);

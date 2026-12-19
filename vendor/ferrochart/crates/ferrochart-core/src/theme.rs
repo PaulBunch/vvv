@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Added `Theme::separator` for pane separators.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Themes: plain data (colors, sizes). All colors are resolved by the core before
 //! the frame is built; backends never see "up" or "down" semantics beyond the
 //! per-draw [`SeriesStyle`](crate::frame::SeriesStyle).
@@ -26,6 +34,8 @@ pub struct Theme {
     pub grid: Rgba,
     /// Axis border lines.
     pub axis_line: Rgba,
+    /// Pane separators.
+    pub separator: Rgba,
     /// Up candle body.
     pub up: Rgba,
     /// Down candle body.
@@ -63,6 +73,7 @@ impl Theme {
             text: Rgba::hex(0x001F_232B),
             grid: Rgba::hex(0x00EE_F0F4),
             axis_line: Rgba::hex(0x00D5_D9E0),
+            separator: Rgba::hex(0x00D5_D9E0),
             up: UP,
             down: DOWN,
             up_wick: UP,
@@ -85,6 +96,7 @@ impl Theme {
             text: Rgba::hex(0x00C9_CDD6),
             grid: Rgba::hex(0x0021_292F),
             axis_line: Rgba::hex(0x003A_404A),
+            separator: Rgba::hex(0x003A_404A),
             crosshair: Rgba::hex(0x0075_8696),
             crosshair_label_bg: Rgba::hex(0x0036_3A45),
             ..Self::light()
