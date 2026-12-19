@@ -46,6 +46,8 @@ The twelfth adds `Theme::separator` for pane separators and draws each pane sepa
 
 The thirteenth aligns plot padding with the chart: `PlotOptions::padding`, `Plot::padding` and `Plot::set_padding` reuse `ferrochart_core::appearance::Padding`, and the plot layout insets the plot and axes by the same CSS padding semantics as `Chart`. `plot.rs` carries the dual copyright header.
 
+The fourteenth hides the line or band of a rule whose axis is hidden, matching the label rule: `draw::rule` returns early when `Axis::opts.visible` is false, so a hidden value axis leaves no ghost rule on a fallback scale; `draw.rs` carries the dual copyright header.
+
 `ferrochart-text` adds `TextEngine::set_default_font`, the font that answers `FontId(0)`, so the host can make its own font the engine default without changing `Plot`/`Chart`; its `src/lib.rs` carries the dual copyright header. The first-party Lilex font lives outside the vendor tree in `crates/vvv-chart/assets/fonts`; the bundled JetBrains subset stays in the engine as the fallback for glyphs Lilex lacks (`□ ▲ ▼`).
 
 All other library source files (`src/`) are unmodified from upstream. Keyboard navigation for time-charts stays in `ferrochart-core`; the `ferrochart-plot` implementation is a separate, minimal copy of the same semantics, so the two crates remain independent. A shared helper can be considered if the duplication becomes a problem or the changes are sent upstream.

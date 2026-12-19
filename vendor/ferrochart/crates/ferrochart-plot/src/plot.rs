@@ -1643,6 +1643,28 @@ mod tests {
         assert!(during < full, "{during} of {full}");
     }
 
+    #[test]
+    fn hidden_axis_hides_its_rules() {
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        let bare = layer_lines(p.frame(), LayerId::Main);
+        p.add_rule(RuleOptions {
+            axis: AxisId::Right,
+            value: 5.0,
+            label: Some("target".into()),
+            label_place: RuleLabelPlace::Inside,
+            ..RuleOptions::default()
+        })
+        .expect("rule");
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), bare + 1);
+        let mut right = p.axis(AxisId::Right).clone();
+        right.visible = false;
+        p.set_axis(AxisId::Right, right).expect("right axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Main), bare);
+    }
+
     /// Without a left axis or titles the plot starts at the frame edge; a
     /// hidden x axis leaves no bottom gutter.
     #[test]

@@ -4,7 +4,7 @@
 //! Logical-coordinate annotation commands.
 
 use crate::focus::PRIMARY_PANE;
-use crate::{Annotation, CoreState};
+use crate::{Annotation, CoreState, YAxis};
 
 use super::options::{
     ensure_confirmed, ensure_max_positional, ensure_options, horizontal_axis_option, label_option,
@@ -49,7 +49,27 @@ impl CoreState {
         let on_ohlc = self.view_is_ohlc(view);
         ensure_max_positional(command, 1)?;
         let y = number_arg(command, 0, "<y>")?;
-        let axis = value_axis_option(command, on_ohlc)?;
+        let axis = match command.options.get("axis") {
+            Some(_) => value_axis_option(command, on_ohlc)?,
+            None if on_ohlc => YAxis::Right,
+            None => {
+                // On an X-Y view without an explicit axis, follow the only
+                // value axis its visible series use; mixed or empty data keeps
+                // the documented right default.
+                let used = |side: YAxis| {
+                    self.content(view).is_some_and(|content| {
+                        content.data.series.iter().any(|named| {
+                            named.presentation.visible && named.presentation.y_axis == side
+                        })
+                    })
+                };
+                if used(YAxis::Left) && !used(YAxis::Right) {
+                    YAxis::Left
+                } else {
+                    YAxis::Right
+                }
+            }
+        };
         let pane = match self.target_pane(command, view)? {
             Some(pane) => Some(pane),
             None if on_ohlc => {

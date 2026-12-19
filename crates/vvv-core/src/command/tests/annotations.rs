@@ -400,6 +400,131 @@ fn removing_an_annotated_pane_requires_confirmation_and_clears_it() -> TestResul
 }
 
 #[test]
+fn horizontal_annotations_default_to_the_only_used_value_axis() -> TestResult {
+    let mut state = open_chart_dataset("annotations-left", "x,a\n1,10\n2,20\n", "a")?;
+    state.execute("series-style y-axis=left")?;
+    state.execute("hline 15")?;
+    assert_eq!(
+        state.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Left,
+            label: None,
+            pane: None,
+        })
+    );
+    state.execute("hline 16 axis=right")?;
+    assert_eq!(
+        state.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 16.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        })
+    );
+
+    let mut mixed = open_chart_dataset("annotations-mixed", "x,a,b\n1,10,100\n2,20,200\n", "a,b")?;
+    mixed.execute("series-style series=a y-axis=left")?;
+    mixed.execute("hline 15")?;
+    assert_eq!(
+        mixed.annotations().last(),
+        Some(&Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn horizontal_annotations_follow_a_series_to_the_only_used_axis() -> TestResult {
+    let mut state = open_chart_dataset("annotations-axis-follow", "x,a\n1,10\n2,20\n", "a")?;
+    state.execute("hline 15")?;
+    let output = state.execute("series-style y-axis=left")?;
+    assert!(
+        output.message.contains("moved 1 annotation to left axis"),
+        "{}",
+        output.message
+    );
+    assert_eq!(
+        state.annotations(),
+        [Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Left,
+            label: None,
+            pane: None,
+        }]
+    );
+
+    let output = state.execute("series-style y-axis=right")?;
+    assert!(
+        output.message.contains("moved 1 annotation to right axis"),
+        "{}",
+        output.message
+    );
+    assert_eq!(
+        state.annotations(),
+        [Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        }]
+    );
+
+    // Hiding the series is not an axis change: annotations stay put.
+    state.execute("series-style visible=false")?;
+    assert_eq!(
+        state.annotations(),
+        [Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        }]
+    );
+    state.execute("series-style visible=true")?;
+
+    // With two axes in use an annotation stays on its own axis.
+    let mut two = open_chart_dataset(
+        "annotations-axis-mixed",
+        "x,a,b\n1,10,100\n2,20,200\n",
+        "a,b",
+    )?;
+    two.execute("hline 15 axis=right")?;
+    two.execute("series-style series=a y-axis=left")?;
+    assert_eq!(
+        two.annotations(),
+        [Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Right,
+            label: None,
+            pane: None,
+        }]
+    );
+    // Once the right axis empties, its annotations move to the remaining one.
+    let output = two.execute("series-style series=b y-axis=left")?;
+    assert!(
+        output.message.contains("moved 1 annotation to left axis"),
+        "{}",
+        output.message
+    );
+    assert_eq!(
+        two.annotations(),
+        [Annotation::HorizontalLine {
+            y: 15.0,
+            axis: YAxis::Left,
+            label: None,
+            pane: None,
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn annotations_generation_tracks_annotation_changes() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;

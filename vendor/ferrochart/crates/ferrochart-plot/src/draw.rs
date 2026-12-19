@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Modified from FerroChart 0.6.0.
-// Rule labels can be drawn inside the plot.
+// Rule labels can be drawn inside the plot; rules of a hidden axis are not drawn.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Marks, rules and labels turned into immediate frame primitives.
@@ -385,6 +385,9 @@ fn band_alpha(c: Rgba) -> u8 {
 pub(crate) fn rule(ctx: &Ctx<'_>, r: &RuleOptions, b: &mut FrameBuilder<'_>) {
     let plot = ctx.plot;
     let a = ctx.axis(r.axis);
+    if !a.opts.visible {
+        return;
+    }
     let color = rule_color(ctx.theme, r);
     let p0 = clamp_px(a.to_px(r.value));
     if let Some(to) = r.to {

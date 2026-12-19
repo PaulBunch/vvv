@@ -161,6 +161,47 @@ fn annotation_labels_are_drawn_inside_the_plot() -> TestResult {
 }
 
 #[test]
+fn horizontal_annotation_is_hidden_with_an_unused_axis() -> TestResult {
+    use ferrochart_core::testing::MonoMeasurer;
+
+    let series = numeric_series();
+    let mut data = dataset(&series);
+    data.series[0].presentation.y_axis = YAxis::Left;
+    let mut view = PlotView::new();
+    view.resize(400, 240);
+    view.set_data(&data, 1)?;
+    view.apply_core_view(full(), 1)?;
+    let annotations = [
+        Annotation::HorizontalLine {
+            y: 0.5,
+            axis: YAxis::Left,
+            label: Some("left-line".to_string()),
+            pane: None,
+        },
+        Annotation::HorizontalLine {
+            y: 0.5,
+            axis: YAxis::Right,
+            label: Some("right-line".to_string()),
+            pane: None,
+        },
+    ];
+    view.apply_annotations(&annotations, 1, 1)?;
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+
+    let frame = view.plot().frame();
+    let has = |needle: &str| {
+        frame
+            .pools
+            .text_runs
+            .iter()
+            .any(|run| frame.pools.text.get(run.text.range()) == Some(needle))
+    };
+    assert!(has("left-line"), "annotation on the used axis vanished");
+    assert!(!has("right-line"), "annotation on the hidden axis leaked");
+    Ok(())
+}
+
+#[test]
 fn zone_label_disappears_when_the_band_leaves_the_view() -> TestResult {
     use ferrochart_core::testing::MonoMeasurer;
 

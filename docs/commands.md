@@ -183,12 +183,12 @@ range 0 2000000 axis=right pane=2
 | Key       | Kind | Values and rules | Default | Meaning |
 | :-------- | :--- | :--------------- | :------ | :------ |
 | `label`   | option (`vline`/`hline`/`zone`) | text; quote when it has spaces | none | Annotation caption shown with the marker. |
-| `axis`    | selector (`vline`/`hline`/`zone`) | `vline`/`zone`: `x` or `bottom` only; `hline`: `left`, `right`, or `y` when it resolves to one axis (right on OHLC; rejected on generic) | `x` for `vline`/`zone`; `right` for `hline` | Axis the annotation is anchored to. |
+| `axis`    | selector (`vline`/`hline`/`zone`) | `vline`/`zone`: `x` or `bottom` only; `hline`: `left`, `right`, or `y` when it resolves to one axis (right on OHLC; rejected on generic) | `x` for `vline`/`zone`; `hline`: the only value axis used by visible series on a Plot view (right for mixed/empty data and always on OHLC) | Axis the annotation is anchored to. |
 | `pane`    | selector (`hline`/`clear-annotations`) | `1` (primary) or `2` (volume pane when available) | active pane of the target view | Chart pane targeted by the horizontal annotation or pane-scoped clear; generic/table views reject it. |
 | `view`    | selector | one `View id` | focused view | Target view; never moves focus. |
 | `confirm` | option (`clear-annotations`) | `true` | — | Explicit opt-in for the destructive clear; follows the shared `confirm=true` policy (model §1.3). |
 
-Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. On OHLC `vline`/`zone` draw in every pane: `vline` labels sit above the time axis under the bottom-most pane, and the `zone` label stays at the top of the primary pane. `hline` belongs to one pane — the active pane of the target view by default, or explicit `pane=` — and is drawn only there against that pane's right axis. Removing an annotated pane (`series-style volume=off|overlay` or a future pane close) clears that pane's annotations under the shared `confirm=true` policy. `clear-annotations pane=<id>` clears only that pane's horizontal annotations; view-wide `vline`/`zone` stay. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
+Axis anchoring, annotation rendering on OHLC and the future annotation-styling direction: model §10.3. On OHLC `vline`/`zone` draw in every pane: `vline` labels sit above the time axis under the bottom-most pane, and the `zone` label stays at the top of the primary pane. `hline` belongs to one pane — the active pane of the target view by default, or explicit `pane=` — and is drawn only there against that pane's right axis. Each `hline` keeps its own value axis; when `series-style y-axis=` empties that axis while the opposite one still has visible series, the annotations move there (`moved N annotation(s) to <axis> axis`); hiding a series does not move them, and an annotation whose axis is currently hidden is not drawn until the axis returns. Removing an annotated pane (`series-style volume=off|overlay` or a future pane close) clears that pane's annotations under the shared `confirm=true` policy. `clear-annotations pane=<id>` clears only that pane's horizontal annotations; view-wide `vline`/`zone` stay. Without `confirm=true` a GUI shows a dialog, a TTY CLI asks, and headless/script/MCP fails with an actionable hint (model §1.3).
 
 ```text
 vline 42 label=Breakout
@@ -225,7 +225,7 @@ Command responsibility boundaries and style semantics: model §10.1–§10.2. Th
 | `fill-alpha`      | finite number in `0.0..=1.0` | `0.25` area, `1.0` others | Opacity of fills: `area`, `bars`, `scatter`; ignored by `line`. |
 | `base`            | finite number | `0` | Base line `area`/`bars` grow from; ignored when stacked and by `line`/`scatter`. |
 | `step`            | boolean | `false` | Draw `line`/`area` edges as steps instead of straight segments. |
-| `y-axis`          | `left`, `right` | `right` | Value axis the series is measured against (generic views). |
+| `y-axis`          | `left`, `right` | `right` | Value axis the series is measured against (generic views). Horizontal annotations on an axis that empties follow the series to the remaining used axis. |
 | `log`             | boolean | `false` | Logarithmic value axis on this series' side; rejected when any visible series on that Y side has non-positive values. |
 | `stack`           | name; empty clears | overlay | Bars/area stack group; same name and mark kind add from 0. |
 | `visible`         | boolean | `true` | Draw the series; `false` hides without removing it from the view. |
