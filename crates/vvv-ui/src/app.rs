@@ -12,6 +12,7 @@
 //! the bottom panel and data table, and `input` the translation of `egui`
 //! events into engine input.
 
+mod command_line;
 mod input;
 mod overlay;
 mod render;
@@ -27,7 +28,7 @@ use eframe::egui;
 use ferrochart_core::interaction::CursorIcon;
 
 use vvv_chart::{ChartGpu, ChartRenderer};
-use vvv_core::{CoreState, KeyboardFocus, ViewId};
+use vvv_core::{CoreState, KeyboardFocus, Orientation, ViewId};
 
 use crate::UiError;
 use crate::paint::ChartBlit;
@@ -58,6 +59,15 @@ impl ViewSurface {
     }
 }
 
+/// Active drag of a 1px separator between two views.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SeparatorDrag {
+    pub(super) first_view: ViewId,
+    pub(super) second_view: ViewId,
+    pub(super) orientation: Orientation,
+    pub(super) area: egui::Rect,
+}
+
 /// `:` command bar plus chart shell.
 pub struct VvvApp {
     core: CoreState,
@@ -73,6 +83,8 @@ pub struct VvvApp {
     quit_requested: bool,
     /// View that owns the active pointer drag (keeps receiving events outside its rect).
     capture: Option<ViewId>,
+    /// Active separator resize drag, kept apart from the view pointer capture.
+    pub(super) separator_drag: Option<SeparatorDrag>,
     /// Search and column-visibility state for the data-table panel.
     table_filter: TableFilter,
     /// Selected data-table row (the seam for chart linking).
@@ -117,6 +129,7 @@ impl VvvApp {
             empty: None,
             quit_requested: false,
             capture: None,
+            separator_drag: None,
             table_filter: TableFilter::default(),
             table_state: TableState::default(),
             table_was_open: false,
@@ -145,6 +158,12 @@ impl VvvApp {
         }
         if self.capture.is_some_and(|id| !ids.contains(&id)) {
             self.capture = None;
+        }
+        if self
+            .separator_drag
+            .is_some_and(|drag| !ids.contains(&drag.first_view) || !ids.contains(&drag.second_view))
+        {
+            self.separator_drag = None;
         }
         for id in ids {
             if !self.surfaces.contains_key(&id) {

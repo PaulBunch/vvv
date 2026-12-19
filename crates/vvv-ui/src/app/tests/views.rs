@@ -9,11 +9,14 @@ use eframe::egui;
 
 use ferrochart_core::interaction::InputEvent;
 
-use vvv_core::{KeyboardFocus, ViewId};
+use vvv_chart::theme::GRUVBOX_DARK;
+use vvv_core::{
+    KeyboardFocus, MIN_VIEW_SIZE_CSS, Orientation, VIEW_SEPARATOR_CSS, ViewId, ViewKind,
+};
 
 use crate::app::VvvApp;
 use crate::app::input::apply_line;
-use crate::app::render::{view_at, view_rects};
+use crate::app::render::{view_at, view_rects, view_separators};
 use crate::theme;
 
 use super::support::{open_series_fixture, quote, test_app};
@@ -82,7 +85,7 @@ fn layout_split_right_and_bottom_divide_the_chart() {
     assert_eq!(rects.len(), 2);
     assert!(rects[0].1.width() < area.width());
     assert!((rects[0].1.height() - area.height()).abs() < 0.01);
-    assert!((rects[0].1.right() - rects[1].1.left()).abs() < 0.01);
+    assert!((rects[1].1.left() - rects[0].1.right() - VIEW_SEPARATOR_CSS).abs() < 0.01);
 
     let mut bottom = test_app();
     two_views(&mut bottom, "bottom");
@@ -90,7 +93,7 @@ fn layout_split_right_and_bottom_divide_the_chart() {
     assert_eq!(rects.len(), 2);
     assert!((rects[0].1.width() - area.width()).abs() < 0.01);
     assert!(rects[0].1.height() < area.height());
-    assert!((rects[0].1.bottom() - rects[1].1.top()).abs() < 0.01);
+    assert!((rects[1].1.top() - rects[0].1.bottom() - VIEW_SEPARATOR_CSS).abs() < 0.01);
 }
 
 #[test]
@@ -440,4 +443,202 @@ fn wheel_without_sync_group_changes_only_the_hovered_view() {
     assert_ne!(x_left, x_before_left);
     assert_eq!(x_right, x_before_right, "peer X must stay independent");
     assert_eq!(app.core.focus_path().view, focus_before);
+}
+
+#[test]
+fn separator_drag_resizes_views_clamps_minimum_and_keeps_focus() {
+    let mut app = test_app();
+    two_views(&mut app, "right");
+    app.sync_surfaces();
+    let views: Vec<ViewId> = app.core.view_ids().collect();
+    let (left, right) = (views[0], views[1]);
+    let focus_before = app.core.focus_path().view;
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+    let rects = view_rects(&app.core, area);
+    let separator_pos = egui::pos2(rects[0].1.right() + 0.5, 50.0);
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+
+    let down = collect(&mut app, &ctx, &rects, vec![button(separator_pos, true)]);
+    assert!(down.is_empty(), "separator press leaked view events");
+    assert!(app.separator_drag.is_some());
+    assert_eq!(app.capture, None);
+    assert_eq!(app.core.focus_path().view, focus_before);
+
+    let revision = app.core.layout_revision();
+    let moved = collect(
+        &mut app,
+        &ctx,
+        &rects,
+        vec![egui::Event::PointerMoved(egui::pos2(150.0, 50.0))],
+    );
+    assert!(moved.is_empty());
+    assert!(app.core.layout_revision() > revision);
+    let expected = 150.0 / (area.width() - VIEW_SEPARATOR_CSS);
+    let ratio = app.core.view_ratio_for(left).expect("left ratio");
+    assert!((ratio - expected).abs() < 0.001, "ratio {ratio}");
+    assert_eq!(app.core.focus_path().view, focus_before);
+    assert_eq!(app.core.view_ids().collect::<Vec<_>>(), [left, right]);
+
+    let clamped = collect(
+        &mut app,
+        &ctx,
+        &rects,
+        vec![egui::Event::PointerMoved(egui::pos2(-100.0, 50.0))],
+    );
+    assert!(clamped.is_empty());
+    let rects_after = view_rects(&app.core, area);
+    assert!((rects_after[0].1.width() - MIN_VIEW_SIZE_CSS).abs() < 0.01);
+    assert!(rects_after[1].1.width() > MIN_VIEW_SIZE_CSS);
+
+    let released = collect(
+        &mut app,
+        &ctx,
+        &rects,
+        vec![button(egui::pos2(-100.0, 50.0), false)],
+    );
+    assert!(released.is_empty());
+    assert!(app.separator_drag.is_none());
+    assert_eq!(app.capture, None);
+    assert_eq!(app.core.focus_path().view, focus_before);
+}
+
+#[test]
+fn nested_two_by_two_layout_has_three_unique_separators() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    apply_line(&mut app.core, &mut app.status, "view-open split=right");
+    apply_line(
+        &mut app.core,
+        &mut app.status,
+        "view-open type=chart split=bottom",
+    );
+    apply_line(
+        &mut app.core,
+        &mut app.status,
+        "layout view=3 move=bottom relative-to=1",
+    );
+    apply_line(&mut app.core, &mut app.status, "view-focus 2");
+    apply_line(&mut app.core, &mut app.status, "view-open split=bottom");
+    let views: Vec<ViewId> = app.core.view_ids().collect();
+    assert_eq!(views.len(), 4);
+
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(201.0, 101.0));
+    let rects = view_rects(&app.core, area);
+    assert_eq!(
+        rects.iter().map(|(view, _)| *view).collect::<Vec<_>>(),
+        [views[0], views[1], views[2], views[3]]
+    );
+    for (_, rect) in &rects {
+        assert!((rect.width() - 100.0).abs() < 0.01, "{rect:?}");
+        assert!((rect.height() - 50.0).abs() < 0.01, "{rect:?}");
+    }
+    let separators = view_separators(&app.core, area);
+    assert_eq!(separators.len(), 3);
+    let horizontal = separators
+        .iter()
+        .filter(|separator| separator.orientation == Orientation::Horizontal)
+        .count();
+    let vertical = separators
+        .iter()
+        .filter(|separator| separator.orientation == Orientation::Vertical)
+        .count();
+    assert_eq!((horizontal, vertical), (1, 2));
+    for (index, separator) in separators.iter().enumerate() {
+        for other in separators.iter().skip(index + 1) {
+            assert_ne!(separator.rect, other.rect, "duplicate separator");
+        }
+    }
+}
+
+#[test]
+fn separators_paint_with_the_theme_separator_token() {
+    let mut app = test_app();
+    two_views(&mut app, "right");
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let color = theme::color(GRUVBOX_DARK.separator);
+    let painted = output.shapes.iter().any(|clipped| match &clipped.shape {
+        egui::Shape::Rect(rect) => {
+            rect.fill == color
+                && ((rect.rect.width() - VIEW_SEPARATOR_CSS).abs() < 0.01
+                    || (rect.rect.height() - VIEW_SEPARATOR_CSS).abs() < 0.01)
+        }
+        _ => false,
+    });
+    assert!(
+        painted,
+        "separator strip was not painted with the theme token"
+    );
+}
+
+#[test]
+fn typed_empty_views_render_and_chart_view_uses_the_chart_engine() {
+    let mut app = test_app();
+    let path = format!(
+        "{}/../vvv-core/tests/fixtures/ohlc.csv",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    app.run_line(&format!("open {}", quote(&path)));
+    app.run_line("view-open type=chart");
+    let chart = app.core.focus_path().view.expect("chart view");
+    assert_eq!(app.core.view_kind_for(chart), Some(ViewKind::Chart));
+    app.run_line("view-open type=plot");
+    let plot = app.core.focus_path().view.expect("plot view");
+    assert_eq!(app.core.view_kind_for(plot), Some(ViewKind::Plot));
+
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let raw = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    for view in [chart, plot] {
+        let surface = app.surfaces.get(&view).expect("surface");
+        assert!(surface.rendered.is_some());
+        assert!(surface.texture.is_some(), "empty view texture missing");
+    }
+
+    app.run_line(&format!("view-focus {}", chart.get()));
+    app.run_line("series-add dataset=1 ohlc=open,high,low,close volume=volume");
+    let mut output = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    assert!(app.core.view_is_ohlc(chart));
+    let surface = app.surfaces.get(&chart).expect("chart surface");
+    assert!(surface.rendered.is_some());
+    assert!(
+        surface.renderer.pane_area_height_css().is_some(),
+        "chart engine was not selected for the chart view kind"
+    );
+}
+
+#[test]
+fn view_close_uses_the_gui_confirm_dialog() {
+    let mut app = test_app();
+    app.run_line("view-open");
+    let view = app.core.focus_path().view.expect("view");
+    app.core.set_keyboard_focus(KeyboardFocus::Chart);
+    app.run_line("view-close");
+    assert_eq!(app.pending_confirm.as_deref(), Some("view-close"));
+    assert_eq!(app.core.focus_path().view, Some(view));
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    app.accept_pending_confirm();
+    assert!(app.pending_confirm.is_none());
+    assert_eq!(app.core.focus_path().view, None);
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    assert_eq!(app.status, "closed view 1; no focused view");
 }

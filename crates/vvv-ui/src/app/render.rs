@@ -13,12 +13,15 @@ use ferrochart_core::interaction::{Button, CursorIcon, InputEvent};
 
 use vvv_chart::Backend;
 use vvv_chart::theme::GRUVBOX_DARK;
-use vvv_core::{CoreState, PaneId, SplitSide, ViewId};
+use vvv_core::{
+    CoreState, LayoutRect, MIN_VIEW_SIZE_CSS, Orientation, PaneId, VIEW_SEPARATOR_CSS,
+    VIEW_SEPARATOR_HIT_CSS, ViewId, ViewKind,
+};
 
 use crate::theme;
 
 use super::input::apply_cursor;
-use super::{ViewSurface, VvvApp};
+use super::{SeparatorDrag, ViewSurface, VvvApp};
 
 /// Inputs one view's cached chart texture was rendered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,33 +35,145 @@ pub(crate) struct RenderState {
     pub(super) annotations_generation: u64,
 }
 
-/// Screen rects of the existing views in layout order, split equally.
-pub(super) fn view_rects(core: &CoreState, rect: egui::Rect) -> Vec<(ViewId, egui::Rect)> {
-    let ids: Vec<ViewId> = core.view_ids().collect();
-    if ids.len() <= 1 {
-        return ids.into_iter().map(|id| (id, rect)).collect();
+/// One separator between two adjacent views, mapped to screen coordinates.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ViewSeparator {
+    pub(super) orientation: Orientation,
+    pub(super) rect: egui::Rect,
+    pub(super) area: egui::Rect,
+    pub(super) first_view: ViewId,
+    pub(super) second_view: ViewId,
+}
+
+fn to_layout_rect(rect: egui::Rect) -> LayoutRect {
+    LayoutRect {
+        x: rect.left(),
+        y: rect.top(),
+        width: rect.width(),
+        height: rect.height(),
     }
-    let horizontal = matches!(core.layout(), SplitSide::Left | SplitSide::Right);
-    let count = ids.len() as f32;
-    ids.into_iter()
-        .enumerate()
-        .map(|(index, id)| {
-            let a = index as f32 / count;
-            let b = (index + 1) as f32 / count;
-            let view_rect = if horizontal {
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.left() + rect.width() * a, rect.top()),
-                    egui::pos2(rect.left() + rect.width() * b, rect.bottom()),
-                )
-            } else {
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.left(), rect.top() + rect.height() * a),
-                    egui::pos2(rect.right(), rect.top() + rect.height() * b),
-                )
-            };
-            (id, view_rect)
+}
+
+fn from_layout_rect(rect: LayoutRect) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(rect.x, rect.y),
+        egui::vec2(rect.width, rect.height),
+    )
+}
+
+/// Screen rects of the existing views in layout-tree order.
+pub(super) fn view_rects(core: &CoreState, rect: egui::Rect) -> Vec<(ViewId, egui::Rect)> {
+    core.layout_tree()
+        .leaf_rects(to_layout_rect(rect), VIEW_SEPARATOR_CSS)
+        .into_iter()
+        .map(|leaf| (leaf.view, from_layout_rect(leaf.rect)))
+        .collect()
+}
+
+/// Separator strips between adjacent views.
+pub(super) fn view_separators(core: &CoreState, rect: egui::Rect) -> Vec<ViewSeparator> {
+    core.layout_tree()
+        .separators(to_layout_rect(rect), VIEW_SEPARATOR_CSS)
+        .into_iter()
+        .map(|separator| ViewSeparator {
+            orientation: separator.orientation,
+            rect: from_layout_rect(separator.rect),
+            area: from_layout_rect(separator.area),
+            first_view: separator.first_view,
+            second_view: separator.second_view,
         })
         .collect()
+}
+
+pub(super) fn rects_area(rects: &[(ViewId, egui::Rect)]) -> Option<egui::Rect> {
+    rects
+        .iter()
+        .map(|(_, rect)| *rect)
+        .reduce(|a, b| a.union(b))
+}
+
+fn separator_hit_rect(separator: &ViewSeparator) -> egui::Rect {
+    match separator.orientation {
+        Orientation::Horizontal => egui::Rect::from_min_max(
+            egui::pos2(
+                separator.rect.left() - VIEW_SEPARATOR_HIT_CSS,
+                separator.rect.top(),
+            ),
+            egui::pos2(
+                separator.rect.right() + VIEW_SEPARATOR_HIT_CSS,
+                separator.rect.bottom(),
+            ),
+        ),
+        Orientation::Vertical => egui::Rect::from_min_max(
+            egui::pos2(
+                separator.rect.left(),
+                separator.rect.top() - VIEW_SEPARATOR_HIT_CSS,
+            ),
+            egui::pos2(
+                separator.rect.right(),
+                separator.rect.bottom() + VIEW_SEPARATOR_HIT_CSS,
+            ),
+        ),
+    }
+}
+
+/// The separator under `pos`, preferring the nearest center line.
+pub(super) fn separator_at(separators: &[ViewSeparator], pos: egui::Pos2) -> Option<ViewSeparator> {
+    separators
+        .iter()
+        .copied()
+        .filter(|separator| separator_hit_rect(separator).contains(pos))
+        .min_by(|a, b| {
+            let center_a = match a.orientation {
+                Orientation::Horizontal => a.rect.center().x,
+                Orientation::Vertical => a.rect.center().y,
+            };
+            let center_b = match b.orientation {
+                Orientation::Horizontal => b.rect.center().x,
+                Orientation::Vertical => b.rect.center().y,
+            };
+            let pos_axis = match a.orientation {
+                Orientation::Horizontal => pos.x,
+                Orientation::Vertical => pos.y,
+            };
+            (pos_axis - center_a)
+                .abs()
+                .total_cmp(&(pos_axis - center_b).abs())
+        })
+}
+
+/// Ratio for a separator drag at `pos`, clamped so each side keeps the
+/// minimum view size in CSS px.
+pub(super) fn separator_drag_ratio(
+    orientation: Orientation,
+    area: egui::Rect,
+    pos: egui::Pos2,
+) -> Option<f32> {
+    let min = MIN_VIEW_SIZE_CSS;
+    let ratio = match orientation {
+        Orientation::Horizontal => {
+            let available = area.width() - VIEW_SEPARATOR_CSS;
+            if available <= 2.0 * min {
+                return None;
+            }
+            let first = (pos.x - area.left()).clamp(min, available - min);
+            first / available
+        }
+        Orientation::Vertical => {
+            let available = area.height() - VIEW_SEPARATOR_CSS;
+            if available <= 2.0 * min {
+                return None;
+            }
+            let first = (pos.y - area.top()).clamp(min, available - min);
+            first / available
+        }
+    };
+    (ratio.is_finite() && ratio > 0.0 && ratio < 1.0).then_some(ratio)
+}
+
+/// Ratio from the active separator drag at `pos`.
+pub(super) fn drag_ratio(drag: &SeparatorDrag, pos: egui::Pos2) -> Option<f32> {
+    separator_drag_ratio(drag.orientation, drag.area, pos)
 }
 
 /// The view whose rect contains `pos`.
@@ -159,6 +274,7 @@ impl VvvApp {
                 let rect = ui.max_rect();
                 self.sync_surfaces();
                 let rects = view_rects(&self.core, rect);
+                let separators = view_separators(&self.core, rect);
                 self.update_chart(ui.ctx(), rect, &rects);
 
                 for (view, view_rect) in &rects {
@@ -170,6 +286,13 @@ impl VvvApp {
                     }
                     paint_surface(&mut self.gpu_blit, ui, *view_rect, Some(*view), surface);
                 }
+                for separator in &separators {
+                    ui.painter().rect_filled(
+                        separator.rect,
+                        egui::CornerRadius::ZERO,
+                        theme::color(GRUVBOX_DARK.separator),
+                    );
+                }
                 if rects.is_empty()
                     && let Some(surface) = self.empty.as_ref()
                     && surface.rendered.is_some()
@@ -177,18 +300,33 @@ impl VvvApp {
                     paint_surface(&mut self.gpu_blit, ui, rect, None, surface);
                 }
 
-                let has_data = rects.iter().any(|(view, _)| {
-                    self.core
-                        .view_data_for(*view)
-                        .is_some_and(|data| data.point_count() > 0)
-                });
-                if !has_data {
+                if rects.is_empty() {
                     self.empty_hint(ui, rect);
+                } else {
+                    for (view, view_rect) in &rects {
+                        let has_data = self
+                            .core
+                            .view_data_for(*view)
+                            .is_some_and(|data| data.point_count() > 0);
+                        if !has_data {
+                            self.view_empty_hint(ui, *view_rect, *view);
+                        }
+                    }
                 }
             });
     }
 
     fn empty_hint(&self, ui: &egui::Ui, rect: egui::Rect) {
+        self.centered_hint(ui, rect, "No dataset loaded - press : to open a CSV");
+    }
+
+    fn view_empty_hint(&self, ui: &egui::Ui, rect: egui::Rect, view: ViewId) {
+        let kind = self.core.view_kind_for(view).unwrap_or_default();
+        let text = format!("Empty {} view {view} - use :series-add", kind.as_str());
+        self.centered_hint(ui, rect, &text);
+    }
+
+    fn centered_hint(&self, ui: &egui::Ui, rect: egui::Rect, text: &str) {
         let painter = ui.painter().with_clip_rect(rect);
         let color = theme::color(GRUVBOX_DARK.text_secondary);
         let mut job = egui::text::LayoutJob {
@@ -200,7 +338,7 @@ impl VvvApp {
             ..Default::default()
         };
         job.append(
-            "No dataset loaded - press : to open a CSV",
+            text,
             0.0,
             egui::text::TextFormat {
                 font_id: theme::ui_font(),
@@ -321,7 +459,14 @@ impl VvvApp {
                 .iter()
                 .map(|(&pane, &style)| (pane, style))
                 .collect();
-            let prepared = if data.has_bars() {
+            let kind = self.core.view_kind_for(*view).unwrap_or_else(|| {
+                if data.has_bars() {
+                    ViewKind::Chart
+                } else {
+                    ViewKind::Plot
+                }
+            });
+            let prepared = if kind == ViewKind::Chart && data.has_bars() {
                 surface.renderer.prepare_chart_with_panes(
                     data,
                     data_generation,
@@ -575,6 +720,26 @@ impl VvvApp {
             return;
         }
         let hover = ctx.input(|input| input.pointer.hover_pos());
+        if let Some(drag) = self.separator_drag {
+            ctx.set_cursor_icon(match drag.orientation {
+                Orientation::Horizontal => egui::CursorIcon::ResizeHorizontal,
+                Orientation::Vertical => egui::CursorIcon::ResizeVertical,
+            });
+            return;
+        }
+        let separators = rects_area(rects)
+            .map(|area| view_separators(&self.core, area))
+            .unwrap_or_default();
+        if self.capture.is_none()
+            && let Some(pos) = hover
+            && let Some(separator) = separator_at(&separators, pos)
+        {
+            ctx.set_cursor_icon(match separator.orientation {
+                Orientation::Horizontal => egui::CursorIcon::ResizeHorizontal,
+                Orientation::Vertical => egui::CursorIcon::ResizeVertical,
+            });
+            return;
+        }
         let target = self
             .capture
             .or_else(|| hover.and_then(|pos| view_at(rects, pos)));

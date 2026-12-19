@@ -242,7 +242,8 @@ fn series_add_rejects_mixing_ohlc_bars_and_plain_series() -> TestResult {
 
     let mut bars = CoreState::new();
     bars.execute(&open_command(&fixture("ohlc.csv")))?;
-    let view = bars.create_view();
+    bars.execute("view-open type=chart")?;
+    let view = bars.focus_path().view.ok_or("chart view")?;
     let output = bars.execute(&format!(
         "series-add view={} dataset=1 datetime-column=time ohlc=open,high,low,close volume=volume",
         view.get()
@@ -363,7 +364,8 @@ fn series_remove_keeps_empty_view_and_clears_ohlc_panes() -> TestResult {
     assert!(!bars.view_panes(view).is_empty());
     bars.execute("series-remove series=ohlc")?;
     assert!(bars.view_data_for(view).is_some_and(Dataset::is_empty));
-    assert!(bars.view_panes(view).is_empty());
+    assert_eq!(bars.view_panes(view), [PRIMARY_PANE]);
+    assert!(bars.view_is_ohlc(view), "the view keeps its chart type");
     assert_eq!(bars.datasets().len(), 1);
     Ok(())
 }

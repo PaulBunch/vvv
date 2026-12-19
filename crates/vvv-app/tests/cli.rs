@@ -544,6 +544,65 @@ fn clear_annotations_confirm_policy_through_cli() -> Result<(), Box<dyn std::err
 }
 
 #[test]
+fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error::Error>> {
+    let series = fixture("series.csv");
+    let open = format!("{} x=x y=y", open_command(&series));
+    let output = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "view-open type=chart split=bottom",
+            "layout view=1 ratio=0.4",
+            "view-list",
+            "view-focus 2",
+            "status",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("created chart view 2"), "{stdout}");
+    assert!(stdout.contains("layout: view 1 ratio 0.4"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "id=1 type=plot focused=false dataset=1:series series=1 position=1 ratio=0.4"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .contains("id=2 type=chart focused=true dataset=<none> series=0 position=2 ratio=0.6"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("focus: view:2"), "{stdout}");
+    assert!(output.stderr.is_empty());
+
+    let bad = vvv()
+        .args(["exec", open.as_str(), "view-close view=1"])
+        .output()?;
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8(bad.stderr)?;
+    assert!(stderr.contains("view-close"), "{stderr}");
+    assert!(stderr.contains("confirm=true"), "{stderr}");
+
+    let closed = vvv()
+        .args([
+            "exec",
+            open.as_str(),
+            "view-open",
+            "view-close view=1 confirm=true",
+            "view-list",
+        ])
+        .output()?;
+    assert!(closed.status.success());
+    let stdout = String::from_utf8(closed.stdout)?;
+    assert!(stdout.contains("closed view 1"), "{stdout}");
+    assert!(stdout.contains("id=2 type=plot focused=true"), "{stdout}");
+    assert!(!stdout.contains("id=1 "), "{stdout}");
+    assert!(closed.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
 fn removed_commands_are_unknown() -> Result<(), Box<dyn std::error::Error>> {
     for command in ["save", "load-session"] {
         let output = vvv().args(["exec", command]).output()?;

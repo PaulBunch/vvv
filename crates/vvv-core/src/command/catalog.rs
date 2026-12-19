@@ -547,6 +547,48 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
     summary: "Comma-separated axes",
 };
 
+const VIEW_OPEN_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "type",
+        value: "<plot|chart>",
+        summary: "View type (default plot)",
+    },
+    OptionSpec {
+        key: "split",
+        value: "<left|right|top|bottom>",
+        summary: "Placement side relative to the focused view (default layout side)",
+    },
+];
+
+const VIEW_FOCUS_SELECTORS: &[SelectorSpec] = &[PANE_SELECTOR];
+
+const VIEW_CLOSE_OPTIONS: &[OptionSpec] = &[CONFIRM_OPTION];
+const VIEW_CLOSE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR];
+
+const LAYOUT_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "split",
+        value: "<left|right|top|bottom>",
+        summary: "Default placement side for new views",
+    },
+    OptionSpec {
+        key: "move",
+        value: "<left|right|top|bottom>",
+        summary: "Move a view relative to another view",
+    },
+    OptionSpec {
+        key: "relative-to",
+        value: "<id>",
+        summary: "Anchor view for move= (default focused or nearest view)",
+    },
+    OptionSpec {
+        key: "ratio",
+        value: "<0.01..=0.99>",
+        summary: "Share of a view inside its parent split",
+    },
+];
+const LAYOUT_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR];
+
 const VIEW_SYNC_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         key: "axes",
@@ -568,7 +610,7 @@ const VIEW_SYNC_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
 }];
 
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 25] = [
+pub const CATALOG: [CommandSpec; 29] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -921,21 +963,81 @@ pub const CATALOG: [CommandSpec; 25] = [
         examples: &["series-list", "series-list view=2"],
     },
     CommandSpec {
-        name: "layout",
+        name: "view-open",
         aliases: &[],
-        syntax: "layout [split=<left|right|top|bottom>]",
-        summary: "Set the global view layout and placement side.",
+        syntax: "view-open [type=<plot|chart>] [split=<left|right|top|bottom>]",
+        summary: "Create an empty focused view without touching files or datasets.",
         category: Category::ViewsLayout,
         positionals: &[],
-        options: &[OptionSpec {
-            key: "split",
-            value: "<left|right|top|bottom>",
-            summary: "Layout side (default right)",
+        options: VIEW_OPEN_OPTIONS,
+        selectors: &[],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "view-open",
+            "view-open type=chart",
+            "view-open type=plot split=bottom",
+        ],
+    },
+    CommandSpec {
+        name: "view-focus",
+        aliases: &[],
+        syntax: "view-focus <id> [pane=<id>]",
+        summary: "Activate a view by id and move the structural focus path.",
+        category: Category::ViewsLayout,
+        positionals: &[PositionalSpec {
+            name: "<id>",
+            required: true,
+            kind: ValueKind::Name,
         }],
+        options: &[],
+        selectors: VIEW_FOCUS_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["view-focus 1", "view-focus 2 pane=1"],
+    },
+    CommandSpec {
+        name: "view-close",
+        aliases: &[],
+        syntax: "view-close [view=<id>] [confirm=true]",
+        summary: "Close a view, its series and annotations (destructive).",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: VIEW_CLOSE_OPTIONS,
+        selectors: VIEW_CLOSE_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &["view-close confirm=true", "view-close view=2 confirm=true"],
+    },
+    CommandSpec {
+        name: "view-list",
+        aliases: &[],
+        syntax: "view-list",
+        summary: "List views with id, type, focus marker and layout position.",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: &[],
         selectors: &[],
         target: TargetClass::Global,
         availability: Availability::Always,
-        examples: &["layout", "layout split=right", "layout split=bottom"],
+        examples: &["view-list"],
+    },
+    CommandSpec {
+        name: "layout",
+        aliases: &[],
+        syntax: "layout [split=<side> | [view=<id>] move=<side> [relative-to=<id>] | [view=<id>] ratio=<0.01..=0.99>]",
+        summary: "Set the default placement side or edit the view layout tree.",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: LAYOUT_OPTIONS,
+        selectors: LAYOUT_SELECTORS,
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "layout split=bottom",
+            "layout view=2 move=right relative-to=1",
+            "layout view=2 ratio=0.4",
+        ],
     },
     CommandSpec {
         name: "view-sync",

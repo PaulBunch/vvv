@@ -11,7 +11,7 @@ use crate::csv::{ParseSummary, ProfileParse};
 use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
 use crate::state::{DatasetEntry, DatasetId, SplitSide, ViewContent, ViewSeries};
-use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewState};
+use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewKind, ViewState};
 
 use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
@@ -304,6 +304,11 @@ impl CoreState {
                     CommandError::execution(format!("open: {}: no data rows", path.display()))
                 })?;
                 let has_bars = dataset.has_bars();
+                let mapping_kind = if has_bars {
+                    ViewKind::Chart
+                } else {
+                    ViewKind::Plot
+                };
                 let dataset_id = existing
                     .or_else(|| new_entry.as_ref().map(|entry| entry.id))
                     .ok_or_else(|| CommandError::execution("open: missing dataset id"))?;
@@ -328,6 +333,21 @@ impl CoreState {
                 } else {
                     None
                 };
+                let existing_kind = replace_target.and_then(|id| self.view_kind_for(id));
+                if let Some(kind) = existing_kind
+                    && kind != mapping_kind
+                {
+                    let message = match kind {
+                        ViewKind::Plot => {
+                            "open: target view is a plot view; use y= mapping instead of ohlc="
+                        }
+                        ViewKind::Chart => {
+                            "open: target view is a chart view; use ohlc= mapping instead of y="
+                        }
+                    };
+                    return Err(CommandError::execution(message));
+                }
+                let view_kind = existing_kind.unwrap_or(mapping_kind);
                 let chart_style = replace_target
                     .and_then(|view| self.content(view))
                     .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
@@ -369,26 +389,11 @@ impl CoreState {
                 let view = match effective_place {
                     PlaceMode::Replace => match replace_target {
                         Some(id) => id,
-                        None => self.create_view(),
+                        None => self.create_placed_view(view_kind, self.layout),
                     },
                     PlaceMode::New => {
-                        let focused_index = self
-                            .focus
-                            .focused_view()
-                            .and_then(|id| self.focus.view_ids().position(|view| view == id));
                         let side = split_side.unwrap_or(self.layout);
-                        if split_side.is_some() {
-                            self.layout = side;
-                        }
-                        let new_id = self.create_view();
-                        if let Some(index) = focused_index {
-                            let target_index = match side {
-                                SplitSide::Right | SplitSide::Bottom => index + 1,
-                                SplitSide::Left | SplitSide::Top => index,
-                            };
-                            let _ = self.move_view(new_id, target_index);
-                        }
-                        new_id
+                        self.create_placed_view(view_kind, side)
                     }
                 };
                 let content = ViewContent {
@@ -402,9 +407,10 @@ impl CoreState {
                     annotations: Vec::new(),
                 };
                 self.views.insert(view, content);
-                let _ = self
-                    .focus
-                    .set_view_active_pane(view, has_bars.then_some(PRIMARY_PANE));
+                let _ = self.focus.set_view_active_pane(
+                    view,
+                    (view_kind == ViewKind::Chart).then_some(PRIMARY_PANE),
+                );
                 let table_len = table.columns.len();
                 self.table_dataset = Some(dataset_id);
                 self.columns = TableColumns::all_visible(table_len);
@@ -440,24 +446,6 @@ impl CoreState {
         self.profile_store
             .clone()
             .unwrap_or_else(crate::profile_store::path)
-    }
-
-    pub(super) fn command_layout(
-        &mut self,
-        command: &Command,
-    ) -> Result<CommandOutput, CommandError> {
-        ensure_max_positional(command, 0)?;
-        ensure_options(command, &["split"])?;
-        let side = match command.options.get("split") {
-            Some(value) => SplitSide::from_token(value).ok_or_else(|| {
-                CommandError::execution(format!(
-                    "layout: unknown split `{value}`; expected left, right, top or bottom"
-                ))
-            })?,
-            None => SplitSide::Right,
-        };
-        self.layout = side;
-        Ok(CommandOutput::new(format!("layout: {}", side.as_str())))
     }
 
     pub(super) fn command_profile_save(

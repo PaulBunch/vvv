@@ -14,3 +14,4 @@ mod series;
 mod support;
 mod sync;
 mod viewport;
+mod views;

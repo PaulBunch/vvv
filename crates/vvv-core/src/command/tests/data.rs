@@ -197,7 +197,7 @@ fn open_places_new_views_by_default_and_focuses_them() -> TestResult {
 }
 
 #[test]
-fn open_explicit_split_updates_layout_and_places_relative_to_focus() -> TestResult {
+fn open_explicit_split_places_relative_to_focus_without_changing_layout() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
@@ -207,7 +207,7 @@ fn open_explicit_split_updates_layout_and_places_relative_to_focus() -> TestResu
         open_command(&fixture("timestamp.csv"))
     ))?;
     let two = state.focus_path().view.ok_or("view two")?;
-    assert_eq!(state.layout(), SplitSide::Left);
+    assert_eq!(state.layout(), SplitSide::Right);
     assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, one]);
 
     state.execute("layout split=bottom")?;

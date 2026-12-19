@@ -546,8 +546,10 @@ mod tests {
         assert_eq!(prompt.input(), "open");
         prompt.insert_char(' ');
         assert_eq!(prompt.input(), "open ");
-        assert_eq!(prompt.candidates().len(), 1);
-        assert_eq!(prompt.candidates()[0].name, "open");
+        let candidates = prompt.candidates();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].name, "open");
+        assert!(candidates.iter().any(|spec| spec.name == "view-open"));
     }
 
     #[test]

@@ -89,6 +89,7 @@ pub(super) fn test_app() -> VvvApp {
         empty: None,
         quit_requested: false,
         capture: None,
+        separator_drag: None,
         table_filter: TableFilter::default(),
         table_state: TableState::default(),
         table_was_open: false,

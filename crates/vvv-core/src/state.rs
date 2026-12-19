@@ -218,6 +218,7 @@ pub struct CoreState {
     pub(crate) table_revision: u64,
     pub(crate) presentation_revision: u64,
     pub(crate) viewport_revision: u64,
+    pub(crate) layout_revision: u64,
     pub(crate) annotations_generation: u64,
     pub(crate) show_table: bool,
     pub(crate) show_row_numbers: bool,
@@ -245,6 +246,7 @@ impl Default for CoreState {
             table_revision: 0,
             presentation_revision: 0,
             viewport_revision: 0,
+            layout_revision: 0,
             annotations_generation: 0,
             show_table: false,
             show_row_numbers: true,
@@ -305,10 +307,13 @@ impl CoreState {
         let Some(content) = self.content(view) else {
             return Vec::new();
         };
-        if !content.data.has_bars() {
+        if self.view_kind_for(view) != Some(crate::ViewKind::Chart) {
             return Vec::new();
         }
         let mut panes = vec![PRIMARY_PANE];
+        if !content.data.has_bars() {
+            return panes;
+        }
         let has_volume = content.data.series.iter().any(|named| {
             named
                 .series

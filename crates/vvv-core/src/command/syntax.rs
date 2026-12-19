@@ -9,7 +9,8 @@ use std::path::PathBuf;
 
 use crate::profile::ParsingProfile;
 use crate::{
-    AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, SyncGroup, ViewId, Viewport,
+    AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, SyncGroup, ViewId, ViewKind,
+    Viewport,
 };
 
 use super::catalog::CommandSpec;
@@ -302,6 +303,34 @@ pub struct SeriesListReport {
     pub series: Vec<SeriesListEntry>,
 }
 
+/// One view in the `view-list` payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewListEntry {
+    /// Stable session-scoped `View id`.
+    pub id: ViewId,
+    /// View type (`plot` or `chart`).
+    pub kind: ViewKind,
+    /// Whether this view is the focused view.
+    pub focused: bool,
+    /// Dataset feeding the view's series, if any.
+    pub dataset: Option<DatasetId>,
+    /// Display name of the source dataset, if any.
+    pub dataset_name: Option<String>,
+    /// Number of view series.
+    pub series: usize,
+    /// 1-based position in layout leaf order.
+    pub position: usize,
+    /// Share of the view inside its parent split, if it has one.
+    pub ratio: Option<f32>,
+}
+
+/// Structured result of `view-list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewListReport {
+    /// Views in layout order.
+    pub views: Vec<ViewListEntry>,
+}
+
 /// Optional structured payload accompanying a command message.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
@@ -314,6 +343,8 @@ pub enum Payload {
     DatasetList(DatasetListReport),
     /// Result of `series-list`.
     SeriesList(SeriesListReport),
+    /// Result of `view-list`.
+    ViewList(ViewListReport),
 }
 
 /// Result of one executed command.

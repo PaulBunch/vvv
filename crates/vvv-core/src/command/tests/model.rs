@@ -476,6 +476,10 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "series-add",
             "series-remove",
             "series-list",
+            "view-open",
+            "view-focus",
+            "view-close",
+            "view-list",
             "layout",
             "view-sync",
             "status",
@@ -527,7 +531,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "profile-list",
         "profile-delete",
         "dataset-list",
-        "layout",
+        "view-list",
         "status",
         "help",
         "quit",
@@ -552,6 +556,8 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "series-add",
         "series-remove",
         "series-list",
+        "view-close",
+        "layout",
         "view-sync",
     ];
     for name in targeted {
@@ -561,6 +567,11 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
             spec.selectors.iter().any(|selector| selector.key == "view"),
             "{name} must accept view="
         );
+    }
+    for name in ["view-open", "view-focus"] {
+        let spec = find(name).ok_or(name)?;
+        assert_eq!(spec.target, TargetClass::Targeted, "{name}");
+        assert!(!spec.selectors.iter().any(|selector| selector.key == "view"));
     }
     assert_eq!(
         find("open").map(|spec| spec.target),

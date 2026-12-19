@@ -357,6 +357,19 @@ fn list_payload_opens_the_result_overlay() {
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
     app.dismiss_overlay();
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+
+    app.run_line("view-open");
+    app.run_line("view-list");
+    assert!(
+        app.result_overlay
+            .as_deref()
+            .is_some_and(|text| text.contains("type=plot") && text.contains("focused=true")),
+        "view-list overlay: {:?}",
+        app.result_overlay
+    );
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    app.dismiss_overlay();
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
 }
 
 #[test]

@@ -58,9 +58,22 @@ fn ohlc_open_sets_the_primary_pane() -> TestResult {
     assert_eq!(state.focus_coordinates(), "v:1");
     assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
 
-    // Replacing with generic content clears the optional pane.
+    // Replacement keeps the view type and rejects an incompatible mapping.
+    let error = state
+        .execute(&format!(
+            "open {} x=x y=y place=replace",
+            quote(&fixture("simple.csv"))
+        ))
+        .expect_err("chart view rejects plot mapping");
+    assert!(error.to_string().contains("chart view"), "{error}");
+    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
+
+    // A plot view has no chart pane.
+    state.execute("view-open type=plot")?;
+    assert_eq!(state.focus_coordinates(), "v:2");
+    assert_eq!(state.focus_state().active_pane(), None);
     open_series(&mut state)?;
-    assert_eq!(state.focus_coordinates(), "v:1");
+    assert_eq!(state.focus_coordinates(), "v:2");
     assert_eq!(state.focus_state().active_pane(), None);
     Ok(())
 }
@@ -166,14 +179,17 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
             ViewFocusSnapshot {
                 id: ViewId(1),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
             ViewFocusSnapshot {
                 id: ViewId(3),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
         ],
         active: FocusPath {
@@ -181,6 +197,7 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
             pane: None,
         },
         mru: vec![ViewId(2)],
+        layout: None,
     };
     let mut restored = CoreState::new();
     restored.restore_focus_snapshot(snapshot);
@@ -194,10 +211,12 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
             ViewFocusSnapshot {
                 id: ViewId(1),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
         ],
         active: FocusPath {
@@ -205,6 +224,7 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
             pane: None,
         },
         mru: vec![ViewId(2)],
+        layout: None,
     };
     restored.restore_focus_snapshot(snapshot);
     restored.close_view(ViewId(2))?;
@@ -337,10 +357,12 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
             ViewFocusSnapshot {
                 id: ViewId(1),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
             ViewFocusSnapshot {
                 id: ViewId(4),
                 active_pane: Some(PaneId(2)),
+                kind: ViewKind::Plot,
             },
         ],
         active: FocusPath {
@@ -348,6 +370,7 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
             pane: None,
         },
         mru: vec![ViewId(9), ViewId(4), ViewId(4)],
+        layout: None,
     };
     let restored = FocusState::from_snapshot(snapshot);
     assert_eq!(restored.focused_view(), Some(ViewId(4)), "MRU fallback");
@@ -362,10 +385,12 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
             ViewFocusSnapshot {
                 id: ViewId(3),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
+                kind: ViewKind::Plot,
             },
         ],
         active: FocusPath {
@@ -373,6 +398,7 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
             pane: None,
         },
         mru: Vec::new(),
+        layout: None,
     };
     let restored = FocusState::from_snapshot(snapshot);
     assert_eq!(restored.focused_view(), Some(ViewId(3)));
@@ -458,4 +484,80 @@ fn view_and_pane_id_parsing_and_formatting() {
             Err(FocusError::InvalidPaneSelector(_))
         ));
     }
+}
+
+#[test]
+fn snapshot_round_trips_layout_tree_and_view_kinds() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute("view-open")?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    state.execute("view-open type=chart split=bottom")?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    state.execute(&format!("layout view={} ratio=0.3", one.get()))?;
+
+    let snapshot = state.focus_snapshot();
+    let json = serde_json::to_string(&snapshot)?;
+    let decoded: FocusSnapshot = serde_json::from_str(&json)?;
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(decoded);
+
+    assert_eq!(restored.focus_path(), state.focus_path());
+    assert_eq!(restored.view_ids().collect::<Vec<_>>(), [one, two]);
+    assert_eq!(restored.view_kind_for(one), Some(ViewKind::Plot));
+    assert_eq!(restored.view_kind_for(two), Some(ViewKind::Chart));
+    assert_eq!(restored.view_ratio_for(one), Some(0.3));
+    assert_eq!(restored.focus_snapshot().layout, snapshot.layout);
+    Ok(())
+}
+
+#[test]
+fn snapshot_missing_or_invalid_layout_falls_back_to_linear() -> TestResult {
+    let missing: FocusSnapshot = serde_json::from_str(
+        r#"{
+            "next_view_id": 4,
+            "views": [
+                {"id": 3, "kind": "plot"},
+                {"id": 2, "kind": "chart"}
+            ],
+            "active": {"view": 2},
+            "mru": [2]
+        }"#,
+    )?;
+    let restored = FocusState::from_snapshot(missing);
+    assert_eq!(
+        restored.view_ids().collect::<Vec<_>>(),
+        [ViewId(3), ViewId(2)]
+    );
+    assert_eq!(restored.view_kind(ViewId(2)), Some(ViewKind::Chart));
+    assert_eq!(restored.view_ratio(ViewId(3)), Some(0.5));
+    assert_eq!(restored.view_ratio(ViewId(2)), Some(0.5));
+
+    let invalid: FocusSnapshot = serde_json::from_str(
+        r#"{
+            "next_view_id": 4,
+            "views": [
+                {"id": 3, "kind": "plot"},
+                {"id": 2, "kind": "chart"}
+            ],
+            "active": {"view": 2},
+            "mru": [2],
+            "layout": {
+                "root": {
+                    "kind": "split",
+                    "orientation": "horizontal",
+                    "ratio": 1.0,
+                    "first": {"kind": "leaf", "view": 3},
+                    "second": {"kind": "leaf", "view": 2}
+                }
+            }
+        }"#,
+    )?;
+    let restored = FocusState::from_snapshot(invalid);
+    assert_eq!(
+        restored.view_ids().collect::<Vec<_>>(),
+        [ViewId(3), ViewId(2)]
+    );
+    assert!(restored.layout_tree().is_valid());
+    assert_eq!(restored.focused_view(), Some(ViewId(2)));
+    Ok(())
 }

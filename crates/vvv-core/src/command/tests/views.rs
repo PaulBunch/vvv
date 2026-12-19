@@ -1,0 +1,312 @@
+// SPDX-FileCopyrightText: 2026 Paul Bunch
+// SPDX-License-Identifier: Apache-2.0
+
+//! View lifecycle, layout tree commands and view listing tests.
+
+use super::support::*;
+use crate::*;
+
+#[test]
+fn view_open_creates_typed_empty_views_and_focuses_them() -> TestResult {
+    let mut state = CoreState::new();
+    let output = state.execute("view-open")?;
+    assert_eq!(output.message, "created plot view 1");
+    let one = state.focus_path().view.ok_or("view one")?;
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Plot));
+    assert!(state.view_data_for(one).is_some_and(Dataset::is_empty));
+    assert!(state.view_panes(one).is_empty());
+    assert_eq!(state.focus_coordinates(), "v:1");
+
+    let output = state.execute("view-open type=chart")?;
+    assert_eq!(output.message, "created chart view 2");
+    let two = state.focus_path().view.ok_or("view two")?;
+    assert_eq!(state.view_kind_for(two), Some(ViewKind::Chart));
+    assert_eq!(state.view_panes(two), [PRIMARY_PANE]);
+    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
+    assert_eq!(state.focus_coordinates(), "v:2");
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, two]);
+
+    state.execute("view-open type=plot split=left")?;
+    let three = state.focus_path().view.ok_or("view three")?;
+    assert_eq!(state.view_kind_for(three), Some(ViewKind::Plot));
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, three, two]);
+    assert_eq!(state.focus_coordinates(), format!("v:{}", three.get()));
+    assert!(state.layout_revision() >= 3);
+
+    let before = state.focus_snapshot();
+    for line in [
+        "view-open type=bogus",
+        "view-open split=centre",
+        "view-open view=1",
+        "view-open place=new",
+        "view-open extra",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+        assert_eq!(state.focus_snapshot(), before, "changed by `{line}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn view_focus_activates_view_and_validates_pane() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute("view-open type=plot")?;
+    let plot = state.focus_path().view.ok_or("plot view")?;
+    state.execute("view-open type=chart")?;
+    let chart = state.focus_path().view.ok_or("chart view")?;
+
+    let output = state.execute(&format!("view-focus {}", plot.get()))?;
+    assert_eq!(output.message, format!("focused view {plot}"));
+    assert_eq!(state.focus_path().view, Some(plot));
+    assert_eq!(state.focus_state().active_pane(), None);
+
+    let output = state.execute(&format!("view-focus {} pane=1", chart.get()))?;
+    assert_eq!(output.message, format!("focused view {chart} pane 1"));
+    assert_eq!(state.focus_path().view, Some(chart));
+    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
+
+    state.execute(&format!("view-focus {}", plot.get()))?;
+    state.execute(&format!("view-focus {}", chart.get()))?;
+    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
+
+    let focus = state.focus_snapshot();
+    for line in [
+        "view-focus 9",
+        "view-focus abc",
+        "view-focus 0",
+        "view-focus",
+        &format!("view-focus {} pane=1", plot.get()),
+        &format!("view-focus {} pane=2", chart.get()),
+        &format!("view-focus {} pane=abc", chart.get()),
+        &format!("view-focus {} view=1", chart.get()),
+        &format!("view-focus {} extra", chart.get()),
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+        assert_eq!(state.focus_snapshot(), focus, "changed by `{line}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn view_close_requires_confirm_and_applies_focus_fallback() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    state.execute("vline 1")?;
+    state.execute("view-open")?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    state.execute("view-open")?;
+    let three = state.focus_path().view.ok_or("view three")?;
+    assert_eq!(state.focus_path().view, Some(three));
+
+    let error = state.execute("view-close").expect_err("needs confirm");
+    assert!(error.is_confirmation_required(), "{error}");
+    assert_eq!(state.view_ids().count(), 3);
+
+    let error = state
+        .execute("view-close view=9")
+        .expect_err("unknown view before confirm");
+    assert!(matches!(error, CommandError::Execution(_)), "{error}");
+
+    let output = state.execute(&format!("view-close view={} confirm=true", two.get()))?;
+    assert_eq!(output.message, format!("closed view {two}"));
+    assert_eq!(state.focus_path().view, Some(three));
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, three]);
+    assert_eq!(state.datasets().len(), 1);
+    assert_eq!(state.view_series_for(one).len(), 1);
+    assert_eq!(state.view_annotations_for(one).len(), 1);
+
+    let output = state.execute("view-close confirm=true")?;
+    assert_eq!(
+        output.message,
+        format!("closed view {three}; focused view {one}")
+    );
+    assert_eq!(state.focus_path().view, Some(one));
+
+    let output = state.execute("view-close confirm=true")?;
+    assert_eq!(output.message, "closed view 1; no focused view");
+    assert_eq!(state.focus_path().view, None);
+    assert!(state.view_ids().next().is_none());
+    assert_eq!(state.datasets().len(), 1);
+
+    state.execute("view-open")?;
+    let reopened = state.focus_path().view.ok_or("reopened view")?;
+    state.execute("series-add dataset=1 x=x y=y")?;
+    assert_eq!(state.view_series_for(reopened)[0].id.get(), 1);
+    Ok(())
+}
+
+#[test]
+fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
+    let mut state = CoreState::new();
+    let empty = state.execute("view-list")?;
+    assert_eq!(empty.message, "no views");
+    assert_eq!(
+        empty.payload,
+        Some(Payload::ViewList(ViewListReport { views: Vec::new() }))
+    );
+
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    state.execute("view-open type=chart split=bottom")?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    let focus = state.focus_snapshot();
+
+    let output = state.execute("view-list")?;
+    assert_eq!(state.focus_snapshot(), focus);
+    let Some(Payload::ViewList(report)) = output.payload.clone() else {
+        return Err("missing view-list payload".into());
+    };
+    assert_eq!(report.views.len(), 2);
+    let first = &report.views[0];
+    assert_eq!(first.id, one);
+    assert_eq!(first.kind, ViewKind::Plot);
+    assert!(!first.focused);
+    assert_eq!(first.dataset.map(DatasetId::get), Some(1));
+    assert_eq!(first.dataset_name.as_deref(), Some("simple"));
+    assert_eq!(first.series, 1);
+    assert_eq!(first.position, 1);
+    assert_eq!(first.ratio, Some(0.5));
+    let second = &report.views[1];
+    assert_eq!(second.id, two);
+    assert_eq!(second.kind, ViewKind::Chart);
+    assert!(second.focused);
+    assert_eq!(second.dataset, None);
+    assert_eq!(second.series, 0);
+    assert_eq!(second.position, 2);
+    assert_eq!(second.ratio, Some(0.5));
+
+    assert!(output.message.contains(&format!(
+        "id={one} type=plot focused=false dataset=1:simple series=1 position=1 ratio=0.5"
+    )));
+    assert!(output.message.contains(&format!(
+        "id={two} type=chart focused=true dataset=<none> series=0 position=2 ratio=0.5"
+    )));
+    for line in [
+        "view-list view=1",
+        "view-list dataset=1",
+        "view-list extra",
+        "view-list confirm=true",
+    ] {
+        assert!(state.execute(line).is_err(), "accepted `{line}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    state.execute("view-open")?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    state.execute("view-open")?;
+    let three = state.focus_path().view.ok_or("view three")?;
+    let focus = state.focus_path().clone();
+
+    let revision = state.layout_revision();
+    let output = state.execute(&format!(
+        "layout view={} move=left relative-to={}",
+        three.get(),
+        one.get()
+    ))?;
+    assert!(output.message.contains("moved view"), "{}", output.message);
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [three, one, two]);
+    assert!(state.layout_revision() > revision);
+    assert_eq!(state.focus_path(), &focus);
+
+    let revision = state.layout_revision();
+    state.execute(&format!("layout view={} ratio=0.3", two.get()))?;
+    assert!(state.layout_revision() > revision);
+    assert_eq!(state.view_ratio_for(two), Some(0.3));
+    assert_eq!(state.focus_path(), &focus);
+
+    let revision = state.layout_revision();
+    let focus_snapshot = state.focus_snapshot();
+    for line in [
+        format!("layout view={} ratio=0", two.get()),
+        format!("layout view={} ratio=1", two.get()),
+        format!("layout view={} ratio=0.001", two.get()),
+        format!("layout view={} ratio=abc", two.get()),
+        format!(
+            "layout view={} move=left relative-to={}",
+            two.get(),
+            two.get()
+        ),
+        format!("layout view={} move=left relative-to=9", two.get()),
+        format!(
+            "layout view={} move=bogus relative-to={}",
+            two.get(),
+            one.get()
+        ),
+        format!("layout view={} move=left ratio=0.5", two.get()),
+        "layout relative-to=1".to_string(),
+        "layout view=1".to_string(),
+        format!("layout split=left view={}", one.get()),
+        "layout split=left move=right".to_string(),
+        "layout place=new".to_string(),
+    ] {
+        assert!(state.execute(&line).is_err(), "accepted `{line}`");
+        assert_eq!(
+            state.layout_revision(),
+            revision,
+            "layout changed by `{line}`"
+        );
+        assert_eq!(
+            state.focus_snapshot(),
+            focus_snapshot,
+            "focus changed by `{line}`"
+        );
+    }
+
+    let mut single = CoreState::new();
+    single.execute("view-open")?;
+    let only = single.focus_path().view.ok_or("only view")?;
+    let error = single
+        .execute("layout ratio=0.5")
+        .expect_err("root leaf has no parent split");
+    assert!(error.to_string().contains("no parent split"), "{error}");
+    assert_eq!(single.view_ratio_for(only), None);
+    Ok(())
+}
+
+#[test]
+fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let plot = state.focus_path().view.ok_or("plot view")?;
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+
+    let error = state
+        .execute(&format!(
+            "{} ohlc=open,high,low,close place=replace",
+            open_command(&fixture("ohlc.csv"))
+        ))
+        .expect_err("plot view rejects OHLC mapping");
+    assert!(error.to_string().contains("plot view"), "{error}");
+    assert_eq!(state.datasets().len(), 1, "no dataset registered on error");
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+    assert_eq!(state.view_series_for(plot).len(), 1);
+
+    state.execute("view-open type=chart")?;
+    let chart = state.focus_path().view.ok_or("chart view")?;
+    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Chart));
+    let error = state
+        .execute(&format!(
+            "{} x=x y=y place=replace",
+            open_command(&fixture("simple.csv"))
+        ))
+        .expect_err("chart view rejects plot mapping");
+    assert!(error.to_string().contains("chart view"), "{error}");
+    assert!(state.view_series_for(chart).is_empty());
+
+    state.execute(&format!(
+        "{} ohlc=open,high,low,close place=replace",
+        open_command(&fixture("ohlc.csv"))
+    ))?;
+    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Chart));
+    assert!(state.view_is_ohlc(chart));
+    assert_eq!(state.focus_path().view, Some(chart));
+    assert_eq!(state.datasets().len(), 2);
+    Ok(())
+}

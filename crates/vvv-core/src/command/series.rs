@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::focus::PRIMARY_PANE;
 use crate::state::{DatasetEntry, DatasetId, ViewContent, ViewSeries};
-use crate::{CoreState, MarkKind, Presentation, SERIES_PALETTE, SeriesId, ViewState};
+use crate::{CoreState, MarkKind, Presentation, SERIES_PALETTE, SeriesId, ViewKind, ViewState};
 
 use super::options::{
     ensure_max_positional, ensure_options, profile_from_options, split_strict_list,
@@ -84,11 +84,28 @@ impl CoreState {
         let dataset_ref = dataset_ref
             .ok_or_else(|| CommandError::execution("series-add: missing dataset=<id|name>"))?;
         let view = self.target_view(command)?;
+        let view_kind = self
+            .view_kind_for(view)
+            .ok_or_else(|| CommandError::execution(format!("series-add: unknown view `{view}`")))?;
         let recipe = profile_from_options("series-add", &mapping_opts)?;
         if recipe.mapping.ohlc.is_empty() && recipe.mapping.y.is_empty() {
             return Err(CommandError::execution(
                 "series-add: needs y=<columns> or ohlc=<four columns>",
             ));
+        }
+        let mapping_is_ohlc = !recipe.mapping.ohlc.is_empty();
+        match (view_kind, mapping_is_ohlc) {
+            (ViewKind::Plot, true) => {
+                return Err(CommandError::execution(format!(
+                    "series-add: cannot mix OHLC bars into a plot view {view}; use y= mapping or view-open type=chart"
+                )));
+            }
+            (ViewKind::Chart, false) => {
+                return Err(CommandError::execution(format!(
+                    "series-add: cannot mix non-OHLC series into a chart view {view}; use ohlc= mapping"
+                )));
+            }
+            _ => {}
         }
         let (dataset_id, dataset_name, parsed) = {
             let entry = resolve_session_dataset(&self.datasets, dataset_ref)?;

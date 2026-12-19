@@ -27,5 +27,6 @@ pub use catalog::{
 };
 pub use syntax::{
     Command, CommandError, CommandOutput, DatasetListEntry, DatasetListReport, Effects, HelpReport,
-    Payload, SeriesListEntry, SeriesListReport, StatusReport, parse, split_sequence,
+    Payload, SeriesListEntry, SeriesListReport, StatusReport, ViewListEntry, ViewListReport, parse,
+    split_sequence,
 };

@@ -1,14 +1,301 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! View-family commands: explicit X synchronization groups.
+//! View-family commands: lifecycle, layout, listing and explicit X sync.
 
-use crate::{CoreState, SyncScope, ViewId};
+use crate::focus::{PaneId, ViewId};
+use crate::state::SplitSide;
+use crate::{CoreState, MAX_VIEW_RATIO, MIN_VIEW_RATIO, SyncScope, ViewKind};
 
-use super::options::{ensure_max_positional, ensure_options, parse_option_bool, split_strict_list};
-use super::syntax::{Command, CommandError, CommandOutput};
+use super::options::{
+    ensure_confirmed, ensure_max_positional, ensure_options, parse_option_bool, required_arg,
+    split_strict_list,
+};
+use super::syntax::{
+    Command, CommandError, CommandOutput, Effects, Payload, ViewListEntry, ViewListReport,
+};
 
 impl CoreState {
+    /// Creates an empty focused view of the requested type.
+    pub(super) fn command_view_open(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["type", "split"])?;
+        let kind = match command.options.get("type") {
+            None => ViewKind::Plot,
+            Some(value) => ViewKind::from_token(value).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "view-open: unknown type `{value}`; expected plot or chart"
+                ))
+            })?,
+        };
+        let side = match command.options.get("split") {
+            None => self.layout,
+            Some(value) => SplitSide::from_token(value).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "view-open: unknown split `{value}`; expected left, right, top or bottom"
+                ))
+            })?,
+        };
+        let view = self.create_placed_view(kind, side);
+        Ok(CommandOutput::new(format!(
+            "created {} view {view}",
+            kind.as_str()
+        )))
+    }
+
+    /// Activates a view by positional id and optionally selects its chart pane.
+    pub(super) fn command_view_focus(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 1)?;
+        ensure_options(command, &["pane"])?;
+        let raw = required_arg(command, 0, "<id>")?;
+        let view = ViewId::parse(raw)
+            .map_err(|error| CommandError::execution(format!("view-focus: {error}")))?;
+        if self.view_kind_for(view).is_none() {
+            return Err(CommandError::execution(format!(
+                "view-focus: unknown view `{view}`"
+            )));
+        }
+        let pane = match command.options.get("pane") {
+            None => None,
+            Some(raw) => {
+                let pane = PaneId::parse(raw)
+                    .map_err(|error| CommandError::execution(format!("view-focus: {error}")))?;
+                if !self.view_is_ohlc(view) {
+                    return Err(CommandError::execution(
+                        "view-focus: pane= is only available on OHLC views",
+                    ));
+                }
+                if !self.view_panes(view).contains(&pane) {
+                    return Err(CommandError::execution(format!(
+                        "view-focus: pane {pane} is not available on view {view}"
+                    )));
+                }
+                Some(pane)
+            }
+        };
+        self.activate_view(view)
+            .map_err(|error| CommandError::execution(format!("view-focus: {error}")))?;
+        if let Some(pane) = pane {
+            self.set_view_active_pane(view, Some(pane))
+                .map_err(|error| CommandError::execution(format!("view-focus: {error}")))?;
+        }
+        let message = match pane {
+            Some(pane) => format!("focused view {view} pane {pane}"),
+            None => format!("focused view {view}"),
+        };
+        Ok(CommandOutput::new(message))
+    }
+
+    /// Closes a view, its series and annotations under the shared confirm policy.
+    pub(super) fn command_view_close(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["view", "confirm"])?;
+        let view = self.target_view(command)?;
+        ensure_confirmed(command)?;
+        let focused = self.focus_path().view == Some(view);
+        self.close_view(view)
+            .map_err(|error| CommandError::execution(format!("view-close: {error}")))?;
+        let mut message = format!("closed view {view}");
+        if focused {
+            match self.focus_path().view {
+                Some(next) => message.push_str(&format!("; focused view {next}")),
+                None => message.push_str("; no focused view"),
+            }
+        }
+        Ok(CommandOutput::new(message))
+    }
+
+    /// Lists all views in layout order without changing focus or state.
+    pub(super) fn command_view_list(
+        &self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &[])?;
+        let focused = self.focus_path().view;
+        let views: Vec<ViewListEntry> = self
+            .view_ids()
+            .enumerate()
+            .map(|(index, id)| {
+                let content = self.content(id);
+                let dataset = content
+                    .and_then(|content| content.series.first())
+                    .map(|series| series.dataset);
+                let dataset_name = dataset.and_then(|dataset_id| {
+                    self.dataset(dataset_id)
+                        .map(|entry| entry.name().to_string())
+                });
+                ViewListEntry {
+                    id,
+                    kind: self.view_kind_for(id).unwrap_or_default(),
+                    focused: focused == Some(id),
+                    dataset,
+                    dataset_name,
+                    series: content.map_or(0, |content| content.series.len()),
+                    position: index + 1,
+                    ratio: self.view_ratio_for(id),
+                }
+            })
+            .collect();
+        let message = if views.is_empty() {
+            "no views".to_string()
+        } else {
+            views
+                .iter()
+                .map(|entry| {
+                    let dataset = match (entry.dataset, &entry.dataset_name) {
+                        (Some(id), Some(name)) => format!("{id}:{name}"),
+                        (Some(id), None) => id.to_string(),
+                        (None, _) => "<none>".to_string(),
+                    };
+                    let ratio = entry
+                        .ratio
+                        .map_or_else(|| "-".to_string(), |ratio| ratio.to_string());
+                    format!(
+                        "id={} type={} focused={} dataset={} series={} position={} ratio={}",
+                        entry.id,
+                        entry.kind.as_str(),
+                        entry.focused,
+                        dataset,
+                        entry.series,
+                        entry.position,
+                        ratio
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Ok(CommandOutput {
+            message,
+            payload: Some(Payload::ViewList(ViewListReport { views })),
+            effects: Effects::default(),
+        })
+    }
+
+    /// Sets the default placement side or edits the view layout tree.
+    pub(super) fn command_layout(
+        &mut self,
+        command: &Command,
+    ) -> Result<CommandOutput, CommandError> {
+        ensure_max_positional(command, 0)?;
+        ensure_options(command, &["split", "move", "relative-to", "ratio", "view"])?;
+        let has_split = command.options.contains_key("split");
+        let has_move = command.options.contains_key("move");
+        let has_ratio = command.options.contains_key("ratio");
+        let has_relative = command.options.contains_key("relative-to");
+        let has_view = command.options.contains_key("view");
+
+        if has_move && has_ratio {
+            return Err(CommandError::execution(
+                "layout: move= cannot be combined with ratio=",
+            ));
+        }
+        if has_relative && !has_move {
+            return Err(CommandError::execution(
+                "layout: relative-to= requires move=",
+            ));
+        }
+        if has_split && (has_move || has_ratio || has_relative || has_view) {
+            return Err(CommandError::execution(
+                "layout: split= cannot be combined with move=, ratio= or view=",
+            ));
+        }
+        if has_move {
+            let side = SplitSide::from_token(
+                command
+                    .options
+                    .get("move")
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            )
+            .ok_or_else(|| {
+                CommandError::execution("layout: move must be left, right, top or bottom")
+            })?;
+            let view = self.target_view(command)?;
+            let relative = match command.options.get("relative-to") {
+                None => None,
+                Some(raw) => {
+                    let id = ViewId::parse(raw)
+                        .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
+                    if self.view_kind_for(id).is_none() {
+                        return Err(CommandError::execution(format!(
+                            "layout: unknown view `{id}`"
+                        )));
+                    }
+                    if id == view {
+                        return Err(CommandError::execution(
+                            "layout: a view cannot be placed relative to itself",
+                        ));
+                    }
+                    Some(id)
+                }
+            };
+            self.move_view_relative(view, side, relative)
+                .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
+            return Ok(CommandOutput::new(match relative {
+                Some(anchor) => format!(
+                    "layout: moved view {view} {} of view {anchor}",
+                    side.as_str()
+                ),
+                None => format!("layout: moved view {view} {}", side.as_str()),
+            }));
+        }
+        if has_ratio {
+            let raw = command
+                .options
+                .get("ratio")
+                .map(String::as_str)
+                .unwrap_or("");
+            let ratio = raw
+                .parse::<f32>()
+                .ok()
+                .filter(|ratio| {
+                    ratio.is_finite() && (MIN_VIEW_RATIO..=MAX_VIEW_RATIO).contains(ratio)
+                })
+                .ok_or_else(|| {
+                    CommandError::execution(format!(
+                        "layout: ratio must be a finite number in {MIN_VIEW_RATIO}..={MAX_VIEW_RATIO}, got `{raw}`"
+                    ))
+                })?;
+            let view = self.target_view(command)?;
+            if self.view_ratio_for(view).is_none() {
+                return Err(CommandError::execution(format!(
+                    "layout: view {view} has no parent split"
+                )));
+            }
+            self.set_view_ratio(view, ratio)
+                .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
+            return Ok(CommandOutput::new(format!(
+                "layout: view {view} ratio {ratio}"
+            )));
+        }
+        if has_view {
+            return Err(CommandError::execution(
+                "layout: view= requires move= or ratio=",
+            ));
+        }
+        let side = match command.options.get("split") {
+            Some(value) => SplitSide::from_token(value).ok_or_else(|| {
+                CommandError::execution(format!(
+                    "layout: unknown split `{value}`; expected left, right, top or bottom"
+                ))
+            })?,
+            None => SplitSide::default(),
+        };
+        self.layout = side;
+        self.layout_revision = self.layout_revision.wrapping_add(1);
+        Ok(CommandOutput::new(format!("layout: {}", side.as_str())))
+    }
+
     /// Creates or clears an explicit X synchronization group.
     ///
     /// All selectors, compatibility checks and group changes are validated

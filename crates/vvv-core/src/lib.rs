@@ -7,6 +7,7 @@ pub mod command;
 pub mod csv;
 pub mod datetime;
 mod display;
+pub mod layout;
 pub mod ohlc;
 pub mod presentation;
 pub mod profile;
@@ -27,11 +28,17 @@ pub use axis::{
 pub use command::{
     Availability, Command, CommandError, CommandOutput, CommandSpec, DatasetListEntry,
     DatasetListReport, Effects, HelpReport, OptionSpec, Payload, PositionalSpec, SelectorSpec,
-    SeriesListEntry, SeriesListReport, StatusReport, TargetClass, ValueKind, catalog, find, parse,
+    SeriesListEntry, SeriesListReport, StatusReport, TargetClass, ValueKind, ViewListEntry,
+    ViewListReport, catalog, find, parse,
 };
 pub use focus::{
     FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, PRIMARY_PANE, PaneId,
     VOLUME_PANE, ViewFocusSnapshot, ViewId,
+};
+pub use layout::{
+    LayoutError, LayoutLeaf, LayoutNode, LayoutRect, LayoutSeparator, LayoutTree, MAX_VIEW_RATIO,
+    MIN_VIEW_RATIO, MIN_VIEW_SIZE_CSS, Orientation, VIEW_SEPARATOR_CSS, VIEW_SEPARATOR_HIT_CSS,
+    ViewKind,
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{

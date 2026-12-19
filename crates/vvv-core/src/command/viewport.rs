@@ -19,11 +19,10 @@ impl CoreState {
             .map_err(|error| CommandError::execution(format!("{}: {error}", command.name)))
     }
 
-    /// Whether the target view holds OHLC bars.
+    /// Whether the target view is an OHLC (`chart`) view.
     #[must_use]
     pub fn view_is_ohlc(&self, view: ViewId) -> bool {
-        self.content(view)
-            .is_some_and(|content| content.data.has_bars())
+        self.view_kind_for(view) == Some(crate::ViewKind::Chart)
     }
 
     /// Resolves an explicit `pane=` option for the target view.
