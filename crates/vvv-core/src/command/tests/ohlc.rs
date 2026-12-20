@@ -129,7 +129,7 @@ fn ohlc_view_and_series_style_support_presentation_and_chrome() -> TestResult {
 }
 
 #[test]
-fn ohlc_volume_mode_and_overlay_height_are_validated() -> TestResult {
+fn ohlc_volume_mode_and_overlay_ratio_are_validated() -> TestResult {
     let mut state = open_ohlc_fixture()?;
     assert_eq!(series_presentation(&state, 0).volume, VolumeMode::Overlay);
     assert_eq!(state.chart_style().overlay_height, 0.25);
@@ -160,21 +160,30 @@ fn ohlc_volume_mode_and_overlay_height_are_validated() -> TestResult {
         );
     }
 
-    let output = state.execute("view-style overlay-height=0.4")?;
+    let output = state.execute("view-style overlay-ratio=0.4")?;
     assert!(
-        output.message.contains("overlay-height 0.4"),
+        output.message.contains("overlay-ratio 0.4"),
         "{}",
         output.message
     );
     assert!((state.chart_style().overlay_height - 0.4).abs() < 1e-6);
 
+    let output = state.execute("view-style overlay-ratio=1")?;
+    assert!(
+        output.message.contains("overlay-ratio 1"),
+        "{}",
+        output.message
+    );
+    assert_eq!(state.chart_style().overlay_height, 1.0);
+
     let before_style = state.chart_style();
     let before_volume = series_presentation(&state, 0).volume;
     for line in [
-        "view-style overlay-height=0",
-        "view-style overlay-height=1",
-        "view-style overlay-height=nan",
-        "view-style overlay-height=abc",
+        "view-style overlay-ratio=0",
+        "view-style overlay-ratio=1.001",
+        "view-style overlay-ratio=nan",
+        "view-style overlay-ratio=abc",
+        "view-style overlay-height=0.4",
         "series-style volume=maybe",
         "view-style volume-size=0.4",
     ] {
@@ -186,17 +195,32 @@ fn ohlc_volume_mode_and_overlay_height_are_validated() -> TestResult {
             "volume changed after `{line}`"
         );
     }
+
+    let view = state.focus_path().view.ok_or("view")?;
+    state.set_view_primary_pane_area_height_css(view, 240.0);
+    let output = state.execute("view-style overlay-ratio=0.001")?;
+    assert!(
+        output.message.contains("requested 0.001"),
+        "{}",
+        output.message
+    );
+    assert!(
+        output.message.contains("minimum overlay height 24 px"),
+        "{}",
+        output.message
+    );
+    assert!(state.chart_style().overlay_height >= 24.0 / 240.0);
     Ok(())
 }
 
 #[test]
-fn overlay_height_is_rejected_on_plain_datasets() -> TestResult {
+fn overlay_ratio_is_rejected_on_plain_datasets() -> TestResult {
     let mut state = open_chart_dataset("chart-volume-size-plain", "x,a\n1,10\n2,20\n", "a")?;
     let style = state.chart_style();
-    let error = state.execute("view-style overlay-height=0.3").unwrap_err();
+    let error = state.execute("view-style overlay-ratio=0.3").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "view-style: overlay-height is only available for OHLC datasets"
+        "view-style: overlay-ratio is only available for OHLC datasets"
     );
     assert_eq!(state.chart_style(), style);
     Ok(())
@@ -216,7 +240,7 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
         "view-style pane=3 grid=false",
         "series-style pane=2 mark=line",
         "series-style pane=0 mark=line",
-        "view-style pane=1 height=0.3",
+        "view-style pane=1 ratio=0.3",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
     }
@@ -244,15 +268,16 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
     assert_eq!(pane_style.height, DEFAULT_PANE_HEIGHT);
     assert_eq!(state.chart_style().right.visible, None, "primary untouched");
 
-    state.execute("view-style pane=2 height=0.4")?;
+    state.execute("view-style pane=2 ratio=0.4")?;
     assert!((state.view_pane_style_for(view, VOLUME_PANE).height - 0.4).abs() < 1e-6);
-    state.execute("view-style pane=1 height=0.6")?;
+    state.execute("view-style pane=1 ratio=0.6")?;
     assert!((state.view_pane_style_for(view, VOLUME_PANE).height - 0.4).abs() < 1e-6);
     for line in [
-        "view-style pane=2 height=0",
-        "view-style pane=2 height=1",
-        "view-style pane=2 height=nan",
-        "view-style pane=2 overlay-height=0.3",
+        "view-style pane=2 ratio=0",
+        "view-style pane=2 ratio=1",
+        "view-style pane=2 ratio=nan",
+        "view-style pane=2 height=0.3",
+        "view-style pane=2 overlay-ratio=0.3",
         "view-style pane=2 axes=x grid=false",
         "view-style pane=2 axes=left grid=false",
         "series-style pane=2 mark=line",
@@ -264,7 +289,7 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
     let clamped_view = clamped.focus_path().view.ok_or("view")?;
     clamped.execute("series-style volume=pane")?;
     clamped.set_view_pane_area_height_css(clamped_view, 240.0);
-    let output = clamped.execute("view-style pane=2 height=0.999")?;
+    let output = clamped.execute("view-style pane=2 ratio=0.999")?;
     assert!(
         output.message.contains("minimum pane height 24 px"),
         "{}",
@@ -284,7 +309,7 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
     assert!(volume * available >= MIN_PANE_HEIGHT_CSS - 0.5);
     assert!(main * available >= MIN_PANE_HEIGHT_CSS - 0.5);
 
-    let output = clamped.execute("view-style pane=2 height=0.001")?;
+    let output = clamped.execute("view-style pane=2 ratio=0.001")?;
     assert!(
         output.message.contains("minimum pane height 24 px"),
         "{}",
@@ -295,7 +320,7 @@ fn pane_selector_is_validated_for_ohlc_views() -> TestResult {
         .height;
     assert!(volume >= MIN_PANE_HEIGHT_CSS / available - 0.001);
 
-    let output = clamped.execute("view-style pane=1 height=0.999")?;
+    let output = clamped.execute("view-style pane=1 ratio=0.999")?;
     assert!(
         output.message.contains("minimum pane height 24 px"),
         "{}",
@@ -443,7 +468,7 @@ fn volume_is_rejected_on_plain_datasets_and_without_an_axis_option() -> TestResu
     let mut ohlc = open_ohlc_fixture()?;
     let style = ohlc.chart_style();
     let error = ohlc
-        .execute("view-style axes=x overlay-height=0.3")
+        .execute("view-style axes=x overlay-ratio=0.3")
         .unwrap_err();
     assert_eq!(
         error.to_string(),

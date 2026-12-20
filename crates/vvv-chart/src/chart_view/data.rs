@@ -341,7 +341,7 @@ impl ChartView {
         overlay_height: f32,
         pane_height: f32,
     ) -> Result<(), Error> {
-        let overlay_height = sanitize_height(overlay_height, DEFAULT_OVERLAY_HEIGHT);
+        let overlay_height = sanitize_overlay_height(overlay_height, DEFAULT_OVERLAY_HEIGHT);
         let pane_height = sanitize_height(pane_height, DEFAULT_PANE_HEIGHT);
         let main = self.chart.main_pane();
         // `Off` hides an overlay volume in place; a volume pane is dropped.
@@ -401,6 +401,14 @@ impl ChartView {
         }
         self.volume_config = Some(config);
         Ok(())
+    }
+}
+
+fn sanitize_overlay_height(value: f32, default: f32) -> f32 {
+    if value.is_finite() && value > 0.0 && value <= 1.0 {
+        value
+    } else {
+        default
     }
 }
 

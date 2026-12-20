@@ -16,6 +16,7 @@ pub mod table;
 
 mod annotation;
 mod axis;
+mod clamp;
 mod focus;
 mod series;
 mod state;
@@ -36,9 +37,9 @@ pub use focus::{
     VOLUME_PANE, ViewFocusSnapshot, ViewId,
 };
 pub use layout::{
-    LayoutError, LayoutLeaf, LayoutNode, LayoutRect, LayoutSeparator, LayoutTree, MAX_VIEW_RATIO,
-    MIN_VIEW_RATIO, MIN_VIEW_SIZE_CSS, Orientation, VIEW_SEPARATOR_CSS, VIEW_SEPARATOR_HIT_CSS,
-    ViewKind,
+    LayoutError, LayoutLeaf, LayoutNode, LayoutRect, LayoutSeparator, LayoutTree,
+    MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation, VIEW_SEPARATOR_CSS,
+    VIEW_SEPARATOR_HIT_CSS, ViewKind,
 };
 pub use ohlc::OhlcBars;
 pub use presentation::{

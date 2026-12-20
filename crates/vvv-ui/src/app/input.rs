@@ -133,7 +133,7 @@ impl VvvApp {
                 if let Some(drag) = self.separator_drag {
                     match event {
                         egui::Event::PointerMoved(pos) => {
-                            if let Some(ratio) = drag_ratio(&drag, *pos) {
+                            if let Some(ratio) = drag_ratio(&self.core, &drag, *pos) {
                                 if self
                                     .core
                                     .set_view_separator_ratio(
@@ -155,7 +155,7 @@ impl VvvApp {
                             pressed: false,
                             ..
                         } => {
-                            if let Some(ratio) = drag_ratio(&drag, *pos)
+                            if let Some(ratio) = drag_ratio(&self.core, &drag, *pos)
                                 && self
                                     .core
                                     .set_view_separator_ratio(

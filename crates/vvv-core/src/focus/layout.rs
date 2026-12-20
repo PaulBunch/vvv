@@ -138,6 +138,22 @@ impl CoreState {
         self.focus.layout_tree()
     }
 
+    /// Rendered view layout area in CSS px reported by the host, if any.
+    #[must_use]
+    pub fn layout_area_css(&self) -> Option<(f32, f32)> {
+        self.layout_area_css
+    }
+
+    /// Records the rendered view layout area in CSS px.
+    ///
+    /// Headless callers have no pixel layout; the GUI reports the area so
+    /// layout ratio commands can keep views above their minimum size.
+    pub fn set_layout_area_css(&mut self, width: f32, height: f32) {
+        self.layout_area_css =
+            (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
+                .then_some((width, height));
+    }
+
     /// Monotonic counter bumped when the view layout tree or ratios change.
     #[must_use]
     pub fn layout_revision(&self) -> u64 {

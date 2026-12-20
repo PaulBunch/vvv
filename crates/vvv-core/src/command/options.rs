@@ -232,12 +232,26 @@ pub(super) fn parse_volume_mode(command: &str, value: &str) -> Result<VolumeMode
     }
 }
 
-/// Height fraction of an auxiliary overlay or pane.
+/// Ratio in the open interval `(0, 1)` for panes and view layout shares.
 ///
 /// The vendor lays panes out by any finite positive stretch factor, so a
-/// fraction in the open interval `(0, 1)` maps directly to a valid stretch
-/// pair (`fraction`, `1 - fraction`); pixel minimums are a UI drag concern.
-pub(super) fn parse_fraction_height(
+/// fraction in `(0, 1)` maps directly to a valid stretch pair
+/// (`fraction`, `1 - fraction`); the GUI enforces pixel minimums from the
+/// host-reported extents.
+pub(super) fn parse_ratio(command: &str, key: &str, value: &str) -> Result<f32, CommandError> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|ratio| crate::clamp::valid_share(*ratio))
+        .ok_or_else(|| {
+            CommandError::execution(format!(
+                "{command}: {key} must be a finite number in 0..1 (exclusive), got `{value}`"
+            ))
+        })
+}
+
+/// Overlay ratio in the half-open interval `(0, 1]`.
+pub(super) fn parse_overlay_ratio(
     command: &str,
     key: &str,
     value: &str,
@@ -245,10 +259,10 @@ pub(super) fn parse_fraction_height(
     value
         .parse::<f32>()
         .ok()
-        .filter(|height| height.is_finite() && *height > 0.0 && *height < 1.0)
+        .filter(|ratio| crate::clamp::valid_overlay_share(*ratio))
         .ok_or_else(|| {
             CommandError::execution(format!(
-                "{command}: {key} must be a finite number in 0..1 (exclusive), got `{value}`"
+                "{command}: {key} must be a finite number in 0..=1 (excluding 0), got `{value}`"
             ))
         })
 }

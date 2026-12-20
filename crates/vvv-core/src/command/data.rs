@@ -357,6 +357,9 @@ impl CoreState {
                 let pane_area_height_css = replace_target
                     .and_then(|view| self.content(view))
                     .and_then(|content| content.pane_area_height_css);
+                let primary_pane_height_css = replace_target
+                    .and_then(|view| self.content(view))
+                    .and_then(|content| content.primary_pane_height_css);
                 let series: Vec<ViewSeries> = dataset
                     .series
                     .iter()
@@ -403,6 +406,7 @@ impl CoreState {
                     pane_styles,
                     pane_views: Default::default(),
                     pane_area_height_css,
+                    primary_pane_height_css,
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
                 };

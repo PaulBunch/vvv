@@ -170,6 +170,15 @@ impl ChartView {
         (height > 0.0).then_some(height / self.dpr)
     }
 
+    /// CSS height of the primary pane's plot area from the last built layout.
+    ///
+    /// `None` before the first frame or when the layout has no area yet.
+    #[must_use]
+    pub fn primary_pane_height_css(&self) -> Option<f32> {
+        let height = self.chart.pane_layout(self.chart.main_pane())?.plot.h;
+        (height > 0.0).then_some(height / self.dpr)
+    }
+
     /// Logical pane under a CSS point, using the last built layout.
     #[must_use]
     pub fn pane_at(&self, pos: PointCss) -> Option<CorePaneId> {

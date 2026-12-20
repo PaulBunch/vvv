@@ -397,8 +397,8 @@ fn volume_pane_size_and_pane_style_commands() -> Result<(), Box<dyn std::error::
             "exec",
             open.as_str(),
             "series-style volume=pane",
-            "view-style overlay-height=0.4",
-            "view-style pane=2 height=0.35",
+            "view-style overlay-ratio=0.4",
+            "view-style pane=2 ratio=0.35",
             "series-style pane=1 series=1 mark=line",
         ])
         .output()?;
@@ -409,11 +409,8 @@ fn volume_pane_size_and_pane_style_commands() -> Result<(), Box<dyn std::error::
     );
     let stdout = String::from_utf8(output.stdout)?;
     assert!(stdout.contains("volume pane"), "{stdout}");
-    assert!(stdout.contains("overlay-height 0.4"), "{stdout}");
-    assert!(
-        stdout.contains("view-style pane 2: height 0.35"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("overlay-ratio 0.4"), "{stdout}");
+    assert!(stdout.contains("view-style pane 2: ratio 0.35"), "{stdout}");
     assert!(output.stderr.is_empty());
 
     let output = vvv()

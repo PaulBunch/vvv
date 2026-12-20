@@ -54,7 +54,9 @@ fn view_style_rejects_series_keys_and_selectors() -> TestResult {
         "view-style volume-size=0.3",
         "view-style view=1",
         "view-style pane=1",
+        "view-style ratio=0.3",
         "view-style height=0.3",
+        "view-style overlay-height=0.3",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
         assert_eq!(state.chart_style(), style, "style changed after `{line}`");
@@ -78,7 +80,7 @@ fn series_style_rejects_chrome_keys_and_dataset() -> TestResult {
         "series-style axes=x grid=false",
         "series-style axis=false",
         "series-style axis-line=true",
-        "series-style overlay-height=0.3",
+        "series-style overlay-ratio=0.3",
         "series-style dataset=1 mark=bars",
         "series-style series=a",
         "series-style pane=1",

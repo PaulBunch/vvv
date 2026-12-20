@@ -485,8 +485,8 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
         "axis=<bool|auto>",
         "axis-line=<bool|auto>",
         "grid=<bool|auto>",
-        "overlay-height=<0..1>",
-        "height=<0..1>",
+        "overlay-ratio=<0..=1>",
+        "ratio=<0..1>",
         "pane=<id>",
     ] {
         assert!(
@@ -532,6 +532,7 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
     assert!(!detail.message.contains("aliases:"));
     assert!(!detail.message.contains("dataset=<id|name>"));
     assert!(!detail.message.contains("overlay-height="));
+    assert!(!detail.message.contains("overlay-ratio="));
     assert!(detail.message.contains("multi-target"));
     assert!(detail.message.contains("examples:"));
 

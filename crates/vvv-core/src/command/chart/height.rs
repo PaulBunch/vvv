@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::clamp::{adjusted_message, clamp_share, min_fraction};
 use crate::focus::PaneId;
 use crate::{MIN_PANE_HEIGHT_CSS, PANE_SEPARATOR_CSS};
 
@@ -15,16 +16,8 @@ pub(super) fn min_pane_fraction(panes: usize, area_css: Option<f32>) -> Option<f
     if available <= 0.0 {
         return None;
     }
-    let min = MIN_PANE_HEIGHT_CSS / available;
+    let min = min_fraction(MIN_PANE_HEIGHT_CSS, available);
     (min * panes as f32 <= 1.0).then_some(min)
-}
-
-fn ceil_thousandth(value: f32) -> f32 {
-    (value * 1000.0).ceil() / 1000.0
-}
-
-fn floor_thousandth(value: f32) -> f32 {
-    (value * 1000.0).floor() / 1000.0
 }
 
 pub(super) fn clamp_aux_height(
@@ -45,25 +38,14 @@ pub(super) fn clamp_aux_height(
     if upper < min {
         return requested;
     }
-    if requested < min {
-        ceil_thousandth(min).min(upper)
-    } else if requested > upper {
-        floor_thousandth(upper).max(min)
-    } else {
-        requested
-    }
+    clamp_share(requested, min, upper)
 }
 
 pub(super) fn clamp_primary_height(requested: f32, panes: usize, min: Option<f32>) -> f32 {
     let Some(min) = min else {
         return requested;
     };
-    let lower = ceil_thousandth(min);
-    let upper = floor_thousandth(1.0 - (panes - 1) as f32 * min);
-    if lower > upper {
-        return requested;
-    }
-    requested.clamp(lower, upper)
+    clamp_share(requested, min, 1.0 - (panes - 1) as f32 * min)
 }
 
 /// Splits `remaining` among auxiliary panes keeping their proportions, while
@@ -112,12 +94,11 @@ pub(super) fn distribute_aux_heights(
     values
 }
 
-pub(super) fn height_message(applied: f32, requested: f32) -> String {
-    if (applied - requested).abs() <= f32::EPSILON {
-        format!("height {applied}")
-    } else {
-        format!(
-            "height {applied} (requested {requested}; minimum pane height {MIN_PANE_HEIGHT_CSS} px)"
-        )
-    }
+pub(super) fn ratio_message(applied: f32, requested: f32) -> String {
+    adjusted_message(
+        "ratio",
+        applied,
+        requested,
+        &format!("minimum pane height {MIN_PANE_HEIGHT_CSS} px"),
+    )
 }

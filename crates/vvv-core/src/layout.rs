@@ -10,16 +10,14 @@ use serde::{Deserialize, Serialize};
 use crate::focus::ViewId;
 use crate::state::SplitSide;
 
-/// Minimum width/height of a view cell kept by interactive separator drags.
-pub const MIN_VIEW_SIZE_CSS: f32 = 24.0;
+/// Minimum width of a view cell kept by ratio edits and separator drags.
+pub const MIN_VIEW_WIDTH_CSS: f32 = 96.0;
+/// Minimum height of a view cell kept by ratio edits and separator drags.
+pub const MIN_VIEW_HEIGHT_CSS: f32 = 24.0;
 /// Thickness of the separator reserved between adjacent views, in CSS px.
 pub const VIEW_SEPARATOR_CSS: f32 = 1.0;
 /// Hit area on each side of a view separator, in CSS px.
 pub const VIEW_SEPARATOR_HIT_CSS: f32 = 4.0;
-/// Smallest ratio accepted by the `layout ratio=` command.
-pub const MIN_VIEW_RATIO: f32 = 0.01;
-/// Largest ratio accepted by the `layout ratio=` command.
-pub const MAX_VIEW_RATIO: f32 = 0.99;
 
 /// Type of a graphical view, stored even while the view is empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -785,5 +783,6 @@ fn collect_separators(
     }
 }
 
+mod limits;
 #[cfg(test)]
 mod tests;

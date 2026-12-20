@@ -222,11 +222,17 @@ fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
     assert_eq!(state.focus_path(), &focus);
 
     let revision = state.layout_revision();
+    state.execute(&format!("layout view={} ratio=0.001", two.get()))?;
+    assert!(state.layout_revision() > revision);
+    let small = state.view_ratio_for(two).ok_or("small ratio")?;
+    assert!((small - 0.001).abs() < 1e-6, "small ratio {small}");
+    assert_eq!(state.focus_path(), &focus);
+
+    let revision = state.layout_revision();
     let focus_snapshot = state.focus_snapshot();
     for line in [
         format!("layout view={} ratio=0", two.get()),
         format!("layout view={} ratio=1", two.get()),
-        format!("layout view={} ratio=0.001", two.get()),
         format!("layout view={} ratio=abc", two.get()),
         format!(
             "layout view={} move=left relative-to={}",
@@ -267,6 +273,53 @@ fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
         .expect_err("root leaf has no parent split");
     assert!(error.to_string().contains("no parent split"), "{error}");
     assert_eq!(single.view_ratio_for(only), None);
+    Ok(())
+}
+
+#[test]
+fn layout_ratio_uses_reported_area_to_keep_minimum_view_size() -> TestResult {
+    let mut horizontal = CoreState::new();
+    horizontal.execute("view-open")?;
+    let one = horizontal.focus_path().view.ok_or("view one")?;
+    horizontal.execute("view-open split=right")?;
+    let two = horizontal.focus_path().view.ok_or("view two")?;
+    horizontal.set_layout_area_css(1000.0, 600.0);
+    let output = horizontal.execute(&format!("layout view={} ratio=0.01", one.get()))?;
+    assert!(
+        output.message.contains("requested 0.01"),
+        "{}",
+        output.message
+    );
+    assert!(
+        output.message.contains("minimum view width 96 px"),
+        "{}",
+        output.message
+    );
+    let available = 1000.0 - VIEW_SEPARATOR_CSS;
+    let ratio = horizontal.view_ratio_for(one).ok_or("view one ratio")?;
+    assert!(
+        ratio * available >= MIN_VIEW_WIDTH_CSS - 0.5,
+        "ratio {ratio}"
+    );
+    assert!((horizontal.view_ratio_for(two).ok_or("view two ratio")? - (1.0 - ratio)).abs() < 1e-6);
+
+    let mut vertical = CoreState::new();
+    vertical.execute("view-open")?;
+    let one = vertical.focus_path().view.ok_or("view one")?;
+    vertical.execute("view-open split=bottom")?;
+    vertical.set_layout_area_css(800.0, 500.0);
+    let output = vertical.execute(&format!("layout view={} ratio=0.01", one.get()))?;
+    assert!(
+        output.message.contains("minimum view height 24 px"),
+        "{}",
+        output.message
+    );
+    let available = 500.0 - VIEW_SEPARATOR_CSS;
+    let ratio = vertical.view_ratio_for(one).ok_or("view one ratio")?;
+    assert!(
+        ratio * available >= MIN_VIEW_HEIGHT_CSS - 0.5,
+        "ratio {ratio}"
+    );
     Ok(())
 }
 

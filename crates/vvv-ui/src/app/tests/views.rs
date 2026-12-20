@@ -11,7 +11,8 @@ use ferrochart_core::interaction::InputEvent;
 
 use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_core::{
-    KeyboardFocus, MIN_VIEW_SIZE_CSS, Orientation, VIEW_SEPARATOR_CSS, ViewId, ViewKind,
+    KeyboardFocus, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation, VIEW_SEPARATOR_CSS,
+    ViewId, ViewKind,
 };
 
 use crate::app::VvvApp;
@@ -453,9 +454,9 @@ fn separator_drag_resizes_views_clamps_minimum_and_keeps_focus() {
     let views: Vec<ViewId> = app.core.view_ids().collect();
     let (left, right) = (views[0], views[1]);
     let focus_before = app.core.focus_path().view;
-    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
     let rects = view_rects(&app.core, area);
-    let separator_pos = egui::pos2(rects[0].1.right() + 0.5, 50.0);
+    let separator_pos = egui::pos2(rects[0].1.right() + 0.5, 100.0);
     let ctx = egui::Context::default();
     theme::apply(&ctx);
 
@@ -470,7 +471,7 @@ fn separator_drag_resizes_views_clamps_minimum_and_keeps_focus() {
         &mut app,
         &ctx,
         &rects,
-        vec![egui::Event::PointerMoved(egui::pos2(150.0, 50.0))],
+        vec![egui::Event::PointerMoved(egui::pos2(150.0, 100.0))],
     );
     assert!(moved.is_empty());
     assert!(app.core.layout_revision() > revision);
@@ -484,23 +485,57 @@ fn separator_drag_resizes_views_clamps_minimum_and_keeps_focus() {
         &mut app,
         &ctx,
         &rects,
-        vec![egui::Event::PointerMoved(egui::pos2(-100.0, 50.0))],
+        vec![egui::Event::PointerMoved(egui::pos2(-100.0, 100.0))],
     );
     assert!(clamped.is_empty());
     let rects_after = view_rects(&app.core, area);
-    assert!((rects_after[0].1.width() - MIN_VIEW_SIZE_CSS).abs() < 0.01);
-    assert!(rects_after[1].1.width() > MIN_VIEW_SIZE_CSS);
+    assert!((rects_after[0].1.width() - MIN_VIEW_WIDTH_CSS).abs() < 0.01);
+    assert!(rects_after[1].1.width() > MIN_VIEW_WIDTH_CSS);
 
     let released = collect(
         &mut app,
         &ctx,
         &rects,
-        vec![button(egui::pos2(-100.0, 50.0), false)],
+        vec![button(egui::pos2(-100.0, 100.0), false)],
     );
     assert!(released.is_empty());
     assert!(app.separator_drag.is_none());
     assert_eq!(app.capture, None);
     assert_eq!(app.core.focus_path().view, focus_before);
+}
+
+#[test]
+fn vertical_separator_drag_clamps_minimum_height() {
+    let mut app = test_app();
+    two_views(&mut app, "bottom");
+    app.sync_surfaces();
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+    let rects = view_rects(&app.core, area);
+    let separator_pos = egui::pos2(150.0, rects[0].1.bottom() + 0.5);
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+
+    let down = collect(&mut app, &ctx, &rects, vec![button(separator_pos, true)]);
+    assert!(down.is_empty(), "separator press leaked view events");
+    assert!(app.separator_drag.is_some());
+    let clamped = collect(
+        &mut app,
+        &ctx,
+        &rects,
+        vec![egui::Event::PointerMoved(egui::pos2(150.0, -100.0))],
+    );
+    assert!(clamped.is_empty());
+    let rects_after = view_rects(&app.core, area);
+    assert!((rects_after[0].1.height() - MIN_VIEW_HEIGHT_CSS).abs() < 0.01);
+    assert!(rects_after[1].1.height() > MIN_VIEW_HEIGHT_CSS);
+    let released = collect(
+        &mut app,
+        &ctx,
+        &rects,
+        vec![button(egui::pos2(150.0, -100.0), false)],
+    );
+    assert!(released.is_empty());
+    assert!(app.separator_drag.is_none());
 }
 
 #[test]

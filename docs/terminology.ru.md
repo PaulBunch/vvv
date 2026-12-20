@@ -149,7 +149,7 @@ Session
 | `range`, `zoom`, `pan`, `fit`, `pin` | Диапазоны, fit и ручная фиксация осей | axis range, ViewState        | Применяются к выбранной оси; `fit` пересчитывает и возвращает automatic, `pin` фиксирует текущий видимый диапазон как manual. |
 | `layout` (2.12)       | Дерево раскладки видов: `split=` задаёт сторону размещения по умолчанию, `move=`/`relative-to=` переносит view, `ratio=` задаёт долю в родительском split; с 4.15 адресная раскладка tab groups | view, tab group | Названа `layout` сразу, чтобы не переименовывать при появлении вкладок; не chart pane. |
 | `view-open`, `view-focus`, `view-close`, `view-list` | Жизненный цикл view, структурный фокус и интроспекция view | view, путь фокуса | `view-open` создаёт пустой типизированный view; `view-close` destructive (`confirm=true`); `view-list` read-only. |
-| `view-style`          | Хром графического view: оси, сетка, высота overlay и auxiliary pane | chart style, chart pane      | `overlay-height=` — высота overlay; `pane=<id> height=` — высота вспомогательной pane. |
+| `view-style`          | Хром графического view: оси, сетка, доля overlay и доля auxiliary pane | chart style, chart pane | `overlay-ratio=` — доля overlay; `pane=<id> ratio=` — доля вспомогательной pane. |
 | `series-style`        | Presentation существующих серий (оба движка), включая `volume=overlay\|pane\|off` для OHLC | presentation | Состав серий не меняет; `volume=` хранится в `Presentation` OHLC-серии. |
 | `table`               | UI panel таблицы датасета и её состояние             | UI panel, dataset table      | `table dataset=<id\|name>` выбирает датасет; не chart pane и не графический view. |
 | `vline`, `hline`, `zone`, `clear-annotations` | Логические аннотации         | annotation                   | Якоря в домене, не в пикселях.                                                    |
@@ -197,7 +197,7 @@ Session
 | :--------------------------------------------- | :------------------------------------------------------------- | :--------------------- | :-------------------------------- |
 | Первичные данные                               | Одна OHLC-серия                                                | Несколько value series | OHLC multiple — 3.8               |
 | Mark kinds                                     | Candles, OHLC bars, close line/area/scatter/bars               | Line/area/scatter/bars | Сейчас                            |
-| Объём                                          | Overlay, отдельная панель или скрыт (`series-style volume=`; высоты `view-style overlay-height=`/`height=`) | Не применимо | Сейчас |
+| Объём                                          | Overlay, отдельная панель или скрыт (`series-style volume=`; доли `view-style overlay-ratio=`/`ratio=`) | Не применимо | Сейчас |
 | Оси значений                                   | Только правая                                                  | Left + right           | —                                 |
 | Несколько марок с независимым Y                | Нет (одна цена)                                                | Да                     | OHLC multiple — 3.8               |
 | Chart panes                                    | Панель объёма сейчас; индикаторы позже                         | Нет понятия            | Сейчас                            |

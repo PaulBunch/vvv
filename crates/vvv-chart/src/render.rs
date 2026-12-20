@@ -415,6 +415,17 @@ impl ChartRenderer {
             .and_then(|chart| chart.pane_area_height_css())
     }
 
+    /// CSS height of the primary chart pane from the last rendered layout.
+    #[must_use]
+    pub fn primary_pane_height_css(&self) -> Option<f32> {
+        if self.active != ActiveView::Chart {
+            return None;
+        }
+        self.chart
+            .as_ref()
+            .and_then(|chart| chart.primary_pane_height_css())
+    }
+
     /// Logical chart pane under a CSS point, when the chart engine is active.
     #[must_use]
     pub fn chart_pane_at(&self, pos: PointCss) -> Option<CorePaneId> {

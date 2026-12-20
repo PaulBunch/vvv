@@ -183,6 +183,99 @@ fn nested_separator_ratio_uses_edge_leaves() -> TestResult {
 }
 
 #[test]
+fn minimum_view_sizes_clamp_ratios_and_separator_drags() -> TestResult {
+    let (one, two) = (id(1)?, id(2)?);
+    let mut tree = LayoutTree::new();
+    tree.place_new(one, None, SplitSide::Right)?;
+    tree.place_new(two, Some(one), SplitSide::Right)?;
+
+    let wide = rect(0.0, 0.0, 500.0, 300.0);
+    let available = wide.width - VIEW_SEPARATOR_CSS;
+    let (lower, upper, orientation) = tree
+        .view_ratio_bounds(one, wide, VIEW_SEPARATOR_CSS)
+        .ok_or("horizontal bounds")?;
+    assert_eq!(orientation, Orientation::Horizontal);
+    assert!((lower - MIN_VIEW_WIDTH_CSS / available).abs() < 1e-6);
+    assert!((upper - (1.0 - MIN_VIEW_WIDTH_CSS / available)).abs() < 1e-6);
+    let (clamped, orientation) = tree
+        .clamp_view_ratio(one, 0.01, wide, VIEW_SEPARATOR_CSS)
+        .ok_or("horizontal clamp")?;
+    assert_eq!(orientation, Orientation::Horizontal);
+    assert!(clamped >= lower && clamped <= upper);
+    let mut clamped_tree = tree.clone();
+    clamped_tree.set_ratio_for_view(one, clamped)?;
+    let leaves = clamped_tree.leaf_rects(wide, VIEW_SEPARATOR_CSS);
+    assert!((leaves[0].rect.width - MIN_VIEW_WIDTH_CSS).abs() < 0.5);
+    assert!(leaves[1].rect.width >= MIN_VIEW_WIDTH_CSS);
+
+    let tall = rect(0.0, 0.0, 300.0, 200.0);
+    let mut vertical = LayoutTree::new();
+    vertical.place_new(one, None, SplitSide::Bottom)?;
+    vertical.place_new(two, Some(one), SplitSide::Bottom)?;
+    let vertical_available = tall.height - VIEW_SEPARATOR_CSS;
+    let (lower, _, orientation) = vertical
+        .view_ratio_bounds(one, tall, VIEW_SEPARATOR_CSS)
+        .ok_or("vertical bounds")?;
+    assert_eq!(orientation, Orientation::Vertical);
+    assert!((lower - MIN_VIEW_HEIGHT_CSS / vertical_available).abs() < 1e-6);
+    let (clamped, _) = vertical
+        .clamp_view_ratio(one, 0.01, tall, VIEW_SEPARATOR_CSS)
+        .ok_or("vertical clamp")?;
+    assert!(clamped >= lower);
+    let mut vertical_clamped = vertical.clone();
+    vertical_clamped.set_ratio_for_view(one, clamped)?;
+    let leaves = vertical_clamped.leaf_rects(tall, VIEW_SEPARATOR_CSS);
+    assert!((leaves[0].rect.height - MIN_VIEW_HEIGHT_CSS).abs() < 0.5);
+
+    let drag_low = tree
+        .separator_ratio_at(one, two, wide, -100.0, VIEW_SEPARATOR_CSS)
+        .ok_or("low drag")?;
+    assert!((drag_low - MIN_VIEW_WIDTH_CSS / available).abs() < 1e-6);
+    let drag_high = tree
+        .separator_ratio_at(one, two, wide, 1000.0, VIEW_SEPARATOR_CSS)
+        .ok_or("high drag")?;
+    assert!((drag_high - (1.0 - MIN_VIEW_WIDTH_CSS / available)).abs() < 1e-6);
+    let drag_mid = tree
+        .separator_ratio_at(one, two, wide, 250.0, VIEW_SEPARATOR_CSS)
+        .ok_or("mid drag")?;
+    assert!((drag_mid - 250.0 / available).abs() < 1e-6);
+
+    let too_small = rect(0.0, 0.0, 150.0, 300.0);
+    assert!(
+        tree.clamp_view_ratio(one, 0.4, too_small, VIEW_SEPARATOR_CSS)
+            .is_none()
+    );
+    assert!(
+        tree.separator_ratio_at(one, two, too_small, 100.9, VIEW_SEPARATOR_CSS)
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn minimum_width_accounts_for_nested_subtrees() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let mut tree = LayoutTree::new();
+    tree.place_new(one, None, SplitSide::Right)?;
+    tree.place_new(two, Some(one), SplitSide::Right)?;
+    tree.place_new(three, Some(one), SplitSide::Left)?;
+    assert_eq!(tree.leaves(), [three, one, two]);
+    let area = rect(0.0, 0.0, 1000.0, 200.0);
+    let drag = tree
+        .separator_ratio_at(one, two, area, 0.0, VIEW_SEPARATOR_CSS)
+        .ok_or("left drag")?;
+    let available = area.width - VIEW_SEPARATOR_CSS;
+    let min_first = 2.0 * MIN_VIEW_WIDTH_CSS + VIEW_SEPARATOR_CSS;
+    assert!((drag - min_first / available).abs() < 1e-6);
+    let mut clamped = tree.clone();
+    clamped.set_separator_ratio(one, two, drag)?;
+    let leaves = clamped.leaf_rects(area, VIEW_SEPARATOR_CSS);
+    assert!(leaves[0].rect.width >= MIN_VIEW_WIDTH_CSS - 0.5);
+    assert!(leaves[1].rect.width >= MIN_VIEW_WIDTH_CSS - 0.5);
+    Ok(())
+}
+
+#[test]
 fn linear_fallback_and_validation_are_deterministic() -> TestResult {
     let (one, two, three) = (id(1)?, id(2)?, id(3)?);
     let tree = LayoutTree::from_linear(&[one, two, three], Orientation::Horizontal);

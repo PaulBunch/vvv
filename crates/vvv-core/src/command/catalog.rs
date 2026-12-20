@@ -323,14 +323,14 @@ const VIEW_STYLE_OPTIONS: &[OptionSpec] = &[
         summary: "Grid visibility",
     },
     OptionSpec {
-        key: "overlay-height",
-        value: "<0..1>",
-        summary: "Auxiliary overlay height fraction",
+        key: "overlay-ratio",
+        value: "<0..=1>",
+        summary: "Auxiliary overlay height ratio",
     },
     OptionSpec {
-        key: "height",
+        key: "ratio",
         value: "<0..1>",
-        summary: "Auxiliary pane height fraction (with pane=)",
+        summary: "Pane height ratio (with pane=)",
     },
 ];
 
@@ -583,7 +583,7 @@ const LAYOUT_OPTIONS: &[OptionSpec] = &[
     },
     OptionSpec {
         key: "ratio",
-        value: "<0.01..=0.99>",
+        value: "<0..1>",
         summary: "Share of a view inside its parent split",
     },
 ];
@@ -882,7 +882,7 @@ pub const CATALOG: [CommandSpec; 29] = [
         name: "view-style",
         aliases: &[],
         syntax: "view-style [axes=<list>] [pane=<id>] [view=<id>] [key=value ...]",
-        summary: "Set view chrome: axes, axis lines, grid, overlay and pane heights.",
+        summary: "Set view chrome: axes, axis lines, grid, overlay and pane ratios.",
         category: Category::ViewsLayout,
         positionals: &[],
         options: VIEW_STYLE_OPTIONS,
@@ -891,8 +891,8 @@ pub const CATALOG: [CommandSpec; 29] = [
         availability: Availability::Always,
         examples: &[
             "view-style grid=false",
-            "view-style axes=x,right axis-line=true",
-            "view-style overlay-height=0.3",
+            "view-style overlay-ratio=0.3",
+            "view-style pane=2 ratio=0.25",
         ],
     },
     CommandSpec {
@@ -1025,7 +1025,7 @@ pub const CATALOG: [CommandSpec; 29] = [
     CommandSpec {
         name: "layout",
         aliases: &[],
-        syntax: "layout [split=<side> | [view=<id>] move=<side> [relative-to=<id>] | [view=<id>] ratio=<0.01..=0.99>]",
+        syntax: "layout [split=<side> | [view=<id>] move=<side> [relative-to=<id>] | [view=<id>] ratio=<0..1>]",
         summary: "Set the default placement side or edit the view layout tree.",
         category: Category::ViewsLayout,
         positionals: &[],

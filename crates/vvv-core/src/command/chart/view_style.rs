@@ -1,21 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::CoreState;
+use crate::clamp::{adjusted_message, clamp_share, min_fraction};
 use crate::focus::{PRIMARY_PANE, PaneId};
+use crate::{CoreState, MIN_PANE_HEIGHT_CSS};
 
 use super::super::options::{
-    ChartKey, apply_axis_style, apply_chart_axis_style, parse_axes_list, parse_fraction_height,
-    parse_option_tristate, split_strict_list, tri_state_label,
+    ChartKey, apply_axis_style, apply_chart_axis_style, parse_axes_list, parse_option_tristate,
+    parse_overlay_ratio, parse_ratio, split_strict_list, tri_state_label,
 };
 use super::super::syntax::{Command, CommandError, CommandOutput};
 use super::height::{
-    clamp_aux_height, clamp_primary_height, distribute_aux_heights, height_message,
-    min_pane_fraction,
+    clamp_aux_height, clamp_primary_height, distribute_aux_heights, min_pane_fraction,
+    ratio_message,
 };
 
 const VIEW_STYLE_HINT: &str =
-    "options are key=value, e.g. `view-style grid=false` or `view-style overlay-height=0.3`";
+    "options are key=value, e.g. `view-style grid=false` or `view-style overlay-ratio=0.3`";
 
 impl CoreState {
     /// Sets view chrome (axes, grid, overlay height) and auxiliary pane chrome.
@@ -31,8 +32,8 @@ impl CoreState {
             "axis",
             "axis-line",
             "grid",
-            "overlay-height",
-            "height",
+            "overlay-ratio",
+            "ratio",
             "pane",
             "view",
         ];
@@ -57,8 +58,8 @@ impl CoreState {
         let mut axis: Option<Option<bool>> = None;
         let mut axis_line: Option<Option<bool>> = None;
         let mut grid: Option<Option<bool>> = None;
-        let mut overlay_height: Option<f32> = None;
-        let mut height: Option<f32> = None;
+        let mut overlay_ratio: Option<f32> = None;
+        let mut pane_ratio: Option<f32> = None;
         for (key, value) in &command.options {
             match key.as_str() {
                 "axes" => axes_value = Some(value.clone()),
@@ -67,14 +68,11 @@ impl CoreState {
                     axis_line = Some(parse_option_tristate("view-style", "axis-line", value)?);
                 }
                 "grid" => grid = Some(parse_option_tristate("view-style", "grid", value)?),
-                "overlay-height" => {
-                    overlay_height = Some(parse_fraction_height(
-                        "view-style",
-                        "overlay-height",
-                        value,
-                    )?);
+                "overlay-ratio" => {
+                    overlay_ratio =
+                        Some(parse_overlay_ratio("view-style", "overlay-ratio", value)?);
                 }
-                "height" => height = Some(parse_fraction_height("view-style", "height", value)?),
+                "ratio" => pane_ratio = Some(parse_ratio("view-style", "ratio", value)?),
                 "pane" | "view" => {}
                 other => {
                     return Err(CommandError::execution(format!(
@@ -90,7 +88,7 @@ impl CoreState {
                 "view-style: axes= needs at least one option (axis, axis-line, grid)",
             ));
         }
-        let has_setting = has_axis_keys || overlay_height.is_some() || height.is_some();
+        let has_setting = has_axis_keys || overlay_ratio.is_some() || pane_ratio.is_some();
         if !has_setting {
             return Err(CommandError::execution(format!(
                 "view-style: expected at least one option; {VIEW_STYLE_HINT}"
@@ -98,9 +96,9 @@ impl CoreState {
         }
 
         if let Some(pane) = secondary {
-            if overlay_height.is_some() {
+            if overlay_ratio.is_some() {
                 return Err(CommandError::execution(format!(
-                    "view-style: overlay-height= applies to the main pane overlay, not pane {pane}"
+                    "view-style: overlay-ratio= applies to the main pane overlay, not pane {pane}"
                 )));
             }
             if let Some(value) = &axes_value {
@@ -123,7 +121,7 @@ impl CoreState {
                 apply_axis_style(&mut pane_style.right, ChartKey::Grid, value);
                 items.push(format!("grid {}", tri_state_label(value)));
             }
-            if let Some(value) = height {
+            if let Some(value) = pane_ratio {
                 let panes = self.view_panes(view);
                 let min = min_pane_fraction(panes.len(), self.view_pane_area_height_css(view));
                 let heights: Vec<(PaneId, f32)> = panes
@@ -141,7 +139,7 @@ impl CoreState {
                     .collect();
                 let applied = clamp_aux_height(value, pane, &heights, min);
                 pane_style.height = applied;
-                items.push(height_message(applied, value));
+                items.push(ratio_message(applied, value));
             }
             if let Some(content) = self.content_mut(view) {
                 content.pane_styles.insert(pane, pane_style);
@@ -153,14 +151,14 @@ impl CoreState {
             )));
         }
 
-        if height.is_some() && pane.is_none() {
+        if pane_ratio.is_some() && pane.is_none() {
             return Err(CommandError::execution(
-                "view-style: height= needs an explicit pane= (for example pane=2 or pane=1)",
+                "view-style: ratio= needs an explicit pane= (for example pane=2 or pane=1)",
             ));
         }
-        if !on_ohlc && overlay_height.is_some() {
+        if !on_ohlc && overlay_ratio.is_some() {
             return Err(CommandError::execution(
-                "view-style: overlay-height is only available for OHLC datasets",
+                "view-style: overlay-ratio is only available for OHLC datasets",
             ));
         }
         let axes = match &axes_value {
@@ -185,15 +183,27 @@ impl CoreState {
             apply_chart_axis_style(&mut style, &axes, ChartKey::Grid, value);
             items.push(format!("grid {}", tri_state_label(value)));
         }
-        if let Some(value) = overlay_height {
-            style.overlay_height = value;
-            items.push(format!("overlay-height {value}"));
+        if let Some(value) = overlay_ratio {
+            let applied = match self
+                .view_primary_pane_area_height_css(view)
+                .map(|height| min_fraction(MIN_PANE_HEIGHT_CSS, height))
+            {
+                Some(min) if min <= 1.0 => clamp_share(value, min, 1.0),
+                _ => value,
+            };
+            style.overlay_height = applied;
+            items.push(adjusted_message(
+                "overlay-ratio",
+                applied,
+                value,
+                &format!("minimum overlay height {MIN_PANE_HEIGHT_CSS} px"),
+            ));
         }
-        if let Some(value) = height {
+        if let Some(value) = pane_ratio {
             let panes = self.view_panes(view);
             if panes.len() <= 1 {
                 return Err(CommandError::execution(
-                    "view-style: height= needs an auxiliary pane (for example pane=2)",
+                    "view-style: ratio= needs an auxiliary pane (for example pane=2)",
                 ));
             }
             let min = min_pane_fraction(panes.len(), self.view_pane_area_height_css(view));
@@ -212,7 +222,7 @@ impl CoreState {
                     content.pane_styles.entry(*pane).or_default().height = height;
                 }
             }
-            items.push(height_message(applied, value));
+            items.push(ratio_message(applied, value));
         }
         if let Some(content) = self.content_mut(view) {
             content.chart_style = style;

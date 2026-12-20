@@ -14,8 +14,8 @@ use ferrochart_core::interaction::{Button, CursorIcon, InputEvent};
 use vvv_chart::Backend;
 use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_core::{
-    CoreState, LayoutRect, MIN_VIEW_SIZE_CSS, Orientation, PaneId, VIEW_SEPARATOR_CSS,
-    VIEW_SEPARATOR_HIT_CSS, ViewId, ViewKind,
+    CoreState, LayoutRect, Orientation, PaneId, VIEW_SEPARATOR_CSS, VIEW_SEPARATOR_HIT_CSS, ViewId,
+    ViewKind,
 };
 
 use crate::theme;
@@ -142,38 +142,20 @@ pub(super) fn separator_at(separators: &[ViewSeparator], pos: egui::Pos2) -> Opt
         })
 }
 
-/// Ratio for a separator drag at `pos`, clamped so each side keeps the
-/// minimum view size in CSS px.
-pub(super) fn separator_drag_ratio(
-    orientation: Orientation,
-    area: egui::Rect,
-    pos: egui::Pos2,
-) -> Option<f32> {
-    let min = MIN_VIEW_SIZE_CSS;
-    let ratio = match orientation {
-        Orientation::Horizontal => {
-            let available = area.width() - VIEW_SEPARATOR_CSS;
-            if available <= 2.0 * min {
-                return None;
-            }
-            let first = (pos.x - area.left()).clamp(min, available - min);
-            first / available
-        }
-        Orientation::Vertical => {
-            let available = area.height() - VIEW_SEPARATOR_CSS;
-            if available <= 2.0 * min {
-                return None;
-            }
-            let first = (pos.y - area.top()).clamp(min, available - min);
-            first / available
-        }
+/// Ratio from the active separator drag at `pos`, clamped by the core layout
+/// minimums.
+pub(super) fn drag_ratio(core: &CoreState, drag: &SeparatorDrag, pos: egui::Pos2) -> Option<f32> {
+    let position = match drag.orientation {
+        Orientation::Horizontal => pos.x,
+        Orientation::Vertical => pos.y,
     };
-    (ratio.is_finite() && ratio > 0.0 && ratio < 1.0).then_some(ratio)
-}
-
-/// Ratio from the active separator drag at `pos`.
-pub(super) fn drag_ratio(drag: &SeparatorDrag, pos: egui::Pos2) -> Option<f32> {
-    separator_drag_ratio(drag.orientation, drag.area, pos)
+    core.layout_tree().separator_ratio_at(
+        drag.first_view,
+        drag.second_view,
+        to_layout_rect(drag.area),
+        position,
+        VIEW_SEPARATOR_CSS,
+    )
 }
 
 /// The view whose rect contains `pos`.
@@ -272,6 +254,7 @@ impl VvvApp {
             .frame(egui::Frame::NONE.fill(theme::color(GRUVBOX_DARK.canvas)))
             .show(ui, |ui| {
                 let rect = ui.max_rect();
+                self.core.set_layout_area_css(rect.width(), rect.height());
                 self.sync_surfaces();
                 let rects = view_rects(&self.core, rect);
                 let separators = view_separators(&self.core, rect);
@@ -680,6 +663,10 @@ impl VvvApp {
             }
             if let Some(area) = surface.renderer.pane_area_height_css() {
                 self.core.set_view_pane_area_height_css(*view, area);
+            }
+            if let Some(height) = surface.renderer.primary_pane_height_css() {
+                self.core
+                    .set_view_primary_pane_area_height_css(*view, height);
             }
             let name = format!("vvv-chart-{}", view.get());
             let _ = upload_or_mark(

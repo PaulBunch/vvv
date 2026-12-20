@@ -70,7 +70,12 @@ fn gui_reports_pane_area_height_and_clamps_view_style_height() {
             .is_some_and(|height| height > 0.0),
         "pane area height was not reported"
     );
-    app.run_line("view-style pane=2 height=0.999");
+    let primary = app
+        .core
+        .view_primary_pane_area_height_css(view)
+        .expect("primary pane height was not reported");
+    assert!(primary > 0.0, "primary pane height {primary}");
+    app.run_line("view-style pane=2 ratio=0.999");
     assert!(
         app.status.contains("minimum pane height 24 px"),
         "{}",
@@ -81,6 +86,54 @@ fn gui_reports_pane_area_height_and_clamps_view_style_height() {
         .view_pane_style_for(view, vvv_core::VOLUME_PANE)
         .height;
     assert!(height > 0.0 && height < 0.999, "height {height}");
+    app.run_line("view-style overlay-ratio=0.001");
+    assert!(
+        app.status.contains("minimum overlay height 24 px"),
+        "{}",
+        app.status
+    );
+    assert!(app.status.contains("requested 0.001"), "{}", app.status);
+    let overlay = app.core.chart_style().overlay_height;
+    assert!(
+        overlay >= 24.0 / primary - 1e-6,
+        "overlay {overlay} with primary {primary}"
+    );
+}
+
+#[test]
+fn gui_reports_layout_area_and_clamps_layout_ratio() {
+    let mut app = test_app();
+    app.run_line("view-open");
+    app.run_line("view-open split=right");
+    let first = app.core.view_ids().next().expect("first view");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let (width, _) = app.core.layout_area_css().expect("layout area");
+    assert!(width > 0.0, "layout area width {width}");
+
+    app.run_line(&format!("layout view={} ratio=0.01", first.get()));
+    assert!(app.status.contains("requested 0.01"), "{}", app.status);
+    assert!(
+        app.status.contains("minimum view width 96 px"),
+        "{}",
+        app.status
+    );
+    let ratio = app.core.view_ratio_for(first).expect("ratio");
+    let available = width - vvv_core::VIEW_SEPARATOR_CSS;
+    assert!(
+        ratio * available >= vvv_core::MIN_VIEW_WIDTH_CSS - 0.5,
+        "ratio {ratio} left {} px",
+        ratio * available
+    );
 }
 
 #[test]

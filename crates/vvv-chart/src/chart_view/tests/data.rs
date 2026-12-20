@@ -97,6 +97,14 @@ fn volume_overlay_uses_the_configured_height() -> TestResult {
     let volume = view.volume().ok_or("no volume")?;
     assert_eq!(view.chart.series_pane(volume), Some(main));
     assert!(has_draw(&view, SeriesKind::Volume));
+    let full = ChartStyle {
+        overlay_height: 1.0,
+        ..style
+    };
+    view.set_data_styled(&data, 1, 2, full)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let full_scale = view.chart.volume_scale(main).ok_or("no volume scale")?;
+    assert_eq!(full_scale.margins(), (0.0, 0.0));
     Ok(())
 }
 

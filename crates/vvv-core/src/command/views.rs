@@ -3,13 +3,17 @@
 
 //! View-family commands: lifecycle, layout, listing and explicit X sync.
 
+use crate::clamp::adjusted_message;
 use crate::focus::{PaneId, ViewId};
 use crate::state::SplitSide;
-use crate::{CoreState, MAX_VIEW_RATIO, MIN_VIEW_RATIO, SyncScope, ViewKind};
+use crate::{
+    CoreState, LayoutRect, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation, SyncScope,
+    VIEW_SEPARATOR_CSS, ViewKind,
+};
 
 use super::options::{
-    ensure_confirmed, ensure_max_positional, ensure_options, parse_option_bool, required_arg,
-    split_strict_list,
+    ensure_confirmed, ensure_max_positional, ensure_options, parse_option_bool, parse_ratio,
+    required_arg, split_strict_list,
 };
 use super::syntax::{
     Command, CommandError, CommandOutput, Effects, Payload, ViewListEntry, ViewListReport,
@@ -255,28 +259,49 @@ impl CoreState {
                 .get("ratio")
                 .map(String::as_str)
                 .unwrap_or("");
-            let ratio = raw
-                .parse::<f32>()
-                .ok()
-                .filter(|ratio| {
-                    ratio.is_finite() && (MIN_VIEW_RATIO..=MAX_VIEW_RATIO).contains(ratio)
-                })
-                .ok_or_else(|| {
-                    CommandError::execution(format!(
-                        "layout: ratio must be a finite number in {MIN_VIEW_RATIO}..={MAX_VIEW_RATIO}, got `{raw}`"
-                    ))
-                })?;
+            let ratio = parse_ratio("layout", "ratio", raw)?;
             let view = self.target_view(command)?;
             if self.view_ratio_for(view).is_none() {
                 return Err(CommandError::execution(format!(
                     "layout: view {view} has no parent split"
                 )));
             }
-            self.set_view_ratio(view, ratio)
+            let (applied, orientation) = match self.layout_area_css() {
+                Some((width, height)) => {
+                    let area = LayoutRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width,
+                        height,
+                    };
+                    match self
+                        .layout_tree()
+                        .clamp_view_ratio(view, ratio, area, VIEW_SEPARATOR_CSS)
+                    {
+                        Some((applied, orientation)) => (applied, Some(orientation)),
+                        None => (ratio, None),
+                    }
+                }
+                None => (ratio, None),
+            };
+            self.set_view_ratio(view, applied)
                 .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
-            return Ok(CommandOutput::new(format!(
-                "layout: view {view} ratio {ratio}"
-            )));
+            let message = match orientation {
+                Some(orientation) => {
+                    let (axis, min_px) = match orientation {
+                        Orientation::Horizontal => ("width", MIN_VIEW_WIDTH_CSS),
+                        Orientation::Vertical => ("height", MIN_VIEW_HEIGHT_CSS),
+                    };
+                    adjusted_message(
+                        "ratio",
+                        applied,
+                        ratio,
+                        &format!("minimum view {axis} {min_px} px"),
+                    )
+                }
+                None => format!("ratio {applied}"),
+            };
+            return Ok(CommandOutput::new(format!("layout: view {view} {message}")));
         }
         if has_view {
             return Err(CommandError::execution(

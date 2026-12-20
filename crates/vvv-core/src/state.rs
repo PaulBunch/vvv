@@ -191,6 +191,9 @@ pub(crate) struct ViewContent {
     /// CSS height of the rendered pane area reported by the host, used to
     /// clamp pane height fractions to the vendor minimum.
     pub(crate) pane_area_height_css: Option<f32>,
+    /// CSS height of the primary pane reported by the host, used to clamp the
+    /// overlay fraction to the vendor minimum.
+    pub(crate) primary_pane_height_css: Option<f32>,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
 }
@@ -225,6 +228,7 @@ pub struct CoreState {
     pub(crate) table_pad: Option<usize>,
     pub(crate) table_search: String,
     pub(crate) layout: SplitSide,
+    pub(crate) layout_area_css: Option<(f32, f32)>,
     pub(crate) focus: FocusState,
     pub(crate) keyboard_focus: KeyboardFocus,
     pub(crate) keyboard_focus_return: Vec<KeyboardFocus>,
@@ -253,6 +257,7 @@ impl Default for CoreState {
             table_pad: None,
             table_search: String::new(),
             layout: SplitSide::default(),
+            layout_area_css: None,
             focus: FocusState::default(),
             keyboard_focus: KeyboardFocus::default(),
             keyboard_focus_return: Vec::new(),
@@ -403,6 +408,24 @@ impl CoreState {
             let height = (height_css.is_finite() && height_css > 0.0).then_some(height_css);
             if content.pane_area_height_css != height {
                 content.pane_area_height_css = height;
+            }
+        }
+    }
+
+    /// CSS height of the primary pane reported by the host, if any.
+    #[must_use]
+    pub fn view_primary_pane_area_height_css(&self, view: ViewId) -> Option<f32> {
+        self.views
+            .get(&view)
+            .and_then(|content| content.primary_pane_height_css)
+    }
+
+    /// Records the CSS height of the rendered primary pane for a view.
+    pub fn set_view_primary_pane_area_height_css(&mut self, view: ViewId, height_css: f32) {
+        if let Some(content) = self.views.get_mut(&view) {
+            let height = (height_css.is_finite() && height_css > 0.0).then_some(height_css);
+            if content.primary_pane_height_css != height {
+                content.primary_pane_height_css = height;
             }
         }
     }
