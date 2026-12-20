@@ -242,7 +242,7 @@ fn series_add_rejects_mixing_ohlc_bars_and_plain_series() -> TestResult {
 
     let mut bars = CoreState::new();
     bars.execute(&open_command(&fixture("ohlc.csv")))?;
-    bars.execute("view-open")?;
+    bars.execute("view-add")?;
     let view = bars.focus_path().view.ok_or("empty view")?;
     assert_eq!(bars.view_kind_for(view), Some(ViewKind::Empty));
     let output = bars.execute(&format!(

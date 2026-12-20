@@ -542,15 +542,15 @@ fn vertical_separator_drag_clamps_minimum_height() {
 fn nested_two_by_two_layout_has_three_unique_separators() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
-    apply_line(&mut app.core, &mut app.status, "view-open split=right");
-    apply_line(&mut app.core, &mut app.status, "view-open split=bottom");
+    apply_line(&mut app.core, &mut app.status, "view-add split=right");
+    apply_line(&mut app.core, &mut app.status, "view-add split=bottom");
     apply_line(
         &mut app.core,
         &mut app.status,
         "layout view=3 move=bottom relative-to=1",
     );
     apply_line(&mut app.core, &mut app.status, "view-focus 2");
-    apply_line(&mut app.core, &mut app.status, "view-open split=bottom");
+    apply_line(&mut app.core, &mut app.status, "view-add split=bottom");
     let views: Vec<ViewId> = app.core.view_ids().collect();
     assert_eq!(views.len(), 4);
 
@@ -624,10 +624,10 @@ fn empty_views_render_and_chart_engine_follows_first_series() {
         quote(&path)
     ));
     let chart = app.core.focus_path().view.expect("chart view");
-    app.run_line("view-open split=right");
+    app.run_line("view-add split=right");
     let empty = app.core.focus_path().view.expect("empty view");
     assert_eq!(app.core.view_kind_for(empty), Some(ViewKind::Empty));
-    app.run_line("view-open split=right");
+    app.run_line("view-add split=right");
     let plot = app.core.focus_path().view.expect("empty plot view");
     assert_eq!(app.core.view_kind_for(plot), Some(ViewKind::Empty));
 
@@ -686,18 +686,18 @@ fn empty_views_render_and_chart_engine_follows_first_series() {
 }
 
 #[test]
-fn view_close_uses_the_gui_confirm_dialog() {
+fn view_remove_uses_the_gui_confirm_dialog() {
     let mut app = test_app();
-    app.run_line("view-open");
+    app.run_line("view-add");
     let view = app.core.focus_path().view.expect("view");
     app.core.set_keyboard_focus(KeyboardFocus::Chart);
-    app.run_line("view-close");
-    assert_eq!(app.pending_confirm.as_deref(), Some("view-close"));
+    app.run_line("view-remove");
+    assert_eq!(app.pending_confirm.as_deref(), Some("view-remove"));
     assert_eq!(app.core.focus_path().view, Some(view));
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
     app.accept_pending_confirm();
     assert!(app.pending_confirm.is_none());
     assert_eq!(app.core.focus_path().view, None);
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
-    assert_eq!(app.status, "closed view 1; no focused view");
+    assert_eq!(app.status, "removed view 1; no focused view");
 }

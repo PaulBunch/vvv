@@ -21,8 +21,8 @@ use super::syntax::{
 };
 
 impl CoreState {
-    /// Creates an empty universal focused view.
-    pub(super) fn command_view_open(
+    /// Adds an empty universal focused view.
+    pub(super) fn command_view_add(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
@@ -32,12 +32,12 @@ impl CoreState {
             None => self.layout,
             Some(value) => SplitSide::from_token(value).ok_or_else(|| {
                 CommandError::execution(format!(
-                    "view-open: unknown split `{value}`; expected left, right, top or bottom"
+                    "view-add: unknown split `{value}`; expected left, right, top or bottom"
                 ))
             })?,
         };
         let view = self.create_placed_view(crate::ViewKind::Empty, side);
-        Ok(CommandOutput::new(format!("created empty view {view}")))
+        Ok(CommandOutput::new(format!("added empty view {view}")))
     }
 
     /// Activates a view by positional id and optionally selects its chart pane.
@@ -86,8 +86,8 @@ impl CoreState {
         Ok(CommandOutput::new(message))
     }
 
-    /// Closes a view, its series and annotations under the shared confirm policy.
-    pub(super) fn command_view_close(
+    /// Removes a view, its series and annotations under the shared confirm policy.
+    pub(super) fn command_view_remove(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
@@ -96,9 +96,9 @@ impl CoreState {
         let view = self.target_view(command)?;
         ensure_confirmed(command)?;
         let focused = self.focus_path().view == Some(view);
-        self.close_view(view)
-            .map_err(|error| CommandError::execution(format!("view-close: {error}")))?;
-        let mut message = format!("closed view {view}");
+        self.remove_view(view)
+            .map_err(|error| CommandError::execution(format!("view-remove: {error}")))?;
+        let mut message = format!("removed view {view}");
         if focused {
             match self.focus_path().view {
                 Some(next) => message.push_str(&format!("; focused view {next}")),

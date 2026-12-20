@@ -334,7 +334,7 @@ fn clicking_table_view_focuses_it_and_chart_click_clears_table_focus() {
 }
 
 #[test]
-fn view_close_removes_table_view_and_its_ui_caches() {
+fn view_remove_removes_table_view_and_its_ui_caches() {
     let mut app = test_app();
     let series = series_fixture();
     app.run_line(&format!("open {}", quote(&series)));
@@ -355,7 +355,7 @@ fn view_close_removes_table_view_and_its_ui_caches() {
     assert!(app.table_filters.contains_key(&view));
     assert!(app.table_states.contains_key(&view));
 
-    app.run_line("view-close confirm=true");
+    app.run_line("view-remove confirm=true");
     assert_eq!(app.core.view_ids().count(), 0);
     assert!(app.core.view_table_for(view).is_none());
     frame(&mut app, &ctx, Vec::new());

@@ -72,7 +72,7 @@ fn ohlc_open_sets_the_primary_pane() -> TestResult {
     assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
 
     // An empty view has no chart pane.
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     assert_eq!(state.focus_coordinates(), "v:2");
     assert_eq!(state.focus_state().active_pane(), None);
     open_series(&mut state)?;
@@ -98,14 +98,14 @@ fn view_ids_are_monotonic_and_never_reused() -> TestResult {
     assert_eq!(two.get(), 2);
     assert_eq!(state.focus_path().view, Some(two));
 
-    state.close_view(two)?;
+    state.remove_view(two)?;
     assert_eq!(state.focus_path().view, Some(ViewId(1)));
     let three = state.create_view();
-    assert_eq!(three.get(), 3, "closed ids are not reused");
+    assert_eq!(three.get(), 3, "removed ids are not reused");
     assert_eq!(state.focus_path().view, Some(three));
 
-    state.close_view(three)?;
-    state.close_view(ViewId(1))?;
+    state.remove_view(three)?;
+    state.remove_view(ViewId(1))?;
     assert_eq!(state.focus_path().view, None);
     assert_eq!(state.create_view().get(), 4);
     Ok(())
@@ -158,21 +158,21 @@ fn activation_updates_mru_and_restores_the_remembered_pane() -> TestResult {
 }
 
 #[test]
-fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
+fn remove_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
     let mut state = CoreState::new();
     let one = state.create_view();
     let two = state.create_view();
     let three = state.create_view();
 
-    // MRU first: activate 1, 3, 2 -> closing 2 picks 3.
+    // MRU first: activate 1, 3, 2 -> removing 2 picks 3.
     state.activate_view(one)?;
     state.activate_view(three)?;
     state.activate_view(two)?;
-    state.close_view(two)?;
+    state.remove_view(two)?;
     assert_eq!(state.focus_path().view, Some(three));
 
-    // Closing a non-focused view leaves focus unchanged.
-    state.close_view(one)?;
+    // Removing a non-focused view leaves focus unchanged.
+    state.remove_view(one)?;
     assert_eq!(state.focus_path().view, Some(three));
 
     // No MRU alternative: right neighbour, then left, then none.
@@ -205,7 +205,7 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
     let mut restored = CoreState::new();
     restored.restore_focus_snapshot(snapshot);
     assert_eq!(restored.focus_path().view, Some(ViewId(2)));
-    restored.close_view(ViewId(2))?;
+    restored.remove_view(ViewId(2))?;
     assert_eq!(restored.focus_path().view, Some(ViewId(3)));
 
     let snapshot = FocusSnapshot {
@@ -230,10 +230,10 @@ fn close_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
         layout: None,
     };
     restored.restore_focus_snapshot(snapshot);
-    restored.close_view(ViewId(2))?;
+    restored.remove_view(ViewId(2))?;
     assert_eq!(restored.focus_path().view, Some(ViewId(1)));
 
-    restored.close_view(ViewId(1))?;
+    restored.remove_view(ViewId(1))?;
     assert_eq!(restored.focus_path().view, None);
     assert_eq!(restored.focus_coordinates(), "");
     Ok(())
@@ -492,9 +492,9 @@ fn view_and_pane_id_parsing_and_formatting() {
 #[test]
 fn snapshot_round_trips_layout_tree_and_view_kinds() -> TestResult {
     let mut state = CoreState::new();
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open split=bottom")?;
+    state.execute("view-add split=bottom")?;
     let two = state.focus_path().view.ok_or("view two")?;
     state.execute(&format!("layout view={} ratio=0.3", one.get()))?;
 

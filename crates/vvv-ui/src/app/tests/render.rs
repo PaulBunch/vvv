@@ -103,8 +103,8 @@ fn gui_reports_pane_area_height_and_clamps_view_style_height() {
 #[test]
 fn gui_reports_layout_area_and_clamps_layout_ratio() {
     let mut app = test_app();
-    app.run_line("view-open");
-    app.run_line("view-open split=right");
+    app.run_line("view-add");
+    app.run_line("view-add split=right");
     let first = app.core.view_ids().next().expect("first view");
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);

@@ -187,8 +187,8 @@ fn table_rows_counts_matches_only_while_a_table_view_is_open() {
     );
     assert!(!table_context.contains("points"), "{table_context}");
 
-    assert!(core.execute("view-close confirm=true").is_ok());
-    assert_eq!(table_rows(&core, &mut filters), None, "closed table view");
+    assert!(core.execute("view-remove confirm=true").is_ok());
+    assert_eq!(table_rows(&core, &mut filters), None, "removed table view");
     assert!(core.execute(&open).is_ok());
     let view = core.focus_path().view.expect("table view");
 

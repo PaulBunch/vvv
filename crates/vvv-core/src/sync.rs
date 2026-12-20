@@ -196,7 +196,7 @@ impl CoreState {
         self.detach_views_from_groups(views);
     }
 
-    /// Removes a closed view from its sync group.
+    /// Removes a view from its sync group.
     pub(crate) fn sync_remove_view(&mut self, view: ViewId) {
         self.detach_views_from_groups(&[view]);
     }

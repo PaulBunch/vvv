@@ -225,7 +225,7 @@ fn table_command_initializes_empty_and_configures_table_view() -> TestResult {
     assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
     assert!(state.view_table_for(plot).is_none());
 
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let empty = state.focus_path().view.ok_or("empty view")?;
     let error = state
         .execute("table numbers=true")
@@ -746,7 +746,7 @@ fn table_command_targets_explicit_views_and_switches_datasets_atomically() -> Te
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let plot = state.focus_path().view.ok_or("plot view")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let table = state.focus_path().view.ok_or("empty view")?;
     state.execute(&format!("view-focus {}", plot.get()))?;
     let focus = state.focus_path().clone();

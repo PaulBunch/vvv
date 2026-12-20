@@ -373,7 +373,7 @@ impl FocusState {
         Ok(())
     }
 
-    /// Closes `id` and applies deterministic fallback when it was focused.
+    /// Removes `id` and applies deterministic fallback when it was focused.
     ///
     /// The fallback is the last active remaining view (MRU), then the right
     /// neighbour, then the left neighbour, or no focus when no views remain.
@@ -381,7 +381,7 @@ impl FocusState {
     /// # Errors
     ///
     /// [`FocusError::UnknownView`] when `id` does not exist.
-    pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+    pub fn remove_view(&mut self, id: ViewId) -> Result<(), FocusError> {
         let Some(index) = self.views.iter().position(|view| view.id == id) else {
             return Err(FocusError::UnknownView(id));
         };

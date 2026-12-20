@@ -12,10 +12,10 @@ fn branch(raw: u32) -> Result<BranchId, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn view_open_creates_empty_views_and_focuses_them() -> TestResult {
+fn view_add_creates_empty_views_and_focuses_them() -> TestResult {
     let mut state = CoreState::new();
-    let output = state.execute("view-open")?;
-    assert_eq!(output.message, "created empty view 1");
+    let output = state.execute("view-add")?;
+    assert_eq!(output.message, "added empty view 1");
     let one = state.focus_path().view.ok_or("view one")?;
     assert_eq!(state.view_kind_for(one), Some(ViewKind::Empty));
     assert!(state.view_data_for(one).is_some_and(Dataset::is_empty));
@@ -27,8 +27,8 @@ fn view_open_creates_empty_views_and_focuses_them() -> TestResult {
         .expect_err("empty view has no panes");
     assert!(error.to_string().contains("OHLC"), "{error}");
 
-    let output = state.execute("view-open split=left")?;
-    assert_eq!(output.message, "created empty view 2");
+    let output = state.execute("view-add split=left")?;
+    assert_eq!(output.message, "added empty view 2");
     let two = state.focus_path().view.ok_or("view two")?;
     assert_eq!(state.view_kind_for(two), Some(ViewKind::Empty));
     assert!(state.view_panes(two).is_empty());
@@ -38,13 +38,13 @@ fn view_open_creates_empty_views_and_focuses_them() -> TestResult {
 
     let before = state.focus_snapshot();
     for line in [
-        "view-open type=chart",
-        "view-open type=plot",
-        "view-open type=bogus",
-        "view-open split=centre",
-        "view-open view=1",
-        "view-open place=new",
-        "view-open extra",
+        "view-add type=chart",
+        "view-add type=plot",
+        "view-add type=bogus",
+        "view-add split=centre",
+        "view-add view=1",
+        "view-add place=new",
+        "view-add extra",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
         assert_eq!(state.focus_snapshot(), before, "changed by `{line}`");
@@ -96,48 +96,48 @@ fn view_focus_activates_view_and_validates_pane() -> TestResult {
 }
 
 #[test]
-fn view_close_requires_confirm_and_applies_focus_fallback() -> TestResult {
+fn view_remove_requires_confirm_and_applies_focus_fallback() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
     state.execute("vline 1")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let two = state.focus_path().view.ok_or("view two")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let three = state.focus_path().view.ok_or("view three")?;
     assert_eq!(state.focus_path().view, Some(three));
 
-    let error = state.execute("view-close").expect_err("needs confirm");
+    let error = state.execute("view-remove").expect_err("needs confirm");
     assert!(error.is_confirmation_required(), "{error}");
     assert_eq!(state.view_ids().count(), 3);
 
     let error = state
-        .execute("view-close view=9")
+        .execute("view-remove view=9")
         .expect_err("unknown view before confirm");
     assert!(matches!(error, CommandError::Execution(_)), "{error}");
 
-    let output = state.execute(&format!("view-close view={} confirm=true", two.get()))?;
-    assert_eq!(output.message, format!("closed view {two}"));
+    let output = state.execute(&format!("view-remove view={} confirm=true", two.get()))?;
+    assert_eq!(output.message, format!("removed view {two}"));
     assert_eq!(state.focus_path().view, Some(three));
     assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, three]);
     assert_eq!(state.datasets().len(), 1);
     assert_eq!(state.view_series_for(one).len(), 1);
     assert_eq!(state.view_annotations_for(one).len(), 1);
 
-    let output = state.execute("view-close confirm=true")?;
+    let output = state.execute("view-remove confirm=true")?;
     assert_eq!(
         output.message,
-        format!("closed view {three}; focused view {one}")
+        format!("removed view {three}; focused view {one}")
     );
     assert_eq!(state.focus_path().view, Some(one));
 
-    let output = state.execute("view-close confirm=true")?;
-    assert_eq!(output.message, "closed view 1; no focused view");
+    let output = state.execute("view-remove confirm=true")?;
+    assert_eq!(output.message, "removed view 1; no focused view");
     assert_eq!(state.focus_path().view, None);
     assert!(state.view_ids().next().is_none());
     assert_eq!(state.datasets().len(), 1);
 
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let reopened = state.focus_path().view.ok_or("reopened view")?;
     state.execute("series-add dataset=1 x=x y=y")?;
     assert_eq!(state.view_series_for(reopened)[0].id.get(), 1);
@@ -160,7 +160,7 @@ fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
 
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open split=bottom")?;
+    state.execute("view-add split=bottom")?;
     let two = state.focus_path().view.ok_or("view two")?;
     let focus = state.focus_snapshot();
 
@@ -240,13 +240,13 @@ fn view_list_tree_renders_root_leaf_and_nested_connectors() -> TestResult {
         format!("v:{one} plot dataset=1:simple series=1 (focused)")
     );
 
-    state.execute("view-open split=right")?;
+    state.execute("view-add split=right")?;
     let two = state.focus_path().view.ok_or("view two")?;
     state.execute(&format!("view-focus {}", one.get()))?;
-    state.execute("view-open split=bottom")?;
+    state.execute("view-add split=bottom")?;
     let three = state.focus_path().view.ok_or("view three")?;
     state.execute(&format!("view-focus {}", two.get()))?;
-    state.execute("view-open split=bottom")?;
+    state.execute("view-add split=bottom")?;
     let four = state.focus_path().view.ok_or("view four")?;
     state.execute(&format!("layout view={} ratio=0.4", one.get()))?;
 
@@ -288,9 +288,9 @@ fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let two = state.focus_path().view.ok_or("view two")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let three = state.focus_path().view.ok_or("view three")?;
     let focus = state.focus_path().clone();
 
@@ -356,7 +356,7 @@ fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
     }
 
     let mut single = CoreState::new();
-    single.execute("view-open")?;
+    single.execute("view-add")?;
     let only = single.focus_path().view.ok_or("only view")?;
     let error = single
         .execute("layout ratio=0.5")
@@ -369,9 +369,9 @@ fn layout_moves_views_and_sets_ratios_atomically() -> TestResult {
 #[test]
 fn layout_ratio_uses_reported_area_to_keep_minimum_view_size() -> TestResult {
     let mut horizontal = CoreState::new();
-    horizontal.execute("view-open")?;
+    horizontal.execute("view-add")?;
     let one = horizontal.focus_path().view.ok_or("view one")?;
-    horizontal.execute("view-open split=right")?;
+    horizontal.execute("view-add split=right")?;
     let two = horizontal.focus_path().view.ok_or("view two")?;
     horizontal.set_layout_area_css(1000.0, 600.0);
     let output = horizontal.execute(&format!("layout view={} ratio=0.01", one.get()))?;
@@ -394,9 +394,9 @@ fn layout_ratio_uses_reported_area_to_keep_minimum_view_size() -> TestResult {
     assert!((horizontal.view_ratio_for(two).ok_or("view two ratio")? - (1.0 - ratio)).abs() < 1e-6);
 
     let mut vertical = CoreState::new();
-    vertical.execute("view-open")?;
+    vertical.execute("view-add")?;
     let one = vertical.focus_path().view.ok_or("view one")?;
-    vertical.execute("view-open split=bottom")?;
+    vertical.execute("view-add split=bottom")?;
     vertical.set_layout_area_css(800.0, 500.0);
     let output = vertical.execute(&format!("layout view={} ratio=0.01", one.get()))?;
     assert!(
@@ -432,7 +432,7 @@ fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
     assert_eq!(state.view_series_for(plot).len(), 1);
 
     // An empty target accepts either mapping and sets the resulting kind.
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let empty = state.focus_path().view.ok_or("empty view")?;
     assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
     state.execute(&format!(
@@ -449,7 +449,7 @@ fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
     assert!(error.to_string().contains("plot view"), "{error}");
     assert_eq!(state.view_kind_for(empty), Some(ViewKind::Plot));
 
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let chart = state.focus_path().view.ok_or("empty chart view")?;
     assert_eq!(state.view_kind_for(chart), Some(ViewKind::Empty));
     state.execute(&format!(
@@ -507,12 +507,12 @@ fn table_view_has_kind_dataset_and_zero_series_in_view_list() -> TestResult {
 }
 
 #[test]
-fn view_close_removes_table_view_and_keeps_dataset() -> TestResult {
+fn view_remove_removes_table_view_and_keeps_dataset() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("simple.csv")))?;
     let view = state.focus_path().view.ok_or("table view")?;
-    let output = state.execute("view-close confirm=true")?;
-    assert_eq!(output.message, "closed view 1; no focused view");
+    let output = state.execute("view-remove confirm=true")?;
+    assert_eq!(output.message, "removed view 1; no focused view");
     assert_eq!(state.view_ids().count(), 0);
     assert_eq!(state.datasets().len(), 1);
     assert!(state.view_table_for(view).is_none());
@@ -524,7 +524,7 @@ fn table_views_reject_graphical_commands_and_accept_focus_and_layout() -> TestRe
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("simple.csv")))?;
     let table = state.focus_path().view.ok_or("table view")?;
-    state.execute("view-open split=right")?;
+    state.execute("view-add split=right")?;
     let other = state.focus_path().view.ok_or("other view")?;
     state.execute(&format!("view-focus {}", table.get()))?;
     assert_eq!(state.focus_path().view, Some(table));
@@ -570,9 +570,9 @@ fn layout_moves_relative_to_branch_and_root_without_changing_focus() -> TestResu
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let two = state.focus_path().view.ok_or("view two")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let three = state.focus_path().view.ok_or("view three")?;
     // root b1 H(v1, b2 H(v2, v3))
     assert_eq!(state.layout_tree().root_branch(), Some(branch(1)?));
@@ -615,9 +615,9 @@ fn layout_moves_relative_to_branch_and_root_without_changing_focus() -> TestResu
 #[test]
 fn layout_relative_to_rejects_invalid_anchors_atomically() -> TestResult {
     let mut state = CoreState::new();
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let revision = state.layout_revision();
     let focus = state.focus_snapshot();
     for alias in [
@@ -663,7 +663,7 @@ fn layout_relative_to_rejects_invalid_anchors_atomically() -> TestResult {
     assert_eq!(state.focus_snapshot(), focus);
 
     let mut single = CoreState::new();
-    single.execute("view-open")?;
+    single.execute("view-add")?;
     let only = single.focus_path().view.ok_or("only view")?;
     let revision = single.layout_revision();
     let focus = single.focus_snapshot();
@@ -686,7 +686,7 @@ fn layout_relative_to_rejects_invalid_anchors_atomically() -> TestResult {
 fn series_add_sets_empty_view_kind_and_series_remove_restores_empty() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
-    state.execute("view-open")?;
+    state.execute("view-add")?;
     let empty = state.focus_path().view.ok_or("empty view")?;
     assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
 

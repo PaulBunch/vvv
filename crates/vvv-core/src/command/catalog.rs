@@ -550,7 +550,7 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
     summary: "Comma-separated axes",
 };
 
-const VIEW_OPEN_OPTIONS: &[OptionSpec] = &[OptionSpec {
+const VIEW_ADD_OPTIONS: &[OptionSpec] = &[OptionSpec {
     key: "split",
     value: "<left|right|top|bottom>",
     summary: "Placement side relative to the focused view (default layout side)",
@@ -558,8 +558,8 @@ const VIEW_OPEN_OPTIONS: &[OptionSpec] = &[OptionSpec {
 
 const VIEW_FOCUS_SELECTORS: &[SelectorSpec] = &[PANE_SELECTOR];
 
-const VIEW_CLOSE_OPTIONS: &[OptionSpec] = &[CONFIRM_OPTION];
-const VIEW_CLOSE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR];
+const VIEW_REMOVE_OPTIONS: &[OptionSpec] = &[CONFIRM_OPTION];
+const VIEW_REMOVE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR];
 
 const VIEW_LIST_OPTIONS: &[OptionSpec] = &[OptionSpec {
     key: "format",
@@ -965,17 +965,17 @@ pub const CATALOG: [CommandSpec; 29] = [
         examples: &["series-list", "series-list view=2"],
     },
     CommandSpec {
-        name: "view-open",
+        name: "view-add",
         aliases: &[],
-        syntax: "view-open [split=<left|right|top|bottom>]",
-        summary: "Create an empty universal focused view without touching files or datasets.",
+        syntax: "view-add [split=<left|right|top|bottom>]",
+        summary: "Add an empty universal focused view without touching files or datasets.",
         category: Category::ViewsLayout,
         positionals: &[],
-        options: VIEW_OPEN_OPTIONS,
+        options: VIEW_ADD_OPTIONS,
         selectors: &[],
         target: TargetClass::Targeted,
         availability: Availability::Always,
-        examples: &["view-open", "view-open split=bottom"],
+        examples: &["view-add", "view-add split=bottom"],
     },
     CommandSpec {
         name: "view-focus",
@@ -995,17 +995,20 @@ pub const CATALOG: [CommandSpec; 29] = [
         examples: &["view-focus 1", "view-focus 2 pane=1"],
     },
     CommandSpec {
-        name: "view-close",
+        name: "view-remove",
         aliases: &[],
-        syntax: "view-close [view=<id>] [confirm=true]",
-        summary: "Close a view, its series and annotations (destructive).",
+        syntax: "view-remove [view=<id>] [confirm=true]",
+        summary: "Remove a view, its series and annotations (destructive).",
         category: Category::ViewsLayout,
         positionals: &[],
-        options: VIEW_CLOSE_OPTIONS,
-        selectors: VIEW_CLOSE_SELECTORS,
+        options: VIEW_REMOVE_OPTIONS,
+        selectors: VIEW_REMOVE_SELECTORS,
         target: TargetClass::Targeted,
         availability: Availability::Always,
-        examples: &["view-close confirm=true", "view-close view=2 confirm=true"],
+        examples: &[
+            "view-remove confirm=true",
+            "view-remove view=2 confirm=true",
+        ],
     },
     CommandSpec {
         name: "view-list",

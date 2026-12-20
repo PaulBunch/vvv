@@ -405,16 +405,16 @@ fn open_replace_revalidates_groups_and_never_auto_rejoins() -> TestResult {
 }
 
 #[test]
-fn close_view_removes_membership_and_dissolves_short_groups() -> TestResult {
+fn remove_view_removes_membership_and_dissolves_short_groups() -> TestResult {
     let mut state = CoreState::new();
     let one = open_simple(&mut state)?;
     let two = open_simple(&mut state)?;
     let three = open_simple(&mut state)?;
     state.execute("view-sync view=1,2,3")?;
 
-    state.close_view(one)?;
+    state.remove_view(one)?;
     assert_eq!(state.sync_groups()[0].members, [two, three]);
-    state.close_view(three)?;
+    state.remove_view(three)?;
     assert!(state.sync_groups().is_empty());
     Ok(())
 }

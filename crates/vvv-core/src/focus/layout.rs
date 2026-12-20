@@ -161,13 +161,13 @@ impl CoreState {
         self.layout_revision
     }
 
-    /// Closes a view and applies deterministic focus fallback.
+    /// Removes a view and applies deterministic focus fallback.
     ///
     /// # Errors
     ///
     /// [`FocusError::UnknownView`] when `id` does not exist.
-    pub fn close_view(&mut self, id: ViewId) -> Result<(), FocusError> {
-        self.focus.close_view(id)?;
+    pub fn remove_view(&mut self, id: ViewId) -> Result<(), FocusError> {
+        self.focus.remove_view(id)?;
         self.views.remove(&id);
         self.sync_remove_view(id);
         self.layout_revision = self.layout_revision.wrapping_add(1);

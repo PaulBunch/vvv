@@ -240,7 +240,7 @@ fn table_view_lifecycle_and_targeted_command_through_cli() -> Result<(), Box<dyn
             "view-focus 1",
             "table view=2 dataset=1 hide=y search=1 numbers=false",
             "view-list format=list",
-            "view-close view=2 confirm=true",
+            "view-remove view=2 confirm=true",
             "dataset-list",
         ])
         .output()?;
@@ -258,7 +258,7 @@ fn table_view_lifecycle_and_targeted_command_through_cli() -> Result<(), Box<dyn
         stdout.contains("id=1 type=plot focused=true branch=b1 dataset=1:series series=1"),
         "{stdout}"
     );
-    assert!(stdout.contains("closed view 2"), "{stdout}");
+    assert!(stdout.contains("removed view 2"), "{stdout}");
     assert!(
         stdout.contains(&format!(
             "id=1 name=series path={} displayed=true",
@@ -592,7 +592,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
         .args([
             "exec",
             open.as_str(),
-            "view-open split=bottom",
+            "view-add split=bottom",
             "layout view=1 ratio=0.4",
             "view-list",
             "view-list format=list",
@@ -602,7 +602,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("created empty view 2"), "{stdout}");
+    assert!(stdout.contains("added empty view 2"), "{stdout}");
     assert!(stdout.contains("layout: view 1 ratio 0.4"), "{stdout}");
     assert!(stdout.contains("b:1 vertical ratio=0.4"), "{stdout}");
     assert!(
@@ -629,25 +629,25 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     assert!(output.stderr.is_empty());
 
     let bad = vvv()
-        .args(["exec", open.as_str(), "view-close view=1"])
+        .args(["exec", open.as_str(), "view-remove view=1"])
         .output()?;
     assert!(!bad.status.success());
     let stderr = String::from_utf8(bad.stderr)?;
-    assert!(stderr.contains("view-close"), "{stderr}");
+    assert!(stderr.contains("view-remove"), "{stderr}");
     assert!(stderr.contains("confirm=true"), "{stderr}");
 
     let closed = vvv()
         .args([
             "exec",
             open.as_str(),
-            "view-open",
-            "view-close view=1 confirm=true",
+            "view-add",
+            "view-remove view=1 confirm=true",
             "view-list",
         ])
         .output()?;
     assert!(closed.status.success());
     let stdout = String::from_utf8(closed.stdout)?;
-    assert!(stdout.contains("closed view 1"), "{stdout}");
+    assert!(stdout.contains("removed view 1"), "{stdout}");
     assert!(
         stdout.contains("v:2 empty dataset=<none> series=0 (focused)"),
         "{stdout}"

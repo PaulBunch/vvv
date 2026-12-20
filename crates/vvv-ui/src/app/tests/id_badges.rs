@@ -95,7 +95,7 @@ fn raw_input() -> egui::RawInput {
 #[test]
 fn id_badges_hide_when_inactive_and_label_single_view() {
     let mut app = test_app();
-    app.run_line("view-open");
+    app.run_line("view-add");
     let view = app.core.focus_path().view.expect("view");
     let view_rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 200.0));
     let rects = [(view, view_rect)];
@@ -211,7 +211,7 @@ fn id_badges_prefix_branch_for_split_views() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
     let one = app.core.focus_path().view.expect("view one");
-    app.run_line("view-open split=bottom");
+    app.run_line("view-add split=bottom");
     let two = app.core.focus_path().view.expect("view two");
 
     let rects = view_rects(&app.core, screen_rect());
@@ -226,9 +226,9 @@ fn id_badges_use_nested_branch_id_for_nested_split() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
     let one = app.core.focus_path().view.expect("view one");
-    app.run_line("view-open split=right");
+    app.run_line("view-add split=right");
     let two = app.core.focus_path().view.expect("view two");
-    app.run_line("view-open split=bottom");
+    app.run_line("view-add split=bottom");
     let three = app.core.focus_path().view.expect("view three");
 
     let rects = view_rects(&app.core, screen_rect());
@@ -252,7 +252,7 @@ fn id_badges_prefix_branch_for_multi_pane_chart_view() {
     ));
     app.run_line("series-style volume=pane");
     let chart = app.core.focus_path().view.expect("chart view");
-    app.run_line("view-open split=bottom");
+    app.run_line("view-add split=bottom");
     let empty = app.core.focus_path().view.expect("empty view");
 
     let ctx = egui::Context::default();

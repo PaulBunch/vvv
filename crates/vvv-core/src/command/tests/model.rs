@@ -541,9 +541,9 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
             "series-add",
             "series-remove",
             "series-list",
-            "view-open",
+            "view-add",
             "view-focus",
-            "view-close",
+            "view-remove",
             "view-list",
             "layout",
             "view-sync",
@@ -562,11 +562,19 @@ fn removed_and_reserved_commands_are_absent() -> TestResult {
         "screenshot",
         "cursor",
         "reset",
+        "view-open",
+        "view-close",
     ] {
         assert!(find(absent).is_none(), "`{absent}` must not exist");
     }
     let mut state = CoreState::new();
-    for line in ["save", "load-session x", "range-mode axis=x mode=auto"] {
+    for line in [
+        "save",
+        "load-session x",
+        "range-mode axis=x mode=auto",
+        "view-open",
+        "view-close confirm=true",
+    ] {
         let error = state.execute(line).expect_err(line);
         assert!(
             error.to_string().contains("unknown command"),
@@ -621,7 +629,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "series-add",
         "series-remove",
         "series-list",
-        "view-close",
+        "view-remove",
         "layout",
         "view-sync",
         "table",
@@ -634,7 +642,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
             "{name} must accept view="
         );
     }
-    for name in ["view-open", "view-focus"] {
+    for name in ["view-add", "view-focus"] {
         let spec = find(name).ok_or(name)?;
         assert_eq!(spec.target, TargetClass::Targeted, "{name}");
         assert!(!spec.selectors.iter().any(|selector| selector.key == "view"));
