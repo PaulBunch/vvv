@@ -548,7 +548,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
         .args([
             "exec",
             open.as_str(),
-            "view-open type=chart split=bottom",
+            "view-open split=bottom",
             "layout view=1 ratio=0.4",
             "view-list",
             "view-focus 2",
@@ -557,7 +557,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
-    assert!(stdout.contains("created chart view 2"), "{stdout}");
+    assert!(stdout.contains("created empty view 2"), "{stdout}");
     assert!(stdout.contains("layout: view 1 ratio 0.4"), "{stdout}");
     assert!(
         stdout.contains(
@@ -567,7 +567,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     );
     assert!(
         stdout
-            .contains("id=2 type=chart focused=true dataset=<none> series=0 position=2 ratio=0.6"),
+            .contains("id=2 type=empty focused=true dataset=<none> series=0 position=2 ratio=0.6"),
         "{stdout}"
     );
     assert!(stdout.contains("focus: view:2"), "{stdout}");
@@ -593,7 +593,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     assert!(closed.status.success());
     let stdout = String::from_utf8(closed.stdout)?;
     assert!(stdout.contains("closed view 1"), "{stdout}");
-    assert!(stdout.contains("id=2 type=plot focused=true"), "{stdout}");
+    assert!(stdout.contains("id=2 type=empty focused=true"), "{stdout}");
     assert!(!stdout.contains("id=1 "), "{stdout}");
     assert!(closed.stderr.is_empty());
     Ok(())

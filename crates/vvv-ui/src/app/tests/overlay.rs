@@ -363,7 +363,7 @@ fn list_payload_opens_the_result_overlay() {
     assert!(
         app.result_overlay
             .as_deref()
-            .is_some_and(|text| text.contains("type=plot") && text.contains("focused=true")),
+            .is_some_and(|text| text.contains("type=empty") && text.contains("focused=true")),
         "view-list overlay: {:?}",
         app.result_overlay
     );

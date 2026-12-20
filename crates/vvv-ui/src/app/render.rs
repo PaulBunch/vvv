@@ -307,8 +307,10 @@ impl VvvApp {
     }
 
     fn view_empty_hint(&self, ui: &egui::Ui, rect: egui::Rect, view: ViewId) {
-        let kind = self.core.view_kind_for(view).unwrap_or_default();
-        let text = format!("Empty {} view {view} - use :series-add", kind.as_str());
+        let text = match self.core.view_kind_for(view).unwrap_or_default() {
+            ViewKind::Empty => format!("Empty view {view} - use :series-add"),
+            kind => format!("Empty {} view {view} - use :series-add", kind.as_str()),
+        };
         self.centered_hint(ui, rect, &text);
     }
 

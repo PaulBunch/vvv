@@ -68,8 +68,8 @@ fn ohlc_open_sets_the_primary_pane() -> TestResult {
     assert!(error.to_string().contains("chart view"), "{error}");
     assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
 
-    // A plot view has no chart pane.
-    state.execute("view-open type=plot")?;
+    // An empty view has no chart pane.
+    state.execute("view-open")?;
     assert_eq!(state.focus_coordinates(), "v:2");
     assert_eq!(state.focus_state().active_pane(), None);
     open_series(&mut state)?;
@@ -491,7 +491,7 @@ fn snapshot_round_trips_layout_tree_and_view_kinds() -> TestResult {
     let mut state = CoreState::new();
     state.execute("view-open")?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open type=chart split=bottom")?;
+    state.execute("view-open split=bottom")?;
     let two = state.focus_path().view.ok_or("view two")?;
     state.execute(&format!("layout view={} ratio=0.3", one.get()))?;
 
@@ -503,10 +503,50 @@ fn snapshot_round_trips_layout_tree_and_view_kinds() -> TestResult {
 
     assert_eq!(restored.focus_path(), state.focus_path());
     assert_eq!(restored.view_ids().collect::<Vec<_>>(), [one, two]);
-    assert_eq!(restored.view_kind_for(one), Some(ViewKind::Plot));
-    assert_eq!(restored.view_kind_for(two), Some(ViewKind::Chart));
+    assert_eq!(restored.view_kind_for(one), Some(ViewKind::Empty));
+    assert_eq!(restored.view_kind_for(two), Some(ViewKind::Empty));
     assert_eq!(restored.view_ratio_for(one), Some(0.3));
     assert_eq!(restored.focus_snapshot().layout, snapshot.layout);
+    Ok(())
+}
+
+#[test]
+fn snapshot_round_trips_live_view_kinds_and_restores_them_empty() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("open {} x=x y=y", quote(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    state.execute(&format!(
+        "open {} ohlc=open,high,low,close place=new",
+        quote(&fixture("ohlc.csv"))
+    ))?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Plot));
+    assert_eq!(state.view_kind_for(two), Some(ViewKind::Chart));
+
+    let json = serde_json::to_string(&state.focus_snapshot())?;
+    assert!(json.contains("\"kind\":\"plot\""), "{json}");
+    assert!(json.contains("\"kind\":\"chart\""), "{json}");
+    let decoded: FocusSnapshot = serde_json::from_str(&json)?;
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(decoded);
+    assert_eq!(restored.view_kind_for(one), Some(ViewKind::Empty));
+    assert_eq!(restored.view_kind_for(two), Some(ViewKind::Empty));
+
+    let old: FocusSnapshot = serde_json::from_str(
+        r#"{
+            "next_view_id": 3,
+            "views": [
+                {"id": 1, "kind": "plot"},
+                {"id": 2, "kind": "chart"}
+            ],
+            "active": {"view": 1},
+            "mru": [1]
+        }"#,
+    )?;
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(old);
+    assert_eq!(restored.view_kind_for(ViewId(1)), Some(ViewKind::Empty));
+    assert_eq!(restored.view_kind_for(ViewId(2)), Some(ViewKind::Empty));
     Ok(())
 }
 
@@ -528,7 +568,7 @@ fn snapshot_missing_or_invalid_layout_falls_back_to_linear() -> TestResult {
         restored.view_ids().collect::<Vec<_>>(),
         [ViewId(3), ViewId(2)]
     );
-    assert_eq!(restored.view_kind(ViewId(2)), Some(ViewKind::Chart));
+    assert_eq!(restored.view_kind(ViewId(2)), Some(ViewKind::Empty));
     assert_eq!(restored.view_ratio(ViewId(3)), Some(0.5));
     assert_eq!(restored.view_ratio(ViewId(2)), Some(0.5));
 

@@ -242,8 +242,9 @@ fn series_add_rejects_mixing_ohlc_bars_and_plain_series() -> TestResult {
 
     let mut bars = CoreState::new();
     bars.execute(&open_command(&fixture("ohlc.csv")))?;
-    bars.execute("view-open type=chart")?;
-    let view = bars.focus_path().view.ok_or("chart view")?;
+    bars.execute("view-open")?;
+    let view = bars.focus_path().view.ok_or("empty view")?;
+    assert_eq!(bars.view_kind_for(view), Some(ViewKind::Empty));
     let output = bars.execute(&format!(
         "series-add view={} dataset=1 datetime-column=time ohlc=open,high,low,close volume=volume",
         view.get()
@@ -346,17 +347,19 @@ fn series_remove_preserves_remaining_series_colors() -> TestResult {
 }
 
 #[test]
-fn series_remove_keeps_empty_view_and_clears_ohlc_panes() -> TestResult {
+fn series_remove_resets_empty_view_kind_and_clears_ohlc_panes() -> TestResult {
     let mut state = open_chart_dataset("series-remove-last", "x,a\n1,1\n2,2\n", "a")?;
     let view = state.focus_path().view.ok_or("view")?;
-    let focus = state.focus_snapshot();
+    let focus_path = state.focus_path().clone();
     state.execute("series-remove series=a dataset=1")?;
     assert!(state.view_ids().any(|id| id == view));
     assert!(state.view_series_for(view).is_empty());
     assert!(state.view_data_for(view).is_some_and(Dataset::is_empty));
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Empty));
     assert_eq!(state.datasets().len(), 1);
-    assert_eq!(state.focus_snapshot(), focus);
+    assert_eq!(state.focus_path(), &focus_path);
     state.execute("series-add dataset=1 x=x y=a")?;
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Plot));
     assert_eq!(state.view_series()[0].id.get(), 1);
 
     let mut bars = open_ohlc_fixture()?;
@@ -364,8 +367,10 @@ fn series_remove_keeps_empty_view_and_clears_ohlc_panes() -> TestResult {
     assert!(!bars.view_panes(view).is_empty());
     bars.execute("series-remove series=ohlc")?;
     assert!(bars.view_data_for(view).is_some_and(Dataset::is_empty));
-    assert_eq!(bars.view_panes(view), [PRIMARY_PANE]);
-    assert!(bars.view_is_ohlc(view), "the view keeps its chart type");
+    assert!(bars.view_panes(view).is_empty());
+    assert!(!bars.view_is_ohlc(view), "the empty view has no chart type");
+    assert_eq!(bars.view_kind_for(view), Some(ViewKind::Empty));
+    assert_eq!(bars.focus_state().active_pane_for(view), None);
     assert_eq!(bars.datasets().len(), 1);
     Ok(())
 }
@@ -507,7 +512,7 @@ fn series_remove_requires_existing_view_and_respects_focus() -> TestResult {
     let mut state = open_chart_dataset("series-remove-focus", "x,a\n1,1\n2,2\n", "a")?;
     let one = state.focus_path().view.ok_or("view one")?;
     let two = state.create_view();
-    let focus = state.focus_snapshot();
+    let focus_path = state.focus_path().clone();
     let error = state
         .execute("series-remove view=9 series=a")
         .expect_err("unknown view");
@@ -515,7 +520,8 @@ fn series_remove_requires_existing_view_and_respects_focus() -> TestResult {
     state.execute(&format!("series-remove view={} series=a", one.get()))?;
     assert!(state.view_series_for(one).is_empty());
     assert!(state.view_ids().any(|id| id == one));
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Empty));
     assert_eq!(state.focus_path().view, Some(two));
-    assert_eq!(state.focus_snapshot(), focus);
+    assert_eq!(state.focus_path(), &focus_path);
     Ok(())
 }

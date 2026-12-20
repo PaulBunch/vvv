@@ -543,11 +543,7 @@ fn nested_two_by_two_layout_has_three_unique_separators() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
     apply_line(&mut app.core, &mut app.status, "view-open split=right");
-    apply_line(
-        &mut app.core,
-        &mut app.status,
-        "view-open type=chart split=bottom",
-    );
+    apply_line(&mut app.core, &mut app.status, "view-open split=bottom");
     apply_line(
         &mut app.core,
         &mut app.status,
@@ -617,19 +613,23 @@ fn separators_paint_with_the_theme_separator_token() {
 }
 
 #[test]
-fn typed_empty_views_render_and_chart_view_uses_the_chart_engine() {
+fn empty_views_render_and_chart_engine_follows_first_series() {
     let mut app = test_app();
     let path = format!(
         "{}/../vvv-core/tests/fixtures/ohlc.csv",
         env!("CARGO_MANIFEST_DIR")
     );
-    app.run_line(&format!("open {}", quote(&path)));
-    app.run_line("view-open type=chart");
+    app.run_line(&format!(
+        "open {} ohlc=open,high,low,close volume=volume",
+        quote(&path)
+    ));
     let chart = app.core.focus_path().view.expect("chart view");
-    assert_eq!(app.core.view_kind_for(chart), Some(ViewKind::Chart));
-    app.run_line("view-open type=plot");
-    let plot = app.core.focus_path().view.expect("plot view");
-    assert_eq!(app.core.view_kind_for(plot), Some(ViewKind::Plot));
+    app.run_line("view-open split=right");
+    let empty = app.core.focus_path().view.expect("empty view");
+    assert_eq!(app.core.view_kind_for(empty), Some(ViewKind::Empty));
+    app.run_line("view-open split=right");
+    let plot = app.core.focus_path().view.expect("empty plot view");
+    assert_eq!(app.core.view_kind_for(plot), Some(ViewKind::Empty));
 
     let ctx = egui::Context::default();
     theme::apply(&ctx);
@@ -642,7 +642,7 @@ fn typed_empty_views_render_and_chart_view_uses_the_chart_engine() {
     };
     let mut output = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
     output.textures_delta.clear();
-    for view in [chart, plot] {
+    for view in [chart, empty, plot] {
         let surface = app.surfaces.get(&view).expect("surface");
         assert!(surface.rendered.is_some());
         assert!(surface.texture.is_some(), "empty view texture missing");
@@ -658,6 +658,30 @@ fn typed_empty_views_render_and_chart_view_uses_the_chart_engine() {
     assert!(
         surface.renderer.pane_area_height_css().is_some(),
         "chart engine was not selected for the chart view kind"
+    );
+
+    app.run_line(&format!("view-focus {}", empty.get()));
+    app.run_line("series-add dataset=1 ohlc=open,high,low,close volume=volume");
+    assert_eq!(app.core.view_kind_for(empty), Some(ViewKind::Chart));
+    let mut output = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let surface = app.surfaces.get(&empty).expect("chart surface");
+    assert!(surface.rendered.is_some());
+    assert!(
+        surface.renderer.pane_area_height_css().is_some(),
+        "empty view did not switch to the chart engine"
+    );
+
+    app.run_line(&format!("view-focus {}", plot.get()));
+    app.run_line("series-add dataset=1 datetime-column=time y=close");
+    assert_eq!(app.core.view_kind_for(plot), Some(ViewKind::Plot));
+    let mut output = ctx.run_ui(raw(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let surface = app.surfaces.get(&plot).expect("plot surface");
+    assert!(surface.rendered.is_some());
+    assert!(
+        surface.renderer.pane_area_height_css().is_none(),
+        "plot view must not use the chart engine"
     );
 }
 

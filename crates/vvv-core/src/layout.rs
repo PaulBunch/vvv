@@ -19,12 +19,18 @@ pub const VIEW_SEPARATOR_CSS: f32 = 1.0;
 /// Hit area on each side of a view separator, in CSS px.
 pub const VIEW_SEPARATOR_HIT_CSS: f32 = 4.0;
 
-/// Type of a graphical view, stored even while the view is empty.
+/// Type of a graphical view.
+///
+/// `Empty` is the universal kind of a view without series; the first added
+/// series resolves it to `Plot` or `Chart`, and removing the last series
+/// returns it to `Empty`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ViewKind {
-    /// Generic Plot view.
+    /// Universal empty view with no series yet.
     #[default]
+    Empty,
+    /// Generic Plot view.
     Plot,
     /// OHLC Chart view.
     Chart,
@@ -35,6 +41,7 @@ impl ViewKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Empty => "empty",
             Self::Plot => "plot",
             Self::Chart => "chart",
         }
@@ -44,6 +51,7 @@ impl ViewKind {
     #[must_use]
     pub fn from_token(token: &str) -> Option<Self> {
         match token.to_ascii_lowercase().as_str() {
+            "empty" => Some(Self::Empty),
             "plot" => Some(Self::Plot),
             "chart" => Some(Self::Chart),
             _ => None,

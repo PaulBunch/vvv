@@ -7,34 +7,34 @@ use super::support::*;
 use crate::*;
 
 #[test]
-fn view_open_creates_typed_empty_views_and_focuses_them() -> TestResult {
+fn view_open_creates_empty_views_and_focuses_them() -> TestResult {
     let mut state = CoreState::new();
     let output = state.execute("view-open")?;
-    assert_eq!(output.message, "created plot view 1");
+    assert_eq!(output.message, "created empty view 1");
     let one = state.focus_path().view.ok_or("view one")?;
-    assert_eq!(state.view_kind_for(one), Some(ViewKind::Plot));
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Empty));
     assert!(state.view_data_for(one).is_some_and(Dataset::is_empty));
     assert!(state.view_panes(one).is_empty());
+    assert_eq!(state.focus_state().active_pane(), None);
     assert_eq!(state.focus_coordinates(), "v:1");
+    let error = state
+        .execute(&format!("view-focus {} pane=1", one.get()))
+        .expect_err("empty view has no panes");
+    assert!(error.to_string().contains("OHLC"), "{error}");
 
-    let output = state.execute("view-open type=chart")?;
-    assert_eq!(output.message, "created chart view 2");
+    let output = state.execute("view-open split=left")?;
+    assert_eq!(output.message, "created empty view 2");
     let two = state.focus_path().view.ok_or("view two")?;
-    assert_eq!(state.view_kind_for(two), Some(ViewKind::Chart));
-    assert_eq!(state.view_panes(two), [PRIMARY_PANE]);
-    assert_eq!(state.focus_state().active_pane(), Some(PRIMARY_PANE));
+    assert_eq!(state.view_kind_for(two), Some(ViewKind::Empty));
+    assert!(state.view_panes(two).is_empty());
     assert_eq!(state.focus_coordinates(), "v:2");
-    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, two]);
-
-    state.execute("view-open type=plot split=left")?;
-    let three = state.focus_path().view.ok_or("view three")?;
-    assert_eq!(state.view_kind_for(three), Some(ViewKind::Plot));
-    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one, three, two]);
-    assert_eq!(state.focus_coordinates(), format!("v:{}", three.get()));
-    assert!(state.layout_revision() >= 3);
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, one]);
+    assert!(state.layout_revision() >= 2);
 
     let before = state.focus_snapshot();
     for line in [
+        "view-open type=chart",
+        "view-open type=plot",
         "view-open type=bogus",
         "view-open split=centre",
         "view-open view=1",
@@ -50,9 +50,12 @@ fn view_open_creates_typed_empty_views_and_focuses_them() -> TestResult {
 #[test]
 fn view_focus_activates_view_and_validates_pane() -> TestResult {
     let mut state = CoreState::new();
-    state.execute("view-open type=plot")?;
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let plot = state.focus_path().view.ok_or("plot view")?;
-    state.execute("view-open type=chart")?;
+    state.execute(&format!(
+        "{} ohlc=open,high,low,close place=new",
+        open_command(&fixture("ohlc.csv"))
+    ))?;
     let chart = state.focus_path().view.ok_or("chart view")?;
 
     let output = state.execute(&format!("view-focus {}", plot.get()))?;
@@ -148,7 +151,7 @@ fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
 
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
     let one = state.focus_path().view.ok_or("view one")?;
-    state.execute("view-open type=chart split=bottom")?;
+    state.execute("view-open split=bottom")?;
     let two = state.focus_path().view.ok_or("view two")?;
     let focus = state.focus_snapshot();
 
@@ -169,7 +172,7 @@ fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
     assert_eq!(first.ratio, Some(0.5));
     let second = &report.views[1];
     assert_eq!(second.id, two);
-    assert_eq!(second.kind, ViewKind::Chart);
+    assert_eq!(second.kind, ViewKind::Empty);
     assert!(second.focused);
     assert_eq!(second.dataset, None);
     assert_eq!(second.series, 0);
@@ -180,7 +183,7 @@ fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
         "id={one} type=plot focused=false dataset=1:simple series=1 position=1 ratio=0.5"
     )));
     assert!(output.message.contains(&format!(
-        "id={two} type=chart focused=true dataset=<none> series=0 position=2 ratio=0.5"
+        "id={two} type=empty focused=true dataset=<none> series=0 position=2 ratio=0.5"
     )));
     for line in [
         "view-list view=1",
@@ -341,18 +344,27 @@ fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
     assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
     assert_eq!(state.view_series_for(plot).len(), 1);
 
-    state.execute("view-open type=chart")?;
-    let chart = state.focus_path().view.ok_or("chart view")?;
-    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Chart));
+    // An empty target accepts either mapping and sets the resulting kind.
+    state.execute("view-open")?;
+    let empty = state.focus_path().view.ok_or("empty view")?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
+    state.execute(&format!(
+        "{} x=x y=y place=replace",
+        open_command(&fixture("simple.csv"))
+    ))?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Plot));
     let error = state
         .execute(&format!(
-            "{} x=x y=y place=replace",
-            open_command(&fixture("simple.csv"))
+            "{} ohlc=open,high,low,close place=replace",
+            open_command(&fixture("ohlc.csv"))
         ))
-        .expect_err("chart view rejects plot mapping");
-    assert!(error.to_string().contains("chart view"), "{error}");
-    assert!(state.view_series_for(chart).is_empty());
+        .expect_err("plot view rejects OHLC mapping");
+    assert!(error.to_string().contains("plot view"), "{error}");
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Plot));
 
+    state.execute("view-open")?;
+    let chart = state.focus_path().view.ok_or("empty chart view")?;
+    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Empty));
     state.execute(&format!(
         "{} ohlc=open,high,low,close place=replace",
         open_command(&fixture("ohlc.csv"))
@@ -360,6 +372,58 @@ fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
     assert_eq!(state.view_kind_for(chart), Some(ViewKind::Chart));
     assert!(state.view_is_ohlc(chart));
     assert_eq!(state.focus_path().view, Some(chart));
+    let error = state
+        .execute(&format!(
+            "{} x=x y=y place=replace",
+            open_command(&fixture("simple.csv"))
+        ))
+        .expect_err("chart view rejects plot mapping");
+    assert!(error.to_string().contains("chart view"), "{error}");
+    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Chart));
     assert_eq!(state.datasets().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn series_add_sets_empty_view_kind_and_series_remove_restores_empty() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    state.execute("view-open")?;
+    let empty = state.focus_path().view.ok_or("empty view")?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
+
+    state.execute(&format!(
+        "series-add view={} dataset=1 x=x y=y",
+        empty.get()
+    ))?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Plot));
+    assert!(state.view_panes(empty).is_empty());
+    assert_eq!(state.focus_state().active_pane_for(empty), None);
+    state.execute(&format!("series-remove view={} series=1", empty.get()))?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
+    assert!(state.view_series_for(empty).is_empty());
+    assert!(state.view_panes(empty).is_empty());
+    assert_eq!(state.focus_state().active_pane_for(empty), None);
+
+    state.execute(&format!(
+        "{} ohlc=open,high,low,close place=new",
+        open_command(&fixture("ohlc.csv"))
+    ))?;
+    state.execute(&format!(
+        "series-add view={} dataset=2 ohlc=open,high,low,close",
+        empty.get()
+    ))?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Chart));
+    assert!(state.view_is_ohlc(empty));
+    assert_eq!(state.view_panes(empty), [PRIMARY_PANE]);
+    assert_eq!(
+        state.focus_state().active_pane_for(empty),
+        Some(PRIMARY_PANE)
+    );
+    state.execute(&format!("series-remove view={} series=1", empty.get()))?;
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
+    assert!(state.view_panes(empty).is_empty());
+    assert!(!state.view_is_ohlc(empty));
+    assert_eq!(state.focus_state().active_pane_for(empty), None);
     Ok(())
 }

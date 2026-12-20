@@ -229,7 +229,8 @@ impl CoreState {
 
     /// Restores validated structural focus with deterministic fallback.
     ///
-    /// Restored views start with empty content.
+    /// Restored views start with empty content, so every restored view is
+    /// normalized to [`ViewKind::Empty`].
     pub fn restore_focus_snapshot(&mut self, snapshot: FocusSnapshot) {
         self.focus = FocusState::from_snapshot(snapshot);
         self.views = self

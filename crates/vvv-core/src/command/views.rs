@@ -8,7 +8,7 @@ use crate::focus::{PaneId, ViewId};
 use crate::state::SplitSide;
 use crate::{
     CoreState, LayoutRect, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation, SyncScope,
-    VIEW_SEPARATOR_CSS, ViewKind,
+    VIEW_SEPARATOR_CSS,
 };
 
 use super::options::{
@@ -20,21 +20,13 @@ use super::syntax::{
 };
 
 impl CoreState {
-    /// Creates an empty focused view of the requested type.
+    /// Creates an empty universal focused view.
     pub(super) fn command_view_open(
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
         ensure_max_positional(command, 0)?;
-        ensure_options(command, &["type", "split"])?;
-        let kind = match command.options.get("type") {
-            None => ViewKind::Plot,
-            Some(value) => ViewKind::from_token(value).ok_or_else(|| {
-                CommandError::execution(format!(
-                    "view-open: unknown type `{value}`; expected plot or chart"
-                ))
-            })?,
-        };
+        ensure_options(command, &["split"])?;
         let side = match command.options.get("split") {
             None => self.layout,
             Some(value) => SplitSide::from_token(value).ok_or_else(|| {
@@ -43,11 +35,8 @@ impl CoreState {
                 ))
             })?,
         };
-        let view = self.create_placed_view(kind, side);
-        Ok(CommandOutput::new(format!(
-            "created {} view {view}",
-            kind.as_str()
-        )))
+        let view = self.create_placed_view(crate::ViewKind::Empty, side);
+        Ok(CommandOutput::new(format!("created empty view {view}")))
     }
 
     /// Activates a view by positional id and optionally selects its chart pane.

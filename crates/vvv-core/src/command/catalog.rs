@@ -547,18 +547,11 @@ const AXES_SELECTOR: SelectorSpec = SelectorSpec {
     summary: "Comma-separated axes",
 };
 
-const VIEW_OPEN_OPTIONS: &[OptionSpec] = &[
-    OptionSpec {
-        key: "type",
-        value: "<plot|chart>",
-        summary: "View type (default plot)",
-    },
-    OptionSpec {
-        key: "split",
-        value: "<left|right|top|bottom>",
-        summary: "Placement side relative to the focused view (default layout side)",
-    },
-];
+const VIEW_OPEN_OPTIONS: &[OptionSpec] = &[OptionSpec {
+    key: "split",
+    value: "<left|right|top|bottom>",
+    summary: "Placement side relative to the focused view (default layout side)",
+}];
 
 const VIEW_FOCUS_SELECTORS: &[SelectorSpec] = &[PANE_SELECTOR];
 
@@ -965,19 +958,15 @@ pub const CATALOG: [CommandSpec; 29] = [
     CommandSpec {
         name: "view-open",
         aliases: &[],
-        syntax: "view-open [type=<plot|chart>] [split=<left|right|top|bottom>]",
-        summary: "Create an empty focused view without touching files or datasets.",
+        syntax: "view-open [split=<left|right|top|bottom>]",
+        summary: "Create an empty universal focused view without touching files or datasets.",
         category: Category::ViewsLayout,
         positionals: &[],
         options: VIEW_OPEN_OPTIONS,
         selectors: &[],
         target: TargetClass::Targeted,
         availability: Availability::Always,
-        examples: &[
-            "view-open",
-            "view-open type=chart",
-            "view-open type=plot split=bottom",
-        ],
+        examples: &["view-open", "view-open split=bottom"],
     },
     CommandSpec {
         name: "view-focus",

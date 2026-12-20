@@ -84,7 +84,7 @@ impl CoreState {
         let dataset_ref = dataset_ref
             .ok_or_else(|| CommandError::execution("series-add: missing dataset=<id|name>"))?;
         let view = self.target_view(command)?;
-        let view_kind = self
+        let current_kind = self
             .view_kind_for(view)
             .ok_or_else(|| CommandError::execution(format!("series-add: unknown view `{view}`")))?;
         let recipe = profile_from_options("series-add", &mapping_opts)?;
@@ -94,10 +94,10 @@ impl CoreState {
             ));
         }
         let mapping_is_ohlc = !recipe.mapping.ohlc.is_empty();
-        match (view_kind, mapping_is_ohlc) {
+        match (current_kind, mapping_is_ohlc) {
             (ViewKind::Plot, true) => {
                 return Err(CommandError::execution(format!(
-                    "series-add: cannot mix OHLC bars into a plot view {view}; use y= mapping or view-open type=chart"
+                    "series-add: cannot mix OHLC bars into a plot view {view}; use y= mapping or add the series to an empty view"
                 )));
             }
             (ViewKind::Chart, false) => {
@@ -107,6 +107,11 @@ impl CoreState {
             }
             _ => {}
         }
+        let view_kind = match current_kind {
+            ViewKind::Empty if mapping_is_ohlc => ViewKind::Chart,
+            ViewKind::Empty => ViewKind::Plot,
+            kind => kind,
+        };
         let (dataset_id, dataset_name, parsed) = {
             let entry = resolve_session_dataset(&self.datasets, dataset_ref)?;
             let parsed = crate::csv::apply_mapping_to_table(
@@ -229,10 +234,10 @@ impl CoreState {
         if touch_viewport && let Some(range) = bounds {
             content.view = ViewState::auto_from_viewport(fitted(range));
         }
-        let has_bars = content.data.has_bars();
+        let _ = self.set_view_kind(view, view_kind);
         let _ = self
             .focus
-            .set_view_active_pane(view, has_bars.then_some(PRIMARY_PANE));
+            .set_view_active_pane(view, (view_kind == ViewKind::Chart).then_some(PRIMARY_PANE));
         self.data_generation = self.data_generation.wrapping_add(1);
         self.touch_presentation();
         if touch_viewport {
@@ -347,7 +352,15 @@ impl CoreState {
             }
         }
         let has_bars = content.data.has_bars();
-        if !has_bars {
+        let is_empty = content.series.is_empty();
+        if is_empty {
+            content.pane_views.clear();
+            content.pane_area_height_css = None;
+            content.primary_pane_height_css = None;
+        }
+        if is_empty {
+            let _ = self.set_view_kind(view, ViewKind::Empty);
+        } else if !has_bars {
             let _ = self.focus.set_view_active_pane(view, None);
         }
         self.data_generation = self.data_generation.wrapping_add(1);

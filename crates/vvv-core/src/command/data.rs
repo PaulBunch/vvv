@@ -334,20 +334,21 @@ impl CoreState {
                     None
                 };
                 let existing_kind = replace_target.and_then(|id| self.view_kind_for(id));
-                if let Some(kind) = existing_kind
+                if let Some(kind @ (ViewKind::Plot | ViewKind::Chart)) = existing_kind
                     && kind != mapping_kind
                 {
-                    let message = match kind {
-                        ViewKind::Plot => {
-                            "open: target view is a plot view; use y= mapping instead of ohlc="
-                        }
-                        ViewKind::Chart => {
-                            "open: target view is a chart view; use ohlc= mapping instead of y="
-                        }
+                    let message = if kind == ViewKind::Plot {
+                        "open: target view is a plot view; use y= mapping instead of ohlc="
+                    } else {
+                        "open: target view is a chart view; use ohlc= mapping instead of y="
                     };
                     return Err(CommandError::execution(message));
                 }
-                let view_kind = existing_kind.unwrap_or(mapping_kind);
+                let view_kind = match existing_kind {
+                    Some(ViewKind::Plot) => ViewKind::Plot,
+                    Some(ViewKind::Chart) => ViewKind::Chart,
+                    Some(ViewKind::Empty) | None => mapping_kind,
+                };
                 let chart_style = replace_target
                     .and_then(|view| self.content(view))
                     .map_or_else(crate::ChartStyle::default, |content| content.chart_style);
@@ -411,6 +412,7 @@ impl CoreState {
                     annotations: Vec::new(),
                 };
                 self.views.insert(view, content);
+                let _ = self.set_view_kind(view, view_kind);
                 let _ = self.focus.set_view_active_pane(
                     view,
                     (view_kind == ViewKind::Chart).then_some(PRIMARY_PANE),

@@ -208,7 +208,7 @@ pub struct ViewFocusSnapshot {
     /// Remembered active chart pane of the view.
     #[serde(default)]
     pub active_pane: Option<PaneId>,
-    /// View type (`plot` or `chart`).
+    /// View type (`empty`, `plot` or `chart`); restored views start empty.
     #[serde(default)]
     pub kind: ViewKind,
 }
@@ -339,7 +339,7 @@ impl FocusState {
     ///
     /// Ids are monotonically assigned and never reused within the session.
     pub fn create_view(&mut self) -> ViewId {
-        self.create_view_with_kind(ViewKind::Plot, SplitSide::Right)
+        self.create_view_with_kind(ViewKind::Empty, SplitSide::Right)
     }
 
     /// Ensures a focused view exists, creating the root view when empty.
@@ -421,6 +421,33 @@ impl FocusState {
     pub fn move_view(&mut self, id: ViewId, to_index: usize) -> Result<(), FocusError> {
         self.layout.move_to_index(id, to_index)?;
         self.reorder_views();
+        Ok(())
+    }
+
+    /// Sets a view's kind and keeps its remembered active pane consistent.
+    ///
+    /// A chart view needs the primary pane; plot and empty views have none.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn set_view_kind(&mut self, id: ViewId, kind: ViewKind) -> Result<(), FocusError> {
+        let focused = self.path.view == Some(id);
+        let Some(view) = self.views.iter_mut().find(|view| view.id == id) else {
+            return Err(FocusError::UnknownView(id));
+        };
+        view.kind = kind;
+        if kind == ViewKind::Chart {
+            if view.active_pane.is_none() {
+                view.active_pane = Some(PRIMARY_PANE);
+            }
+        } else {
+            view.active_pane = None;
+        }
+        let pane = view.active_pane;
+        if focused {
+            self.path.pane = pane;
+        }
         Ok(())
     }
 
@@ -509,10 +536,11 @@ impl FocusState {
             if record.id.get() == 0 || views.iter().any(|view| view.id == record.id) {
                 continue;
             }
+            // Restored views have no series yet, so their kind is Empty.
             views.push(ViewFocus {
                 id: record.id,
                 active_pane: normalize_pane(record.active_pane),
-                kind: record.kind,
+                kind: ViewKind::Empty,
             });
         }
         let ids: Vec<ViewId> = views.iter().map(|view| view.id).collect();
@@ -687,9 +715,9 @@ impl CoreState {
         self.focus.resolve_view(selector)
     }
 
-    /// Creates a plot view, assigns its stable id and focuses it.
+    /// Creates an empty view, assigns its stable id and focuses it.
     pub fn create_view(&mut self) -> ViewId {
-        self.create_placed_view(ViewKind::Plot, SplitSide::Right)
+        self.create_placed_view(ViewKind::Empty, SplitSide::Right)
     }
 
     /// Activates a view as user interaction or an activation command would.
@@ -699,6 +727,15 @@ impl CoreState {
     /// [`FocusError::UnknownView`] when `id` does not exist.
     pub fn activate_view(&mut self, id: ViewId) -> Result<(), FocusError> {
         self.focus.activate_view(id)
+    }
+
+    /// Sets a view's kind and keeps its remembered active pane consistent.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusError::UnknownView`] when `id` does not exist.
+    pub fn set_view_kind(&mut self, id: ViewId, kind: ViewKind) -> Result<(), FocusError> {
+        self.focus.set_view_kind(id, kind)
     }
 
     /// Sets a view's remembered active chart pane.
