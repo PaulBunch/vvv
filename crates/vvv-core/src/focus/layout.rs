@@ -5,7 +5,7 @@
 
 use super::{FocusError, FocusSnapshot, FocusState, PRIMARY_PANE, ViewFocus, ViewId};
 use crate::CoreState;
-use crate::layout::{LayoutError, LayoutTree, ViewKind};
+use crate::layout::{BranchId, LayoutAnchor, LayoutError, LayoutTree, ViewKind};
 use crate::state::SplitSide;
 
 impl FocusState {
@@ -52,18 +52,19 @@ impl FocusState {
         &mut self,
         id: ViewId,
         side: SplitSide,
-        relative_to: Option<ViewId>,
+        relative_to: Option<LayoutAnchor>,
     ) -> Result<(), FocusError> {
         let anchor = match relative_to {
-            Some(anchor) => Some(anchor),
-            None => self
-                .path
-                .view
-                .filter(|&view| view != id && self.contains_view(view))
-                .or_else(|| self.neighbour_of(id)),
+            Some(anchor) => anchor,
+            None => LayoutAnchor::View(
+                self.path
+                    .view
+                    .filter(|&view| view != id && self.contains_view(view))
+                    .or_else(|| self.neighbour_of(id))
+                    .ok_or(LayoutError::NoAnchor)?,
+            ),
         };
-        let anchor = anchor.ok_or(LayoutError::NoAnchor)?;
-        self.layout.move_relative(id, anchor, side)?;
+        self.layout.move_relative_anchor(id, anchor, side)?;
         self.reorder_views();
         Ok(())
     }
@@ -184,12 +185,12 @@ impl CoreState {
         Ok(())
     }
 
-    /// Moves a view next to another view (or the focused/nearest anchor).
+    /// Moves a view next to a view, branch or root anchor (default focused or nearest view).
     pub(crate) fn move_view_relative(
         &mut self,
         id: ViewId,
         side: SplitSide,
-        relative_to: Option<ViewId>,
+        relative_to: Option<LayoutAnchor>,
     ) -> Result<(), FocusError> {
         self.focus.move_view_relative(id, side, relative_to)?;
         self.layout_revision = self.layout_revision.wrapping_add(1);
@@ -225,6 +226,12 @@ impl CoreState {
     #[must_use]
     pub fn view_ratio_for(&self, id: ViewId) -> Option<f32> {
         self.focus.view_ratio(id)
+    }
+
+    /// Immediate parent split branch id of a view, if any.
+    #[must_use]
+    pub fn view_branch_for(&self, view: ViewId) -> Option<BranchId> {
+        self.focus.layout_tree().parent_branch(view)
     }
 
     /// Restores validated structural focus with deterministic fallback.

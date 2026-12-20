@@ -66,7 +66,7 @@ Entered exclusively by pressing `:`.
 - The Level-2 card stays closed when the prompt opens; it appears only after `Tab` / `Shift+Tab` cycling or an exact typed command/alias (see §5).
 - Ghost text shows the untyped suffix of the best canonical-name candidate; it is display-only until accepted with `Right` (see §4.3).
 - The right-side focus coordinates stay visible at the right edge in the same compact token form while the command line uses the remaining width; the bottom panel height is stable.
-- While the command line is active, every view shows a small `v:<id>` ID badge in its top-right corner; a chart view with multiple panes shows one `v:<id> p:<pane>` badge per pane. Badges are display-only, do not intercept pointer input, and disappear when the command line closes.
+- While the command line is active, every view shows a small ID badge in its top-right corner with its immediate parent layout branch: `b:<id> v:<id>` (never the full ancestor chain); a multi-pane chart view shows one `b:<id> v:<id> p:<pane>` badge per pane. A single root leaf has no branch prefix (`v:<id>` or `v:<id> p:<pane>`). Badges are display-only, do not intercept pointer input, and disappear when the command line closes.
 
 ### 3.3 Exit from active mode
 

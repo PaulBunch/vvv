@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::layout::{BranchId, LayoutTree};
 use crate::profile::ParsingProfile;
 use crate::{
     AxisKind, DatasetId, DatasetSummary, Presentation, SeriesId, SyncGroup, ViewId, ViewKind,
@@ -312,6 +313,8 @@ pub struct ViewListEntry {
     pub kind: ViewKind,
     /// Whether this view is the focused view.
     pub focused: bool,
+    /// Immediate parent split branch id; `None` for a root leaf.
+    pub branch: Option<BranchId>,
     /// Dataset feeding the view's series or table preview, if any.
     pub dataset: Option<DatasetId>,
     /// Display name of the source dataset, if any.
@@ -329,6 +332,10 @@ pub struct ViewListEntry {
 pub struct ViewListReport {
     /// Views in layout order.
     pub views: Vec<ViewListEntry>,
+    /// Root split branch id; `None` for empty or single-leaf layouts.
+    pub root_branch: Option<BranchId>,
+    /// Full layout tree with branch ids; `None` when there are no views.
+    pub layout: Option<LayoutTree>,
 }
 
 /// Optional structured payload accompanying a command message.

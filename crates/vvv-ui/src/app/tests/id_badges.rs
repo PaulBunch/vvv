@@ -66,7 +66,7 @@ fn badge_texts(output: &egui::FullOutput) -> Vec<(egui::Pos2, String, egui::Colo
         walk_shape(&clipped.shape, &mut |shape| {
             if let egui::Shape::Text(text) = shape {
                 let label = text.galley.text();
-                if label.starts_with("v:") {
+                if label.starts_with("v:") || label.starts_with("b:") {
                     let color = text
                         .galley
                         .job
@@ -204,6 +204,80 @@ fn chart_panel_paints_id_badges_only_while_prompt_is_active() {
         .expect("badge text missing");
     assert_eq!(*color, text_color);
     assert!(pos.x > view_rect.center().x && pos.y < view_rect.center().y);
+}
+
+#[test]
+fn id_badges_prefix_branch_for_split_views() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let one = app.core.focus_path().view.expect("view one");
+    app.run_line("view-open split=bottom");
+    let two = app.core.focus_path().view.expect("view two");
+
+    let rects = view_rects(&app.core, screen_rect());
+    let badges = id_badges(&app.core, &rects, &app.surfaces, true);
+    assert_eq!(badges.len(), 2, "{badges:?}");
+    assert_eq!(badges[0].text, format!("b:1 v:{}", one.get()));
+    assert_eq!(badges[1].text, format!("b:1 v:{}", two.get()));
+}
+
+#[test]
+fn id_badges_use_nested_branch_id_for_nested_split() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let one = app.core.focus_path().view.expect("view one");
+    app.run_line("view-open split=right");
+    let two = app.core.focus_path().view.expect("view two");
+    app.run_line("view-open split=bottom");
+    let three = app.core.focus_path().view.expect("view three");
+
+    let rects = view_rects(&app.core, screen_rect());
+    let badges = id_badges(&app.core, &rects, &app.surfaces, true);
+    assert_eq!(badges.len(), 3, "{badges:?}");
+    assert_eq!(badges[0].text, format!("b:1 v:{}", one.get()));
+    assert_eq!(badges[1].text, format!("b:2 v:{}", two.get()));
+    assert_eq!(badges[2].text, format!("b:2 v:{}", three.get()));
+}
+
+#[test]
+fn id_badges_prefix_branch_for_multi_pane_chart_view() {
+    let mut app = test_app();
+    let path = format!(
+        "{}/../vvv-core/tests/fixtures/ohlc.csv",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    app.run_line(&format!(
+        "open {} ohlc=open,high,low,close volume=volume",
+        quote(&path)
+    ));
+    app.run_line("series-style volume=pane");
+    let chart = app.core.focus_path().view.expect("chart view");
+    app.run_line("view-open split=bottom");
+    let empty = app.core.focus_path().view.expect("empty view");
+
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let mut output = ctx.run_ui(raw_input(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+
+    let rects = view_rects(&app.core, screen_rect());
+    let badges = id_badges(&app.core, &rects, &app.surfaces, true);
+    assert_eq!(badges.len(), 3, "{badges:?}");
+    assert_eq!(badges[0].text, format!("b:1 v:{} p:1", chart.get()));
+    assert_eq!(badges[1].text, format!("b:1 v:{} p:2", chart.get()));
+    assert_eq!(badges[2].text, format!("b:1 v:{}", empty.get()));
+
+    app.prompt.activate();
+    let mut active = ctx.run_ui(raw_input(), |ui| app.chart_panel(ui));
+    active.textures_delta.clear();
+    let texts = badge_texts(&active);
+    for badge in &badges {
+        assert!(
+            texts.iter().any(|(_, label, _)| label == &badge.text),
+            "painted badge `{}` missing",
+            badge.text
+        );
+    }
 }
 
 #[test]

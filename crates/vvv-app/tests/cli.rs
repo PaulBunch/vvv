@@ -251,11 +251,11 @@ fn table_view_lifecycle_and_targeted_command_through_cli() -> Result<(), Box<dyn
         "{stdout}"
     );
     assert!(
-        stdout.contains("id=2 type=table focused=false dataset=1:series series=0"),
+        stdout.contains("id=2 type=table focused=false branch=b1 dataset=1:series series=0"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("id=1 type=plot focused=true dataset=1:series series=1"),
+        stdout.contains("id=1 type=plot focused=true branch=b1 dataset=1:series series=1"),
         "{stdout}"
     );
     assert!(stdout.contains("closed view 2"), "{stdout}");
@@ -604,7 +604,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     let stdout = String::from_utf8(output.stdout)?;
     assert!(stdout.contains("created empty view 2"), "{stdout}");
     assert!(stdout.contains("layout: view 1 ratio 0.4"), "{stdout}");
-    assert!(stdout.contains("layout: vertical ratio=0.4"), "{stdout}");
+    assert!(stdout.contains("b:1 vertical ratio=0.4"), "{stdout}");
     assert!(
         stdout.contains("├── v:1 plot dataset=1:series series=1"),
         "{stdout}"
@@ -615,13 +615,14 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     );
     assert!(
         stdout.contains(
-            "id=1 type=plot focused=false dataset=1:series series=1 position=1 ratio=0.4"
+            "id=1 type=plot focused=false branch=b1 dataset=1:series series=1 position=1 ratio=0.4"
         ),
         "{stdout}"
     );
     assert!(
-        stdout
-            .contains("id=2 type=empty focused=true dataset=<none> series=0 position=2 ratio=0.6"),
+        stdout.contains(
+            "id=2 type=empty focused=true branch=b1 dataset=<none> series=0 position=2 ratio=0.6"
+        ),
         "{stdout}"
     );
     assert!(stdout.contains("focus: view:2"), "{stdout}");

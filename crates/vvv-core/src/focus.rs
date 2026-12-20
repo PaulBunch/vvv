@@ -545,14 +545,18 @@ impl FocusState {
         }
         let ids: Vec<ViewId> = views.iter().map(|view| view.id).collect();
         let layout = match snapshot.layout {
-            Some(tree)
+            Some(mut tree) => {
+                tree.normalize_branches();
                 if tree.is_valid()
                     && tree.leaves().len() == ids.len()
-                    && tree.leaves().iter().all(|id| ids.contains(id)) =>
-            {
-                tree
+                    && tree.leaves().iter().all(|id| ids.contains(id))
+                {
+                    tree
+                } else {
+                    LayoutTree::from_linear(&ids, Orientation::Horizontal)
+                }
             }
-            _ => LayoutTree::from_linear(&ids, Orientation::Horizontal),
+            None => LayoutTree::from_linear(&ids, Orientation::Horizontal),
         };
         let order = layout.leaves();
         let mut ordered = Vec::with_capacity(views.len());

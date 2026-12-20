@@ -13,6 +13,22 @@ fn id(raw: u32) -> Result<ViewId, Box<dyn std::error::Error>> {
     ViewId::new(raw).ok_or_else(|| "invalid view id".into())
 }
 
+fn branch(raw: u32) -> Result<BranchId, Box<dyn std::error::Error>> {
+    BranchId::new(raw).ok_or_else(|| "invalid branch id".into())
+}
+
+fn three_view_tree(
+    one: ViewId,
+    two: ViewId,
+    three: ViewId,
+) -> Result<LayoutTree, Box<dyn std::error::Error>> {
+    let mut tree = LayoutTree::new();
+    tree.place_new(one, None, SplitSide::Right)?;
+    tree.place_new(two, Some(one), SplitSide::Right)?;
+    tree.place_new(three, Some(two), SplitSide::Bottom)?;
+    Ok(tree)
+}
+
 fn rect(x: f32, y: f32, width: f32, height: f32) -> LayoutRect {
     LayoutRect {
         x,
@@ -289,23 +305,339 @@ fn linear_fallback_and_validation_are_deterministic() -> TestResult {
     let total: f32 = leaves.iter().map(|leaf| leaf.rect.width).sum();
     assert!((total - 300.0).abs() < 0.01);
 
+    let b1 = branch(1)?;
+    assert_eq!(tree.root_branch(), Some(b1));
+    assert_eq!(tree.parent_branch(one), Some(b1));
+    let b2 = branch(2)?;
+    assert_eq!(tree.parent_branch(two), Some(b2));
+    assert_eq!(tree.parent_branch(three), Some(b2));
+    assert_eq!(tree.next_branch_id, 3);
+
     let duplicate = LayoutTree {
         root: Some(LayoutNode::Split {
+            branch: b1,
             orientation: Orientation::Horizontal,
             ratio: 0.5,
             first: Box::new(LayoutNode::Leaf { view: one }),
             second: Box::new(LayoutNode::Leaf { view: one }),
         }),
+        next_branch_id: 2,
     };
     assert!(!duplicate.is_valid());
     let bad_ratio = LayoutTree {
         root: Some(LayoutNode::Split {
+            branch: b1,
             orientation: Orientation::Horizontal,
             ratio: 1.0,
             first: Box::new(LayoutNode::Leaf { view: one }),
             second: Box::new(LayoutNode::Leaf { view: two }),
         }),
+        next_branch_id: 2,
     };
     assert!(!bad_ratio.is_valid());
+    let zero_branch = LayoutTree {
+        root: Some(LayoutNode::Split {
+            branch: BranchId::default(),
+            orientation: Orientation::Horizontal,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Leaf { view: one }),
+            second: Box::new(LayoutNode::Leaf { view: two }),
+        }),
+        next_branch_id: 1,
+    };
+    assert!(!zero_branch.is_valid());
+    let duplicate_branch = LayoutTree {
+        root: Some(LayoutNode::Split {
+            branch: b1,
+            orientation: Orientation::Horizontal,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Split {
+                branch: b1,
+                orientation: Orientation::Horizontal,
+                ratio: 0.5,
+                first: Box::new(LayoutNode::Leaf { view: one }),
+                second: Box::new(LayoutNode::Leaf { view: two }),
+            }),
+            second: Box::new(LayoutNode::Leaf { view: three }),
+        }),
+        next_branch_id: 2,
+    };
+    assert!(!duplicate_branch.is_valid());
+    Ok(())
+}
+
+#[test]
+fn branch_ids_are_monotonic_preserved_and_never_reused() -> TestResult {
+    let (one, two, three, four, five) = (id(1)?, id(2)?, id(3)?, id(4)?, id(5)?);
+    let (b1, b2, b3, b4) = (branch(1)?, branch(2)?, branch(3)?, branch(4)?);
+    let mut tree = LayoutTree::new();
+    tree.place_new(one, None, SplitSide::Right)?;
+    assert_eq!(tree.root_branch(), None);
+    tree.place_new(two, Some(one), SplitSide::Right)?;
+    assert_eq!(tree.root_branch(), Some(b1));
+    assert_eq!(tree.parent_branch(one), Some(b1));
+    assert_eq!(tree.parent_branch(two), Some(b1));
+
+    tree.place_new(three, Some(one), SplitSide::Left)?;
+    assert_eq!(tree.root_branch(), Some(b1), "root branch id preserved");
+    assert_eq!(tree.parent_branch(three), Some(b2));
+    assert_eq!(tree.parent_branch(one), Some(b2));
+    assert_eq!(tree.parent_branch(two), Some(b1));
+    assert_eq!(tree.leaves(), [three, one, two]);
+
+    tree.remove(three)?;
+    assert!(!tree.contains_branch(b2), "collapsed branch discarded");
+    assert_eq!(tree.parent_branch(one), Some(b1));
+
+    tree.place_new(four, Some(one), SplitSide::Bottom)?;
+    assert_eq!(tree.parent_branch(four), Some(b3), "next split id used");
+    assert!(!tree.contains_branch(b2), "collapsed id never reused");
+    assert_eq!(tree.root_branch(), Some(b1));
+
+    tree.remove(two)?;
+    assert_eq!(tree.leaves(), [one, four]);
+    assert_eq!(tree.root_branch(), Some(b3), "promoted branch becomes root");
+    assert!(!tree.contains_branch(b1));
+
+    tree.remove(four)?;
+    assert_eq!(tree.leaves(), [one]);
+    assert_eq!(tree.root_branch(), None);
+    tree.place_new(five, Some(one), SplitSide::Right)?;
+    assert_eq!(tree.root_branch(), Some(b4));
+    Ok(())
+}
+
+#[test]
+fn move_relative_to_branch_outside_view_preserves_branch_and_ratio() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let (b1, b2, b3) = (branch(1)?, branch(2)?, branch(3)?);
+    let mut tree = three_view_tree(one, two, three)?;
+    // root b1 H(one, b2 V(two, three))
+    tree.set_ratio_for_view(two, 0.3)?;
+    tree.move_relative_anchor(one, LayoutAnchor::Branch(b2), SplitSide::Right)?;
+    assert_eq!(tree.leaves(), [two, three, one]);
+    assert_eq!(tree.root_branch(), Some(b3));
+    assert!(!tree.contains_branch(b1));
+    assert!(tree.contains_branch(b2));
+    assert_eq!(tree.parent_branch(two), Some(b2));
+    assert_eq!(tree.parent_branch(three), Some(b2));
+    assert_eq!(tree.parent_branch(one), Some(b3));
+    assert_eq!(tree.ratio_for_view(two), Some(0.3));
+    assert_eq!(tree.ratio_for_view(one), Some(0.5));
+    Ok(())
+}
+
+#[test]
+fn move_relative_to_parent_branch_wraps_surviving_sibling() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let (b1, b2, b3) = (branch(1)?, branch(2)?, branch(3)?);
+    let mut tree = three_view_tree(one, two, three)?;
+    tree.move_relative_anchor(two, LayoutAnchor::Branch(b2), SplitSide::Right)?;
+    assert_eq!(tree.leaves(), [one, three, two]);
+    assert_eq!(tree.root_branch(), Some(b1));
+    assert!(!tree.contains_branch(b2));
+    assert_eq!(tree.parent_branch(one), Some(b1));
+    assert_eq!(tree.parent_branch(three), Some(b3));
+    assert_eq!(tree.parent_branch(two), Some(b3));
+    Ok(())
+}
+
+#[test]
+fn move_relative_to_parent_branch_preserves_sibling_branch_node() -> TestResult {
+    let (one, two, three, four) = (id(1)?, id(2)?, id(3)?, id(4)?);
+    let (b1, b2, b3, b4) = (branch(1)?, branch(2)?, branch(3)?, branch(4)?);
+    let mut tree = LayoutTree::new();
+    tree.place_new(one, None, SplitSide::Right)?;
+    tree.place_new(two, Some(one), SplitSide::Right)?;
+    tree.place_new(three, Some(two), SplitSide::Right)?;
+    tree.place_new(four, Some(three), SplitSide::Bottom)?;
+    // root b1 H(one, b2 H(two, b3 V(three, four)))
+    tree.move_relative_anchor(two, LayoutAnchor::Branch(b2), SplitSide::Left)?;
+    assert_eq!(tree.leaves(), [one, two, three, four]);
+    assert_eq!(tree.root_branch(), Some(b1));
+    assert!(!tree.contains_branch(b2));
+    assert!(tree.contains_branch(b3));
+    assert_eq!(tree.parent_branch(two), Some(b4));
+    assert_eq!(tree.parent_branch(three), Some(b3));
+    assert_eq!(tree.parent_branch(four), Some(b3));
+    Ok(())
+}
+
+#[test]
+fn move_relative_to_ancestor_branch_preserves_target_branch() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let (b1, b2, b3) = (branch(1)?, branch(2)?, branch(3)?);
+    let mut tree = three_view_tree(one, two, three)?;
+    tree.set_ratio_for_view(one, 0.4)?;
+    tree.move_relative_anchor(two, LayoutAnchor::Branch(b1), SplitSide::Left)?;
+    assert_eq!(tree.leaves(), [two, one, three]);
+    assert_eq!(tree.root_branch(), Some(b3));
+    assert!(tree.contains_branch(b1));
+    assert!(!tree.contains_branch(b2));
+    assert_eq!(tree.parent_branch(two), Some(b3));
+    assert_eq!(tree.parent_branch(one), Some(b1));
+    assert_eq!(tree.parent_branch(three), Some(b1));
+    assert_eq!(tree.ratio_for_view(one), Some(0.4));
+    assert_eq!(tree.ratio_for_view(two), Some(0.5));
+    Ok(())
+}
+
+#[test]
+fn move_relative_to_root_places_nested_leaf_at_top_level() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let (b1, b2, b3) = (branch(1)?, branch(2)?, branch(3)?);
+    let mut tree = three_view_tree(one, two, three)?;
+    tree.move_relative_anchor(two, LayoutAnchor::Root, SplitSide::Left)?;
+    assert_eq!(tree.leaves(), [two, one, three]);
+    assert_eq!(tree.root_branch(), Some(b3));
+    assert_eq!(tree.parent_branch(two), Some(b3));
+    assert_eq!(tree.parent_branch(one), Some(b1));
+    assert_eq!(tree.parent_branch(three), Some(b1));
+    assert!(!tree.contains_branch(b2));
+
+    let mut tree = three_view_tree(one, two, three)?;
+    tree.move_relative_anchor(two, LayoutAnchor::Root, SplitSide::Right)?;
+    assert_eq!(tree.leaves(), [one, three, two]);
+    assert_eq!(tree.root_branch(), Some(b3));
+    Ok(())
+}
+
+#[test]
+fn branch_anchor_errors_are_atomic() -> TestResult {
+    let (one, two, three, nine) = (id(1)?, id(2)?, id(3)?, id(9)?);
+    let (b2, b99) = (branch(2)?, branch(99)?);
+    let mut tree = three_view_tree(one, two, three)?;
+    let snapshot = tree.clone();
+    assert_eq!(
+        tree.move_relative_anchor(one, LayoutAnchor::Branch(b99), SplitSide::Left),
+        Err(LayoutError::UnknownBranch(b99))
+    );
+    assert_eq!(tree, snapshot);
+    assert_eq!(
+        tree.move_relative_anchor(one, LayoutAnchor::View(one), SplitSide::Left),
+        Err(LayoutError::SameView)
+    );
+    assert_eq!(tree, snapshot);
+    assert_eq!(
+        tree.move_relative_anchor(nine, LayoutAnchor::Branch(b2), SplitSide::Left),
+        Err(LayoutError::UnknownView(nine))
+    );
+    assert_eq!(tree, snapshot);
+
+    let mut leaf = LayoutTree::new();
+    leaf.place_new(one, None, SplitSide::Right)?;
+    let leaf_snapshot = leaf.clone();
+    assert_eq!(
+        leaf.move_relative_anchor(one, LayoutAnchor::Root, SplitSide::Left),
+        Err(LayoutError::NoRootBranch)
+    );
+    assert_eq!(leaf, leaf_snapshot);
+
+    let mut empty = LayoutTree::new();
+    assert_eq!(
+        empty.move_relative_anchor(one, LayoutAnchor::Root, SplitSide::Left),
+        Err(LayoutError::NoRootBranch)
+    );
+    assert!(empty.is_empty());
+    Ok(())
+}
+
+#[test]
+fn canonical_anchor_syntax_accepts_only_view_branch_and_root() -> TestResult {
+    let one = id(1)?;
+    let b12 = branch(12)?;
+    assert_eq!(LayoutAnchor::parse("1"), Some(LayoutAnchor::View(one)));
+    assert_eq!(LayoutAnchor::parse("b12"), Some(LayoutAnchor::Branch(b12)));
+    assert_eq!(LayoutAnchor::parse("B12"), Some(LayoutAnchor::Branch(b12)));
+    assert_eq!(LayoutAnchor::parse("root"), Some(LayoutAnchor::Root));
+    assert_eq!(LayoutAnchor::parse("ROOT"), Some(LayoutAnchor::Root));
+    assert_eq!(b12.to_string(), "12");
+    for raw in [
+        "b:1", "v:1", "view:1", "view1", "v1", "branch1", "branch:1", "r", "b0", "b", "0", "",
+    ] {
+        assert_eq!(LayoutAnchor::parse(raw), None, "accepted `{raw}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn branch_ids_round_trip_through_json_and_legacy_trees_normalize() -> TestResult {
+    let (one, two, three) = (id(1)?, id(2)?, id(3)?);
+    let tree = three_view_tree(one, two, three)?;
+    let json = serde_json::to_string(&tree)?;
+    assert!(json.contains("\"branch\":1"), "{json}");
+    let decoded: LayoutTree = serde_json::from_str(&json)?;
+    assert_eq!(decoded, tree);
+    assert_eq!(decoded.root_branch(), Some(branch(1)?));
+    assert_eq!(decoded.parent_branch(two), Some(branch(2)?));
+
+    let mut legacy: LayoutTree = serde_json::from_str(
+        r#"{
+            "root": {
+                "kind": "split",
+                "orientation": "vertical",
+                "ratio": 0.3,
+                "first": {"kind": "leaf", "view": 1},
+                "second": {
+                    "kind": "split",
+                    "orientation": "horizontal",
+                    "ratio": 0.4,
+                    "first": {"kind": "leaf", "view": 2},
+                    "second": {"kind": "leaf", "view": 3}
+                }
+            }
+        }"#,
+    )?;
+    assert_eq!(legacy.root_branch().map(BranchId::get), Some(0));
+    legacy.normalize_branches();
+    assert_eq!(legacy.root_branch(), Some(branch(1)?));
+    assert_eq!(legacy.parent_branch(one), Some(branch(1)?));
+    assert_eq!(legacy.parent_branch(two), Some(branch(2)?));
+    assert_eq!(legacy.parent_branch(three), Some(branch(2)?));
+    assert_eq!(legacy.ratio_for_view(one), Some(0.3));
+    assert_eq!(legacy.ratio_for_view(two), Some(0.4));
+    assert_eq!(legacy.next_branch_id, 3);
+    assert!(legacy.is_valid());
+
+    let mut duplicated: LayoutTree = serde_json::from_str(
+        r#"{
+            "root": {
+                "kind": "split",
+                "branch": 5,
+                "orientation": "horizontal",
+                "ratio": 0.5,
+                "first": {"kind": "leaf", "view": 1},
+                "second": {
+                    "kind": "split",
+                    "branch": 5,
+                    "orientation": "horizontal",
+                    "ratio": 0.5,
+                    "first": {"kind": "leaf", "view": 2},
+                    "second": {"kind": "leaf", "view": 3}
+                }
+            }
+        }"#,
+    )?;
+    assert!(!duplicated.is_valid());
+    duplicated.normalize_branches();
+    assert_eq!(duplicated.root_branch(), Some(branch(1)?));
+    assert_eq!(duplicated.parent_branch(two), Some(branch(2)?));
+    assert_eq!(duplicated.next_branch_id, 3);
+
+    let mut preserved: LayoutTree = serde_json::from_str(
+        r#"{
+            "root": {
+                "kind": "split",
+                "branch": 7,
+                "orientation": "horizontal",
+                "ratio": 0.5,
+                "first": {"kind": "leaf", "view": 1},
+                "second": {"kind": "leaf", "view": 2}
+            }
+        }"#,
+    )?;
+    preserved.normalize_branches();
+    assert_eq!(preserved.root_branch(), Some(branch(7)?));
+    assert_eq!(preserved.next_branch_id, 8);
     Ok(())
 }

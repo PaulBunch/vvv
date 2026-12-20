@@ -621,3 +621,49 @@ fn snapshot_missing_or_invalid_layout_falls_back_to_linear() -> TestResult {
     assert_eq!(restored.focused_view(), Some(ViewId(2)));
     Ok(())
 }
+
+#[test]
+fn snapshot_legacy_layout_without_branch_ids_normalizes_deterministically() -> TestResult {
+    let legacy: FocusSnapshot = serde_json::from_str(
+        r#"{
+            "next_view_id": 4,
+            "views": [
+                {"id": 1, "kind": "plot"},
+                {"id": 2, "kind": "empty"},
+                {"id": 3, "kind": "empty"}
+            ],
+            "active": {"view": 1},
+            "mru": [1],
+            "layout": {
+                "root": {
+                    "kind": "split",
+                    "orientation": "vertical",
+                    "ratio": 0.3,
+                    "first": {"kind": "leaf", "view": 1},
+                    "second": {
+                        "kind": "split",
+                        "orientation": "horizontal",
+                        "ratio": 0.4,
+                        "first": {"kind": "leaf", "view": 2},
+                        "second": {"kind": "leaf", "view": 3}
+                    }
+                }
+            }
+        }"#,
+    )?;
+    let state = FocusState::from_snapshot(legacy);
+    assert_eq!(
+        state.view_ids().collect::<Vec<_>>(),
+        [ViewId(1), ViewId(2), ViewId(3)]
+    );
+    let tree = state.layout_tree();
+    assert_eq!(tree.root_branch().map(|id| id.get()), Some(1));
+    assert_eq!(tree.parent_branch(ViewId(1)).map(|id| id.get()), Some(1));
+    assert_eq!(tree.parent_branch(ViewId(2)).map(|id| id.get()), Some(2));
+    assert_eq!(tree.parent_branch(ViewId(3)).map(|id| id.get()), Some(2));
+    assert_eq!(state.view_ratio(ViewId(1)), Some(0.3));
+    assert_eq!(state.view_ratio(ViewId(2)), Some(0.4));
+    let json = serde_json::to_string(&state.snapshot())?;
+    assert!(json.contains("\"next_branch_id\":3"), "{json}");
+    Ok(())
+}

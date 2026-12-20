@@ -87,6 +87,7 @@ fn view_split_metrics(
             ratio,
             first,
             second,
+            ..
         } => {
             if matches!(first.as_ref(), LayoutNode::Leaf { view: leaf } if *leaf == view) {
                 let metrics = split_metrics(*orientation, area, first, second, separator)?;

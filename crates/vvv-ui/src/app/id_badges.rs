@@ -44,6 +44,10 @@ pub(super) fn id_badges(
     }
     let mut badges = Vec::new();
     for &(view, view_rect) in rects {
+        let prefix = match core.view_branch_for(view) {
+            Some(branch) => format!("b:{branch} v:{}", view.get()),
+            None => format!("v:{}", view.get()),
+        };
         let panes = core.view_panes(view);
         let layouts = surfaces
             .get(&view)
@@ -53,13 +57,13 @@ pub(super) fn id_badges(
             for (index, (pane, layout)) in layouts.into_iter().enumerate() {
                 badges.push(IdBadge {
                     rect: pane_target(view_rect, layout, index == 0),
-                    text: format!("v:{} p:{}", view.get(), pane.get()),
+                    text: format!("{prefix} p:{}", pane.get()),
                 });
             }
         } else {
             badges.push(IdBadge {
                 rect: view_rect,
-                text: format!("v:{}", view.get()),
+                text: prefix,
             });
         }
     }

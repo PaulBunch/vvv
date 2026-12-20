@@ -52,6 +52,9 @@ pub enum LayoutNode {
     },
     /// A split with a first (`left`/`top`) and a second (`right`/`bottom`) child.
     Split {
+        /// Stable branch id of this split node.
+        #[serde(default)]
+        branch: BranchId,
         /// Split orientation.
         orientation: Orientation,
         /// Share of the first child in the split area, in `(0, 1)`.
@@ -121,12 +124,16 @@ pub struct LayoutSeparator {
 pub enum LayoutError {
     /// The view is not a leaf of the tree.
     UnknownView(ViewId),
+    /// The branch id is not present in the tree.
+    UnknownBranch(BranchId),
     /// The view is already present in the tree.
     DuplicateView(ViewId),
     /// Attempt to place a view relative to itself.
     SameView,
     /// No other view is available as a relative placement anchor.
     NoAnchor,
+    /// The layout root is a leaf or empty and has no split branch.
+    NoRootBranch,
     /// The view has no parent split (it is the root leaf).
     NoParent(ViewId),
     /// Ratio is not a finite value strictly between 0 and 1.
@@ -137,9 +144,11 @@ impl std::fmt::Display for LayoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownView(view) => write!(f, "unknown view `{view}`"),
+            Self::UnknownBranch(branch) => write!(f, "unknown branch `b{branch}`"),
             Self::DuplicateView(view) => write!(f, "view `{view}` is already in the layout"),
             Self::SameView => write!(f, "a view cannot be placed relative to itself"),
             Self::NoAnchor => write!(f, "no other view is available for relative placement"),
+            Self::NoRootBranch => write!(f, "the layout root has no split branch"),
             Self::NoParent(view) => write!(f, "view `{view}` has no parent split"),
             Self::InvalidRatio => write!(f, "ratio must be finite and strictly between 0 and 1"),
         }
@@ -149,9 +158,20 @@ impl std::fmt::Display for LayoutError {
 impl std::error::Error for LayoutError {}
 
 /// Rooted layout tree of views.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutTree {
     root: Option<LayoutNode>,
+    #[serde(default)]
+    next_branch_id: u32,
+}
+
+impl Default for LayoutTree {
+    fn default() -> Self {
+        Self {
+            root: None,
+            next_branch_id: 1,
+        }
+    }
 }
 
 impl LayoutTree {
@@ -194,19 +214,24 @@ impl LayoutTree {
     /// Builds an equal-share linear layout in the given orientation.
     #[must_use]
     pub fn from_linear(views: &[ViewId], orientation: Orientation) -> Self {
+        let mut next_branch_id = 1;
+        let root = linear_node(views, orientation, &mut next_branch_id);
         Self {
-            root: linear_node(views, orientation),
+            root,
+            next_branch_id,
         }
     }
 
-    /// Validates that each leaf is unique and every split ratio is in `(0, 1)`.
+    /// Validates that each leaf is unique, branch ids are unique and nonzero,
+    /// and every split ratio is in `(0, 1)`.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let Some(root) = &self.root else {
             return true;
         };
-        let mut seen = Vec::new();
-        validate_node(root, &mut seen)
+        let mut seen_views = Vec::new();
+        let mut seen_branches = Vec::new();
+        validate_node(root, &mut seen_views, &mut seen_branches)
     }
 
     /// Whether the tree is valid and its leaves are exactly `views`.
@@ -231,12 +256,17 @@ impl LayoutTree {
         if self.contains(new_view) {
             return Err(LayoutError::DuplicateView(new_view));
         }
-        let Some(root) = self.root.as_mut() else {
+        if self.root.is_none() {
             self.root = Some(LayoutNode::Leaf { view: new_view });
             return Ok(());
-        };
+        }
         let anchor = anchor.ok_or(LayoutError::NoAnchor)?;
-        split_leaf(root, anchor, new_view, side)
+        if !self.contains(anchor) {
+            return Err(LayoutError::UnknownView(anchor));
+        }
+        let branch = self.alloc_branch();
+        let root = self.root.as_mut().ok_or(LayoutError::NoAnchor)?;
+        split_leaf(root, anchor, new_view, side, branch)
     }
 
     /// Removes a leaf and collapses its parent when only one child remains.
@@ -256,7 +286,7 @@ impl LayoutTree {
         Ok(())
     }
 
-    /// Moves `view` next to `anchor` on `side`.
+    /// Moves `view` next to leaf `anchor` on `side`.
     ///
     /// # Errors
     ///
@@ -267,18 +297,7 @@ impl LayoutTree {
         anchor: ViewId,
         side: SplitSide,
     ) -> Result<(), LayoutError> {
-        if view == anchor {
-            return Err(LayoutError::SameView);
-        }
-        if !self.contains(view) {
-            return Err(LayoutError::UnknownView(view));
-        }
-        if !self.contains(anchor) {
-            return Err(LayoutError::UnknownView(anchor));
-        }
-        self.remove(view)?;
-        let root = self.root.as_mut().ok_or(LayoutError::NoAnchor)?;
-        split_leaf(root, anchor, view, side)
+        self.move_relative_anchor(view, LayoutAnchor::View(anchor), side)
     }
 
     /// Moves `view` to `to_index` in leaf order.
@@ -415,17 +434,24 @@ fn last_leaf(node: &LayoutNode) -> Option<ViewId> {
     }
 }
 
-fn linear_node(views: &[ViewId], orientation: Orientation) -> Option<LayoutNode> {
+fn linear_node(
+    views: &[ViewId],
+    orientation: Orientation,
+    next_branch: &mut u32,
+) -> Option<LayoutNode> {
     match views {
         [] => None,
         [view] => Some(LayoutNode::Leaf { view: *view }),
         _ => {
+            let branch = BranchId::from_raw(*next_branch);
+            *next_branch = (*next_branch).saturating_add(1).max(1);
             let mid = views.len() / 2;
             let (first_views, second_views) = views.split_at(mid);
             let ratio = mid as f32 / views.len() as f32;
-            let first = linear_node(first_views, orientation)?;
-            let second = linear_node(second_views, orientation)?;
+            let first = linear_node(first_views, orientation, next_branch)?;
+            let second = linear_node(second_views, orientation, next_branch)?;
             Some(LayoutNode::Split {
+                branch,
                 orientation,
                 ratio,
                 first: Box::new(first),
@@ -435,7 +461,7 @@ fn linear_node(views: &[ViewId], orientation: Orientation) -> Option<LayoutNode>
     }
 }
 
-fn validate_node(node: &LayoutNode, seen: &mut Vec<ViewId>) -> bool {
+fn validate_node(node: &LayoutNode, seen: &mut Vec<ViewId>, branches: &mut Vec<BranchId>) -> bool {
     match node {
         LayoutNode::Leaf { view } => {
             if seen.contains(view) {
@@ -445,19 +471,29 @@ fn validate_node(node: &LayoutNode, seen: &mut Vec<ViewId>) -> bool {
             true
         }
         LayoutNode::Split {
+            branch,
             ratio,
             first,
             second,
             ..
-        } => valid_ratio(*ratio) && validate_node(first, seen) && validate_node(second, seen),
+        } => {
+            if branch.get() == 0 || branches.contains(branch) {
+                return false;
+            }
+            branches.push(*branch);
+            valid_ratio(*ratio)
+                && validate_node(first, seen, branches)
+                && validate_node(second, seen, branches)
+        }
     }
 }
 
-fn split_leaf(
+pub(super) fn split_leaf(
     node: &mut LayoutNode,
     anchor: ViewId,
     new_view: ViewId,
     side: SplitSide,
+    branch: BranchId,
 ) -> Result<(), LayoutError> {
     match node {
         LayoutNode::Leaf { view } if *view == anchor => {
@@ -468,6 +504,7 @@ fn split_leaf(
                 SplitSide::Right | SplitSide::Bottom => (old, new),
             };
             *node = LayoutNode::Split {
+                branch,
                 orientation: Orientation::for_side(side),
                 ratio: 0.5,
                 first: Box::new(first),
@@ -478,9 +515,9 @@ fn split_leaf(
         LayoutNode::Leaf { .. } => Err(LayoutError::UnknownView(anchor)),
         LayoutNode::Split { first, second, .. } => {
             if node_contains(first, anchor) {
-                split_leaf(first, anchor, new_view, side)
+                split_leaf(first, anchor, new_view, side, branch)
             } else if node_contains(second, anchor) {
-                split_leaf(second, anchor, new_view, side)
+                split_leaf(second, anchor, new_view, side, branch)
             } else {
                 Err(LayoutError::UnknownView(anchor))
             }
@@ -493,6 +530,7 @@ fn remove_node(node: LayoutNode, view: ViewId) -> (Option<LayoutNode>, bool) {
         LayoutNode::Leaf { view: leaf } if leaf == view => (None, true),
         LayoutNode::Leaf { .. } => (Some(node), false),
         LayoutNode::Split {
+            branch,
             orientation,
             ratio,
             first,
@@ -502,6 +540,7 @@ fn remove_node(node: LayoutNode, view: ViewId) -> (Option<LayoutNode>, bool) {
                 return match remove_node(*first, view) {
                     (Some(first), removed) => (
                         Some(LayoutNode::Split {
+                            branch,
                             orientation,
                             ratio,
                             first: Box::new(first),
@@ -516,6 +555,7 @@ fn remove_node(node: LayoutNode, view: ViewId) -> (Option<LayoutNode>, bool) {
                 return match remove_node(*second, view) {
                     (Some(second), removed) => (
                         Some(LayoutNode::Split {
+                            branch,
                             orientation,
                             ratio,
                             first,
@@ -528,6 +568,7 @@ fn remove_node(node: LayoutNode, view: ViewId) -> (Option<LayoutNode>, bool) {
             }
             (
                 Some(LayoutNode::Split {
+                    branch,
                     orientation,
                     ratio,
                     first,
@@ -705,6 +746,7 @@ fn collect_rects(node: &LayoutNode, area: LayoutRect, separator: f32, out: &mut 
             ratio,
             first,
             second,
+            ..
         } => {
             let (first_area, _, second_area) = split_rects(area, *orientation, *ratio, separator);
             collect_rects(first, first_area, separator, out);
@@ -726,6 +768,7 @@ fn collect_separators(
             ratio,
             first,
             second,
+            ..
         } => {
             let (first_area, sep_rect, second_area) =
                 split_rects(area, *orientation, *ratio, separator);
@@ -745,9 +788,11 @@ fn collect_separators(
     }
 }
 
+mod branch;
 mod limits;
 #[cfg(test)]
 mod tests;
 mod view_kind;
 
+pub use branch::{BranchId, LayoutAnchor};
 pub use view_kind::ViewKind;

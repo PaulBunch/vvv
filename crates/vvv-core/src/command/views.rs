@@ -5,6 +5,7 @@
 
 use crate::clamp::adjusted_message;
 use crate::focus::{PaneId, ViewId};
+use crate::layout::{LayoutAnchor, LayoutError};
 use crate::state::SplitSide;
 use crate::{
     CoreState, LayoutNode, LayoutRect, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation,
@@ -136,6 +137,7 @@ impl CoreState {
                     id,
                     kind: self.view_kind_for(id).unwrap_or_default(),
                     focused: focused == Some(id),
+                    branch: self.view_branch_for(id),
                     dataset,
                     dataset_name,
                     series: content.map_or(0, |content| content.series.len()),
@@ -157,9 +159,16 @@ impl CoreState {
                 ViewListFormat::List => render_view_list(&views),
             }
         };
+        let tree = self.layout_tree();
+        let root_branch = tree.root_branch();
+        let layout = (!tree.is_empty()).then(|| tree.clone());
         Ok(CommandOutput {
             message,
-            payload: Some(Payload::ViewList(ViewListReport { views })),
+            payload: Some(Payload::ViewList(ViewListReport {
+                views,
+                root_branch,
+                layout,
+            })),
             effects: Effects::default(),
         })
     }
@@ -207,28 +216,59 @@ impl CoreState {
             let relative = match command.options.get("relative-to") {
                 None => None,
                 Some(raw) => {
-                    let id = ViewId::parse(raw)
-                        .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
-                    if self.view_kind_for(id).is_none() {
-                        return Err(CommandError::execution(format!(
-                            "layout: unknown view `{id}`"
-                        )));
+                    let anchor = LayoutAnchor::parse(raw).ok_or_else(|| {
+                        CommandError::execution(
+                            "layout: relative-to must be a view id, b<id> or root",
+                        )
+                    })?;
+                    match anchor {
+                        LayoutAnchor::View(id) => {
+                            if self.view_kind_for(id).is_none() {
+                                return Err(CommandError::execution(format!(
+                                    "layout: {}",
+                                    LayoutError::UnknownView(id)
+                                )));
+                            }
+                            if id == view {
+                                return Err(CommandError::execution(format!(
+                                    "layout: {}",
+                                    LayoutError::SameView
+                                )));
+                            }
+                        }
+                        LayoutAnchor::Branch(branch) => {
+                            if !self.layout_tree().contains_branch(branch) {
+                                return Err(CommandError::execution(format!(
+                                    "layout: {}",
+                                    LayoutError::UnknownBranch(branch)
+                                )));
+                            }
+                        }
+                        LayoutAnchor::Root => {
+                            if self.layout_tree().root_branch().is_none() {
+                                return Err(CommandError::execution(format!(
+                                    "layout: {}",
+                                    LayoutError::NoRootBranch
+                                )));
+                            }
+                        }
                     }
-                    if id == view {
-                        return Err(CommandError::execution(
-                            "layout: a view cannot be placed relative to itself",
-                        ));
-                    }
-                    Some(id)
+                    Some(anchor)
                 }
+            };
+            let anchor_label = match relative {
+                Some(LayoutAnchor::View(anchor)) => Some(format!("view {anchor}")),
+                Some(LayoutAnchor::Branch(branch)) => Some(format!("branch b{branch}")),
+                Some(LayoutAnchor::Root) => self
+                    .layout_tree()
+                    .root_branch()
+                    .map(|branch| format!("root (branch b{branch})")),
+                None => None,
             };
             self.move_view_relative(view, side, relative)
                 .map_err(|error| CommandError::execution(format!("layout: {error}")))?;
-            return Ok(CommandOutput::new(match relative {
-                Some(anchor) => format!(
-                    "layout: moved view {view} {} of view {anchor}",
-                    side.as_str()
-                ),
+            return Ok(CommandOutput::new(match anchor_label {
+                Some(anchor) => format!("layout: moved view {view} {} of {anchor}", side.as_str()),
                 None => format!("layout: moved view {view} {}", side.as_str()),
             }));
         }
@@ -393,14 +433,18 @@ fn render_view_list(views: &[ViewListEntry]) -> String {
     views
         .iter()
         .map(|entry| {
+            let branch = entry
+                .branch
+                .map_or_else(|| "-".to_string(), |branch| format!("b{branch}"));
             let ratio = entry
                 .ratio
                 .map_or_else(|| "-".to_string(), |ratio| ratio.to_string());
             format!(
-                "id={} type={} focused={} dataset={} series={} position={} ratio={}",
+                "id={} type={} focused={} branch={} dataset={} series={} position={} ratio={}",
                 entry.id,
                 entry.kind.as_str(),
                 entry.focused,
+                branch,
                 dataset_label(entry),
                 entry.series,
                 entry.position,
@@ -445,6 +489,7 @@ fn write_layout_node(
             ));
         }
         LayoutNode::Split {
+            branch,
             orientation,
             ratio,
             first,
@@ -454,9 +499,10 @@ fn write_layout_node(
                 Orientation::Horizontal => "horizontal",
                 Orientation::Vertical => "vertical",
             };
-            let header = format!("{orientation} ratio={ratio}");
+            let header = format!("b:{branch} {orientation} ratio={ratio}");
             if connector.is_empty() {
-                lines.push(format!("layout: {header}"));
+                lines.push("layout:".to_string());
+                lines.push(header);
             } else {
                 lines.push(format!("{prefix}{connector}{header}"));
             }
