@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vvv_core::{AxisKind, CommandError, CoreState, KeyKind, Viewport, csv};
+use vvv_core::{AxisKind, CommandError, CoreState, DatasetId, KeyKind, Viewport, csv};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,23 +119,25 @@ fn open_retains_a_tabular_snapshot() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&path)))?;
 
-    assert_eq!(state.table().columns, vec!["x", "y"]);
+    let id = DatasetId::new(1).ok_or("dataset id")?;
+    let table = &state.dataset(id).ok_or("dataset")?.table;
+    assert_eq!(table.columns, vec!["x", "y"]);
     assert_eq!(
-        state.table().rows,
+        table.rows,
         vec![vec!["0", "1"], vec!["1", "3"], vec!["2", "5"]]
     );
-    assert_eq!(state.table().x, Some(0));
-    assert_eq!(state.table().series, vec![1]);
+    assert_eq!(table.x, Some(0));
+    assert_eq!(table.series, vec![1]);
     Ok(())
 }
 
 #[test]
-fn empty_file_leaves_an_empty_table() {
+fn empty_file_leaves_no_dataset_or_table_view() {
     let mut state = CoreState::new();
-    assert!(state.table().is_empty());
-    assert_eq!(state.table().x, None);
+    assert!(state.datasets().is_empty());
 
     let error = state.execute(&open_command(&fixture("empty.csv")));
     assert!(error.is_err());
-    assert!(state.table().is_empty());
+    assert!(state.datasets().is_empty());
+    assert!(state.view_ids().next().is_none());
 }

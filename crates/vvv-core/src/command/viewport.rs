@@ -25,6 +25,25 @@ impl CoreState {
         self.view_kind_for(view) == Some(crate::ViewKind::Chart)
     }
 
+    /// Error for a graphical-only command aimed at a table view.
+    pub(super) fn table_view_error(command: &str, view: ViewId) -> CommandError {
+        CommandError::execution(format!(
+            "{command}: view {view} is a table view; {command} applies to graphical views"
+        ))
+    }
+
+    /// Rejects table views for commands that operate on graphical views.
+    pub(super) fn ensure_graphical_view(
+        &self,
+        command: &str,
+        view: ViewId,
+    ) -> Result<(), CommandError> {
+        if self.view_kind_for(view) == Some(crate::ViewKind::Table) {
+            return Err(Self::table_view_error(command, view));
+        }
+        Ok(())
+    }
+
     /// Resolves an explicit `pane=` option for the target view.
     ///
     /// Returns `None` when the command omitted `pane=` (the primary pane is
@@ -131,6 +150,7 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("range", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         let axis = axis_option_for(command, on_ohlc)?.unwrap_or(ViewAxis::X);
@@ -184,6 +204,7 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("zoom", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 1)?;
@@ -221,6 +242,7 @@ impl CoreState {
     pub(super) fn command_pan(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("pan", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 2)?;
@@ -289,6 +311,7 @@ impl CoreState {
     pub(super) fn command_fit(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axes", "view", "pane"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("fit", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         if !command.positional.is_empty() {
@@ -330,6 +353,7 @@ impl CoreState {
     pub(super) fn command_pin(&mut self, command: &Command) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["axis", "view", "pane"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("pin", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         ensure_max_positional(command, 0)?;

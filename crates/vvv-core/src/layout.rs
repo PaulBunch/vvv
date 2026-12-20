@@ -19,52 +19,6 @@ pub const VIEW_SEPARATOR_CSS: f32 = 1.0;
 /// Hit area on each side of a view separator, in CSS px.
 pub const VIEW_SEPARATOR_HIT_CSS: f32 = 4.0;
 
-/// Type of a graphical view.
-///
-/// `Empty` is the universal kind of a view without series; the first added
-/// series resolves it to `Plot` or `Chart`, and removing the last series
-/// returns it to `Empty`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ViewKind {
-    /// Universal empty view with no series yet.
-    #[default]
-    Empty,
-    /// Generic Plot view.
-    Plot,
-    /// OHLC Chart view.
-    Chart,
-}
-
-impl ViewKind {
-    /// Stable token used by commands, lists and stored settings.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Empty => "empty",
-            Self::Plot => "plot",
-            Self::Chart => "chart",
-        }
-    }
-
-    /// Parses the stable token produced by [`ViewKind::as_str`].
-    #[must_use]
-    pub fn from_token(token: &str) -> Option<Self> {
-        match token.to_ascii_lowercase().as_str() {
-            "empty" => Some(Self::Empty),
-            "plot" => Some(Self::Plot),
-            "chart" => Some(Self::Chart),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for ViewKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// Split direction of a layout node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -794,3 +748,6 @@ fn collect_separators(
 mod limits;
 #[cfg(test)]
 mod tests;
+mod view_kind;
+
+pub use view_kind::ViewKind;

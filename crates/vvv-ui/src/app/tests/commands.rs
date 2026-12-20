@@ -3,7 +3,7 @@
 
 //! Command-line execution tests: outcomes, errors and `;` sequences.
 
-use vvv_core::{CoreState, KeyboardFocus};
+use vvv_core::{CoreState, KeyboardFocus, ViewKind};
 
 use crate::app::input::apply_line;
 
@@ -70,12 +70,14 @@ fn apply_line_reports_dataset_only_open() {
     ));
     assert_eq!(
         status,
-        format!("opened {path}: dataset 1 added; no view created")
+        format!("opened {path}: dataset 1 added; table view 1 created")
     );
     assert_eq!(core.point_count(), 0);
-    assert!(core.show_table());
+    let table = core.focus_path().view.expect("table view");
+    assert_eq!(core.view_kind_for(table), Some(ViewKind::Table));
+    assert!(core.view_table_for(table).is_some());
     assert_eq!(core.keyboard_focus(), KeyboardFocus::Table);
-    assert_eq!(core.focus_coordinates(), "");
+    assert_eq!(core.focus_coordinates(), "v:1");
 
     assert!(!apply_line(
         &mut core,
@@ -84,6 +86,7 @@ fn apply_line_reports_dataset_only_open() {
     ));
     assert_eq!(
         status,
-        format!("opened {path}: dataset 1 reused; no view created")
+        format!("opened {path}: dataset 1 reused; table view 2 created")
     );
+    assert_eq!(core.focus_coordinates(), "v:2");
 }

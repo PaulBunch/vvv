@@ -258,10 +258,15 @@ impl VvvApp {
                 self.core.set_layout_area_css(rect.width(), rect.height());
                 self.sync_surfaces();
                 let rects = view_rects(&self.core, rect);
+                let chart_rects: Vec<(ViewId, egui::Rect)> = rects
+                    .iter()
+                    .copied()
+                    .filter(|&(view, _)| self.core.view_kind_for(view) != Some(ViewKind::Table))
+                    .collect();
                 let separators = view_separators(&self.core, rect);
                 self.update_chart(ui.ctx(), rect, &rects);
 
-                for (view, view_rect) in &rects {
+                for (view, view_rect) in &chart_rects {
                     let Some(surface) = self.surfaces.get(view) else {
                         continue;
                     };
@@ -269,6 +274,11 @@ impl VvvApp {
                         continue;
                     }
                     paint_surface(&mut self.gpu_blit, ui, *view_rect, Some(*view), surface);
+                }
+                for (view, view_rect) in &rects {
+                    if self.core.view_kind_for(*view) == Some(ViewKind::Table) {
+                        self.table_view_cell(ui, *view, *view_rect);
+                    }
                 }
                 for separator in &separators {
                     ui.painter().rect_filled(
@@ -287,7 +297,7 @@ impl VvvApp {
                 if rects.is_empty() {
                     self.empty_hint(ui, rect);
                 } else {
-                    for (view, view_rect) in &rects {
+                    for (view, view_rect) in &chart_rects {
                         let has_data = self
                             .core
                             .view_data_for(*view)
@@ -362,33 +372,44 @@ impl VvvApp {
         let max_side = ctx.input(|input| input.max_texture_side).max(1) as u32;
         let pixels_per_point = ctx.pixels_per_point();
         let now_ms = ctx.input(|input| input.time * 1000.0);
+        let full_rects = rects;
+        let chart_rects: Vec<(ViewId, egui::Rect)> = full_rects
+            .iter()
+            .copied()
+            .filter(|&(view, _)| self.core.view_kind_for(view) != Some(ViewKind::Table))
+            .collect();
 
-        if rects.is_empty() {
+        if chart_rects.is_empty() {
             self.capture = None;
-            let (width, height) = pixel_size(rect, pixels_per_point, max_side);
-            let state = self.render_state(width, height);
-            if let Some(surface) = self.empty.as_mut() {
-                let dirty = surface.rendered != Some(state) || surface.renderer.needs_redraw();
-                if dirty {
-                    if surface.renderer.render_empty(width, height).is_ok() {
-                        let _ = upload_or_mark(
-                            ctx,
-                            surface,
-                            state,
-                            width,
-                            height,
-                            self.gpu_blit.is_some(),
-                            "vvv-chart-empty".to_owned(),
-                        );
-                    } else {
-                        surface.rendered = None;
+            if full_rects.is_empty() {
+                let (width, height) = pixel_size(rect, pixels_per_point, max_side);
+                let state = self.render_state(width, height);
+                if let Some(surface) = self.empty.as_mut() {
+                    let dirty = surface.rendered != Some(state) || surface.renderer.needs_redraw();
+                    if dirty {
+                        if surface.renderer.render_empty(width, height).is_ok() {
+                            let _ = upload_or_mark(
+                                ctx,
+                                surface,
+                                state,
+                                width,
+                                height,
+                                self.gpu_blit.is_some(),
+                                "vvv-chart-empty".to_owned(),
+                            );
+                        } else {
+                            surface.rendered = None;
+                        }
                     }
                 }
+            } else {
+                let _ = self.collect_view_events(ctx, full_rects, pixels_per_point);
+                self.apply_view_cursor(ctx, full_rects);
             }
             return;
         }
-
-        let mut events = self.collect_view_events(ctx, rects, pixels_per_point);
+        let rects = chart_rects.as_slice();
+        let mut events = self.collect_view_events(ctx, full_rects, pixels_per_point);
 
         let mut states: BTreeMap<ViewId, RenderState> = BTreeMap::new();
         let mut dirty: BTreeMap<ViewId, bool> = BTreeMap::new();
@@ -411,7 +432,7 @@ impl VvvApp {
             }
         }
         if dirty.is_empty() {
-            self.apply_view_cursor(ctx, rects);
+            self.apply_view_cursor(ctx, full_rects);
             return;
         }
 
@@ -704,7 +725,7 @@ impl VvvApp {
         if self.core.viewport_revision() != revision_before {
             ctx.request_repaint();
         }
-        self.apply_view_cursor(ctx, rects);
+        self.apply_view_cursor(ctx, full_rects);
     }
 
     fn apply_view_cursor(&self, ctx: &egui::Context, rects: &[(ViewId, egui::Rect)]) {

@@ -492,12 +492,15 @@ const TABLE_OPTIONS: &[OptionSpec] = &[
     },
 ];
 
-const TABLE_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
-    key: "dataset",
-    value: "<id|name>",
-    multi: false,
-    summary: "Dataset shown in the table panel",
-}];
+const TABLE_SELECTORS: &[SelectorSpec] = &[
+    VIEW_SELECTOR,
+    SelectorSpec {
+        key: "dataset",
+        value: "<id|name>",
+        multi: false,
+        summary: "Dataset shown in the table view",
+    },
+];
 
 const CONFIRM_OPTION: OptionSpec = OptionSpec {
     key: "confirm",
@@ -1067,18 +1070,18 @@ pub const CATALOG: [CommandSpec; 29] = [
     CommandSpec {
         name: "table",
         aliases: &["t"],
-        syntax: "table [dataset=<ref>] [key=value ...]",
-        summary: "Toggle or configure the read-only dataset table panel.",
+        syntax: "table [view=<id>] [dataset=<ref>] [key=value ...]",
+        summary: "Configure a table view: dataset, row numbers, column gap, hidden columns and search.",
         category: Category::DataSession,
         positionals: &[],
         options: TABLE_OPTIONS,
         selectors: TABLE_SELECTORS,
-        target: TargetClass::Global,
+        target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &[
-            "table",
             "table dataset=2",
-            "table dataset=daily hide=open numbers=false",
+            "table view=2 dataset=daily hide=open numbers=false",
+            "table pad=3 search=open",
         ],
     },
     CommandSpec {

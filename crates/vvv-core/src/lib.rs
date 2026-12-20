@@ -50,7 +50,7 @@ pub use presentation::{
 pub use series::{Dataset, NamedSeries, Point, Series};
 pub use state::{
     CoreState, DEFAULT_TABLE_PAD, DatasetEntry, DatasetId, DatasetSummary, SeriesId, SplitSide,
-    ViewSeries,
+    TableViewState, ViewSeries,
 };
 pub use sync::{SyncGroup, SyncScope};
 pub use table::{TableColumns, TableData};

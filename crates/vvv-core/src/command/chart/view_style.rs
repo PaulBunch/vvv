@@ -50,6 +50,7 @@ impl CoreState {
         }
         super::super::options::ensure_options(command, ALLOWED)?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("view-style", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         let pane = self.target_pane(command, view)?;
         let secondary = pane.filter(|&pane| pane != PRIMARY_PANE);

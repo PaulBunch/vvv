@@ -450,6 +450,94 @@ fn open_replacement_preserves_view_kind_and_rejects_mismatch() -> TestResult {
 }
 
 #[test]
+fn table_view_has_kind_dataset_and_zero_series_in_view_list() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&open_command(&fixture("simple.csv")))?;
+    let view = state.focus_path().view.ok_or("table view")?;
+    let focus = state.focus_snapshot();
+    let output = state.execute("view-list")?;
+    assert_eq!(state.focus_snapshot(), focus);
+    let Some(Payload::ViewList(report)) = output.payload.clone() else {
+        return Err("missing view-list payload".into());
+    };
+    assert_eq!(report.views.len(), 1);
+    let entry = &report.views[0];
+    assert_eq!(entry.kind, ViewKind::Table);
+    assert_eq!(entry.dataset, Some(DatasetId::new(1).ok_or("id")?));
+    assert_eq!(entry.dataset_name.as_deref(), Some("simple"));
+    assert_eq!(entry.series, 0, "table views report zero series");
+    assert_eq!(
+        output.message,
+        format!("v:{view} table dataset=1:simple series=0 (focused)")
+    );
+    let flat = state.execute("view-list format=list")?;
+    assert_eq!(
+        flat.message,
+        format!("id={view} type=table focused=true dataset=1:simple series=0 position=1 ratio=-")
+    );
+    Ok(())
+}
+
+#[test]
+fn view_close_removes_table_view_and_keeps_dataset() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&open_command(&fixture("simple.csv")))?;
+    let view = state.focus_path().view.ok_or("table view")?;
+    let output = state.execute("view-close confirm=true")?;
+    assert_eq!(output.message, "closed view 1; no focused view");
+    assert_eq!(state.view_ids().count(), 0);
+    assert_eq!(state.datasets().len(), 1);
+    assert!(state.view_table_for(view).is_none());
+    Ok(())
+}
+
+#[test]
+fn table_views_reject_graphical_commands_and_accept_focus_and_layout() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&open_command(&fixture("simple.csv")))?;
+    let table = state.focus_path().view.ok_or("table view")?;
+    state.execute("view-open split=right")?;
+    let other = state.focus_path().view.ok_or("other view")?;
+    state.execute(&format!("view-focus {}", table.get()))?;
+    assert_eq!(state.focus_path().view, Some(table));
+    assert_eq!(state.focus_state().active_pane(), None);
+    assert!(state.view_panes(table).is_empty());
+    assert!(!state.view_is_ohlc(table));
+
+    for line in [
+        format!("series-list view={}", table.get()),
+        format!("series-remove view={} series=1", table.get()),
+        format!("series-add view={} dataset=1 x=x y=y", table.get()),
+        format!("series-style view={} mark=line", table.get()),
+        format!("view-style view={} grid=false", table.get()),
+        format!("view-sync view={},{}", table.get(), other.get()),
+        format!("range 0 1 view={}", table.get()),
+        format!("zoom 2 view={}", table.get()),
+        format!("pan 1 view={}", table.get()),
+        format!("fit view={}", table.get()),
+        format!("pin view={}", table.get()),
+        format!("vline 1 view={}", table.get()),
+        format!("hline 1 view={}", table.get()),
+        format!("zone 1 2 view={}", table.get()),
+        format!("clear-annotations view={}", table.get()),
+    ] {
+        let error = state.execute(&line).expect_err(&line);
+        assert!(error.to_string().contains("table view"), "{line}: {error}");
+    }
+    let error = state
+        .execute(&format!("view-focus {} pane=1", table.get()))
+        .expect_err("table view has no panes");
+    assert!(error.to_string().contains("OHLC"), "{error}");
+
+    let output = state.execute(&format!("layout view={} ratio=0.4", table.get()))?;
+    assert!(output.message.contains("ratio 0.4"), "{}", output.message);
+    let output = state.execute(&format!("view-focus {}", other.get()))?;
+    assert_eq!(output.message, format!("focused view {other}"));
+    assert_eq!(state.focus_path().view, Some(other));
+    Ok(())
+}
+
+#[test]
 fn series_add_sets_empty_view_kind_and_series_remove_restores_empty() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;

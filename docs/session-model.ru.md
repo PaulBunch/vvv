@@ -46,12 +46,12 @@ Session
 
 ## Виды View и синхронизация
 
-| Вид View                    | Продуктовое имя         | Движок                   | Chart panes | Свои оси/viewport      | Синхронизация                                                                 |
-| :-------------------------- | :---------------------- | :----------------------- | :---------- | :--------------------- | :---------------------------------------------------------------------------- |
-| **OHLC view** / market view | OHLC view / market view | `ChartView` (Chart)      | Да          | Свой `ViewState`       | Синхронизируется с другими views через core `ViewState`; показывает OHLC price series, close projection или linked volume |
-| **Generic view** / XY view  | generic view / XY view  | `PlotView` (Plot)        | Нет         | Свои оси и `ViewState` | Синхронизируется через `ViewState`; показывает value series, close projection или derived |
-| **Dataset table view**      | dataset table view      | Нет (first-party `egui`) | Нет         | Осей нет               | Не синхронизируется с viewport графика; показывает строки датасета            |
-| **Chart series table view** | chart series table view | Нет (first-party `egui`) | Нет         | Осей нет               | Может синхронизироваться с графиком (Stage 4, 4.11); показывает серии графика |
+| Вид View                    | Продуктовое имя | Движок | Chart panes | Свои оси/viewport | Синхронизация |
+| :-------------------------- | :-------------- | :----- | :---------- | :---------------- | :------------ |
+| **OHLC view** / market view | OHLC view / market view | `ChartView` (Chart) | Да | Свой `ViewState` | Синхронизируется с другими views через core `ViewState`; показывает OHLC price series, close projection или linked volume |
+| **Generic view** / XY view  | generic view / XY view | `PlotView` (Plot) | Нет | Свои оси и `ViewState` | Синхронизируется через `ViewState`; показывает value series, close projection или derived |
+| **Dataset table view**      | dataset table view (`table`) | Нет (first-party `egui`) | Нет | Осей нет | Не синхронизируется с viewport графика; показывает строки датасета |
+| **Chart series table view** | chart series table view | Нет (first-party `egui`) | Нет | Осей нет | Может синхронизироваться с графиком (Stage 4, 4.11); показывает серии графика |
 
 Примечания:
 

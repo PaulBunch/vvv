@@ -8,9 +8,9 @@
 //! detail popups are temporary [`egui::Area`] overlays so the chart viewport
 //! never changes size when they appear.
 //!
-//! `render` owns the chart panel, `overlay` the command-bar popups, `status`
-//! the bottom panel and data table, and `input` the translation of `egui`
-//! events into engine input.
+//! `render` owns the chart panel and table-view cells, `overlay` the
+//! command-bar popups, `status` the bottom panel, and `input` the translation
+//! of `egui` events into engine input.
 
 mod command_line;
 mod id_badges;
@@ -18,6 +18,7 @@ mod input;
 mod overlay;
 mod render;
 mod status;
+mod table_view;
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +30,7 @@ use eframe::egui;
 use ferrochart_core::interaction::CursorIcon;
 
 use vvv_chart::{ChartGpu, ChartRenderer};
-use vvv_core::{CoreState, KeyboardFocus, Orientation, ViewId};
+use vvv_core::{CoreState, KeyboardFocus, Orientation, ViewId, ViewKind};
 
 use crate::UiError;
 use crate::paint::ChartBlit;
@@ -86,12 +87,10 @@ pub struct VvvApp {
     capture: Option<ViewId>,
     /// Active separator resize drag, kept apart from the view pointer capture.
     pub(super) separator_drag: Option<SeparatorDrag>,
-    /// Search and column-visibility state for the data-table panel.
-    table_filter: TableFilter,
-    /// Selected data-table row (the seam for chart linking).
-    table_state: TableState,
-    /// The table panel was shown last frame (drives keyboard focus on open).
-    table_was_open: bool,
+    /// Search cache and column metrics per table view.
+    table_filters: BTreeMap<ViewId, TableFilter>,
+    /// Selected row and focus state per table view.
+    table_states: BTreeMap<ViewId, TableState>,
     /// Temporary multiline result shown above the status bar.
     result_overlay: Option<String>,
     /// Vertical scroll offset of the multiline result overlay.
@@ -131,9 +130,8 @@ impl VvvApp {
             quit_requested: false,
             capture: None,
             separator_drag: None,
-            table_filter: TableFilter::default(),
-            table_state: TableState::default(),
-            table_was_open: false,
+            table_filters: BTreeMap::new(),
+            table_states: BTreeMap::new(),
             result_overlay: None,
             result_scroll: 0.0,
             result_max_scroll: 0.0,
@@ -141,12 +139,36 @@ impl VvvApp {
         }
     }
 
-    /// Creates or drops view surfaces to match the existing views.
+    /// Creates or drops view surfaces and table caches to match the existing
+    /// views. Table views never own a chart engine surface.
     fn sync_surfaces(&mut self) {
         let ids: Vec<ViewId> = self.core.view_ids().collect();
+        let surface_ids: Vec<ViewId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| self.core.view_kind_for(id) != Some(ViewKind::Table))
+            .collect();
+        let table_ids: Vec<ViewId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| self.core.view_kind_for(id) == Some(ViewKind::Table))
+            .collect();
+        self.table_filters.retain(|id, _| table_ids.contains(id));
+        self.table_states.retain(|id, _| table_ids.contains(id));
+        let focused_table = self
+            .core
+            .focus_path()
+            .view
+            .filter(|view| table_ids.contains(view));
+        for &id in &table_ids {
+            let state = self.table_states.entry(id).or_default();
+            if self.core.keyboard_focus() == KeyboardFocus::Table {
+                state.focused = focused_table == Some(id);
+            }
+        }
         let mut removed = Vec::new();
         self.surfaces.retain(|id, _| {
-            let keep = ids.contains(id);
+            let keep = surface_ids.contains(id);
             if !keep {
                 removed.push(*id);
             }
@@ -157,7 +179,7 @@ impl VvvApp {
                 blit.forget(Some(id));
             }
         }
-        if self.capture.is_some_and(|id| !ids.contains(&id)) {
+        if self.capture.is_some_and(|id| !surface_ids.contains(&id)) {
             self.capture = None;
         }
         if self
@@ -166,7 +188,7 @@ impl VvvApp {
         {
             self.separator_drag = None;
         }
-        for id in ids {
+        for id in surface_ids {
             if !self.surfaces.contains_key(&id) {
                 let renderer = self
                     .gpu
@@ -175,7 +197,7 @@ impl VvvApp {
                 self.surfaces.insert(id, ViewSurface::new(renderer));
             }
         }
-        if self.surfaces.is_empty() {
+        if ids.is_empty() {
             if self.empty.is_none() {
                 let renderer = self
                     .gpu
@@ -191,27 +213,14 @@ impl VvvApp {
         }
     }
 
-    /// Opening the panel focuses its rows; closing it drops that focus.
-    /// Structural focus stays untouched.
-    fn sync_table_focus(&mut self) {
-        let open = self.core.show_table();
-        if !open {
-            self.table_state.focused = false;
-            if self.core.keyboard_focus() == KeyboardFocus::Table {
-                self.core.set_keyboard_focus(KeyboardFocus::Chart);
-            }
-        } else {
-            if !self.table_was_open {
-                self.table_state.focused = true;
-                self.core.set_keyboard_focus(KeyboardFocus::Table);
-            }
-            // A dataset-only `open` moves keyboard focus to the table even when
-            // the panel was already visible.
-            if self.core.keyboard_focus() == KeyboardFocus::Table {
-                self.table_state.focused = true;
-            }
+    /// Clears table focus when a chart view takes over keyboard input.
+    pub(super) fn clear_table_focus(&mut self) {
+        for state in self.table_states.values_mut() {
+            state.focused = false;
         }
-        self.table_was_open = open;
+        if self.core.keyboard_focus() == KeyboardFocus::Table {
+            self.core.set_keyboard_focus(KeyboardFocus::Chart);
+        }
     }
 }
 
@@ -220,11 +229,7 @@ impl eframe::App for VvvApp {
         let ctx = ui.ctx().clone();
         self.handle_overlay_input(&ctx);
         self.handle_chart_input(&ctx);
-        self.sync_table_focus();
         self.bottom_panel(ui, &ctx);
-        if self.core.show_table() {
-            self.table_panel(ui);
-        }
         self.chart_panel(ui);
         if self.prompt.is_active() {
             let _ = self.command_overlay(&ctx);

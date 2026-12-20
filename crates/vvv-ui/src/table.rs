@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Read-only data-table panel: case-insensitive search, per-column visibility,
+//! Read-only table view: case-insensitive search, per-column visibility,
 //! keyboard row navigation and virtualized rows.
 //!
 //! [`TableFilter`] holds the pure query/visibility state and caches the matched

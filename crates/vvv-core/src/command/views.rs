@@ -121,9 +121,13 @@ impl CoreState {
             .enumerate()
             .map(|(index, id)| {
                 let content = self.content(id);
-                let dataset = content
-                    .and_then(|content| content.series.first())
-                    .map(|series| series.dataset);
+                let dataset = content.and_then(|content| {
+                    content
+                        .series
+                        .first()
+                        .map(|series| series.dataset)
+                        .or_else(|| content.table.as_ref().map(|table| table.dataset))
+                });
                 let dataset_name = dataset.and_then(|dataset_id| {
                     self.dataset(dataset_id)
                         .map(|entry| entry.name().to_string())
@@ -326,6 +330,7 @@ impl CoreState {
                     "view-sync: unknown view `{view}`"
                 )));
             }
+            self.ensure_graphical_view("view-sync", view)?;
         }
         let scope = parse_sync_axes(command.options.get("axes").map(String::as_str))?;
         let enabled = match command.options.get("enabled") {

@@ -226,7 +226,7 @@ pub struct StatusReport {
     pub datasets: Vec<DatasetSummary>,
     /// Full-key focus coordinates (`<none>` when no view is focused).
     pub focus: String,
-    /// Dataset selected in the data-table panel, if any.
+    /// Dataset of the focused or first table view, if any.
     pub table_dataset: Option<DatasetId>,
     /// Number of points loaded.
     pub points: usize,
@@ -264,7 +264,7 @@ pub struct DatasetListEntry {
     pub name: String,
     /// Source file path.
     pub path: PathBuf,
-    /// Whether the dataset is displayed in the focused view or the open table.
+    /// Whether the dataset feeds the focused view or any table view.
     pub displayed: bool,
     /// Parsing recipe recorded for this dataset.
     pub profile: ParsingProfile,
@@ -308,15 +308,15 @@ pub struct SeriesListReport {
 pub struct ViewListEntry {
     /// Stable session-scoped `View id`.
     pub id: ViewId,
-    /// View type (`plot` or `chart`).
+    /// View type (`plot`, `chart` or `table`).
     pub kind: ViewKind,
     /// Whether this view is the focused view.
     pub focused: bool,
-    /// Dataset feeding the view's series, if any.
+    /// Dataset feeding the view's series or table preview, if any.
     pub dataset: Option<DatasetId>,
     /// Display name of the source dataset, if any.
     pub dataset_name: Option<String>,
-    /// Number of view series.
+    /// Number of view series (always 0 for table views).
     pub series: usize,
     /// 1-based position in layout leaf order.
     pub position: usize,

@@ -198,37 +198,84 @@ fn help_catalog_keeps_options_out_of_the_table() -> TestResult {
 }
 
 #[test]
-fn table_command_toggles_the_table_panel() -> TestResult {
+fn table_command_initializes_empty_and_configures_table_view() -> TestResult {
     let mut state = CoreState::new();
-    assert!(!state.show_table());
-    assert!(state.row_numbers(), "row numbers default on");
-    let shown = state.execute("table")?;
-    assert!(state.show_table());
-    assert_eq!(shown.message, "table shown");
-    let hidden = state.execute("table")?;
-    assert!(!state.show_table());
-    assert_eq!(hidden.message, "table hidden");
+    let error = state
+        .execute("table numbers=true")
+        .expect_err("no focused view");
+    assert!(error.to_string().contains("no focused view"), "{error}");
+    let error = state.execute("table").expect_err("bare table");
+    assert!(
+        error.to_string().contains("needs options or dataset="),
+        "{error}"
+    );
+
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let plot = state.focus_path().view.ok_or("plot view")?;
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+    let error = state
+        .execute("table dataset=1 numbers=false")
+        .expect_err("graphical target");
+    assert!(
+        error
+            .to_string()
+            .contains("table applies to empty or table views"),
+        "{error}"
+    );
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+    assert!(state.view_table_for(plot).is_none());
+
+    state.execute("view-open")?;
+    let empty = state.focus_path().view.ok_or("empty view")?;
+    let error = state
+        .execute("table numbers=true")
+        .expect_err("empty target needs dataset");
+    assert!(error.to_string().contains("specify dataset="), "{error}");
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Empty));
+
+    let output = state.execute("table dataset=1")?;
+    assert_eq!(output.message, "dataset 1");
+    assert_eq!(
+        state.focus_path().view,
+        Some(empty),
+        "view= and default targeting never move focus"
+    );
+    assert_eq!(state.view_kind_for(empty), Some(ViewKind::Table));
+    let table = state.view_table_for(empty).ok_or("table state")?;
+    assert!(table.row_numbers, "row numbers default on");
+    assert_eq!(table.gap(), 2, "default column gap");
+    assert_eq!(table.search, "");
+    assert!(state.view_panes(empty).is_empty());
 
     let numbers = state.execute("table numbers=true")?;
-    assert!(state.show_table());
-    assert!(state.row_numbers());
     assert_eq!(numbers.message, "row numbers on");
-    assert_eq!(state.table_pad(), 2, "default column gap");
+    assert_eq!(
+        state.view_table_for(empty).map(|table| table.row_numbers),
+        Some(true)
+    );
     let plain = state.execute("table numbers=no")?;
-    assert!(!state.row_numbers());
-    assert!(state.show_table());
     assert_eq!(plain.message, "row numbers off");
+    assert_eq!(
+        state.view_table_for(empty).map(|table| table.row_numbers),
+        Some(false)
+    );
 
     let gap = state.execute("table pad=3")?;
-    assert_eq!(state.table_pad(), 3);
-    assert!(state.show_table());
     assert_eq!(gap.message, "column gap 3");
-
+    assert_eq!(
+        state.view_table_for(empty).map(|table| table.pad),
+        Some(Some(3))
+    );
     let both = state.execute("table numbers=1 pad=4")?;
-    assert!(state.row_numbers());
-    assert_eq!(state.table_pad(), 4);
-    assert!(state.show_table());
     assert_eq!(both.message, "row numbers on, column gap 4");
+    assert_eq!(
+        state.view_table_for(empty).map(|table| table.row_numbers),
+        Some(true)
+    );
+    assert_eq!(
+        state.view_table_for(empty).map(|table| table.pad),
+        Some(Some(4))
+    );
     Ok(())
 }
 
@@ -237,30 +284,55 @@ fn table_command_hides_columns_by_name_and_index() -> TestResult {
     let mut state = CoreState::new();
     assert!(
         state.execute("table hide=x").is_err(),
-        "the hidden set needs a dataset"
+        "the hidden set needs a table view and dataset"
     );
     state.execute(&open_command(&fixture("simple.csv")))?;
+    let view = state.focus_path().view.ok_or("table view")?;
 
     let by_name = state.execute("table hide=y")?;
-    assert!(state.show_table());
     assert_eq!(by_name.message, "hidden y");
-    assert_eq!(state.table_columns().visible(), [true, false]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [true, false]
+    );
 
     let by_index = state.execute("table hide=1")?;
     assert_eq!(by_index.message, "hidden x");
     assert_eq!(
-        state.table_columns().visible(),
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
         [false, true],
         "a new hide= value replaces the hidden set"
     );
 
     let both = state.execute("table hide=1,y")?;
     assert_eq!(both.message, "hidden x,y");
-    assert_eq!(state.table_columns().visible(), [false, false]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [false, false]
+    );
 
     let cleared = state.execute("table hide=")?;
     assert_eq!(cleared.message, "all columns visible");
-    assert_eq!(state.table_columns().visible(), [true, true]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [true, true]
+    );
     Ok(())
 }
 
@@ -268,6 +340,7 @@ fn table_command_hides_columns_by_name_and_index() -> TestResult {
 fn table_hide_rejects_unknown_columns_and_indices() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("simple.csv")))?;
+    let view = state.focus_path().view.ok_or("table view")?;
     for (line, needle) in [
         ("table hide=z", "unknown column `z`"),
         ("table hide=#x", "unknown column `#x`"),
@@ -281,7 +354,11 @@ fn table_hide_rejects_unknown_columns_and_indices() -> TestResult {
         );
     }
     assert_eq!(
-        state.table_columns().visible(),
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
         [true, true],
         "invalid values change nothing"
     );
@@ -294,10 +371,18 @@ fn table_hide_accepts_a_literal_hash_name() -> TestResult {
     std::fs::write(&dataset, "x,#1\n1,2\n3,4\n")?;
     let mut state = CoreState::new();
     state.execute(&open_command(&dataset))?;
+    let view = state.focus_path().view.ok_or("table view")?;
 
     let output = state.execute("table hide=#1")?;
     assert_eq!(output.message, "hidden #1");
-    assert_eq!(state.table_columns().visible(), [true, false]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [true, false]
+    );
 
     let _ = std::fs::remove_file(&dataset);
     Ok(())
@@ -309,6 +394,7 @@ fn table_hide_rejects_ambiguous_duplicate_names() -> TestResult {
     std::fs::write(&dataset, "a,col,col\n1,2,3\n")?;
     let mut state = CoreState::new();
     state.execute(&open_command(&dataset))?;
+    let view = state.focus_path().view.ok_or("table view")?;
 
     let error = state
         .execute("table hide=col")
@@ -321,7 +407,14 @@ fn table_hide_rejects_ambiguous_duplicate_names() -> TestResult {
 
     let hidden = state.execute("table hide=2")?;
     assert_eq!(hidden.message, "hidden col");
-    assert_eq!(state.table_columns().visible(), [true, false, true]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [true, false, true]
+    );
 
     let _ = std::fs::remove_file(&dataset);
     Ok(())
@@ -370,21 +463,41 @@ fn open_resolves_column_refs_by_name_or_one_based_index() -> TestResult {
 fn table_search_sets_and_clears_the_query() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("simple.csv")))?;
-    assert_eq!(state.table_search(), "");
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("")
+    );
 
     let set = state.execute("table search=open")?;
-    assert!(state.show_table());
     assert_eq!(set.message, "search `open`");
-    assert_eq!(state.table_search(), "open");
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("open")
+    );
 
     let words = state.execute("table search=\"open high\"")?;
     assert_eq!(words.message, "search `open high`");
-    assert_eq!(state.table_search(), "open high");
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("open high")
+    );
 
     let cleared = state.execute("table search=")?;
     assert_eq!(cleared.message, "search cleared");
-    assert_eq!(state.table_search(), "");
-    assert!(state.show_table());
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("")
+    );
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
     Ok(())
 }
 
@@ -392,32 +505,72 @@ fn table_search_sets_and_clears_the_query() -> TestResult {
 fn table_search_is_independent_of_column_visibility() -> TestResult {
     let mut state = CoreState::new();
     state.execute(&open_command(&fixture("simple.csv")))?;
+    let view = state.focus_path().view.ok_or("table view")?;
 
     state.execute("table hide=y")?;
-    assert_eq!(state.table_search(), "");
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("")
+    );
 
     state.execute("table search=hello")?;
-    assert_eq!(state.table_columns().visible(), [true, false]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [true, false]
+    );
 
     state.execute("table hide=1")?;
-    assert_eq!(state.table_search(), "hello");
-    assert_eq!(state.table_columns().visible(), [false, true]);
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("hello")
+    );
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .ok_or("table state")?
+            .columns
+            .visible(),
+        [false, true]
+    );
     Ok(())
 }
 
 #[test]
-fn open_clears_the_table_search() -> TestResult {
+fn open_creates_a_new_table_view_with_an_empty_search() -> TestResult {
     let mut state = CoreState::new();
     let path = open_command(&fixture("simple.csv"));
     state.execute(&path)?;
+    let first = state.focus_path().view.ok_or("first table view")?;
     state.execute("table search=hello")?;
     state.execute(&path)?;
-    assert_eq!(state.table_search(), "");
+    let second = state.focus_path().view.ok_or("second table view")?;
+    assert_ne!(first, second);
+    assert_eq!(
+        state
+            .view_table_for(first)
+            .map(|table| table.search.as_str()),
+        Some("hello"),
+        "opening another view leaves the first table view untouched"
+    );
+    assert_eq!(
+        state
+            .view_table_for(second)
+            .map(|table| table.search.as_str()),
+        Some("")
+    );
     Ok(())
 }
 
 #[test]
-fn table_command_rejects_legacy_forms_and_bad_values() {
+fn table_command_rejects_reserved_selectors_and_bad_values() {
     let mut state = CoreState::new();
     for line in ["table numbers", "table pad 2", "table numbers pad 2"] {
         let error = state
@@ -430,8 +583,13 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
             "{line}: {error}"
         );
     }
-    assert!(!state.show_table(), "rejected lines change nothing");
-    assert!(state.row_numbers(), "row numbers are on by default");
+    assert_eq!(state.view_ids().count(), 0, "rejected lines change nothing");
+    assert!(
+        state
+            .view_ids()
+            .all(|view| state.view_table_for(view).is_none()),
+        "rejected lines create no table view"
+    );
 
     for line in ["table pad=0", "table pad=1.5", "table pad=x"] {
         let error = state
@@ -443,7 +601,7 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
             "{line}: {error}"
         );
     }
-    assert!(!state.show_table(), "invalid values show no table");
+    assert_eq!(state.view_ids().count(), 0, "invalid values show no table");
 
     let unknown = state
         .execute("table bogus=1")
@@ -453,6 +611,27 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
             if message.contains("unknown option `bogus`")
                 && message.contains("numbers=true")),
         "{unknown}"
+    );
+    for line in [
+        "table pane=1",
+        "table axis=x",
+        "table axes=x",
+        "table series=1",
+        "table group=1",
+        "table panel=1",
+    ] {
+        let error = state
+            .execute(line)
+            .expect_err("reserved selectors must be rejected");
+        assert!(
+            error.to_string().contains("not supported by this command"),
+            "{line}: {error}"
+        );
+    }
+    let error = state.execute("table").expect_err("bare table");
+    assert!(
+        error.to_string().contains("needs options or dataset="),
+        "{error}"
     );
 
     let bad_bool = state
@@ -465,8 +644,9 @@ fn table_command_rejects_legacy_forms_and_bad_values() {
     );
 
     assert!(state.execute("table numbers=true pad=0").is_err());
-    assert!(
-        state.row_numbers(),
+    assert_eq!(
+        state.view_ids().count(),
+        0,
         "options are validated before any state changes"
     );
 }
@@ -562,6 +742,91 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
 }
 
 #[test]
+fn table_command_targets_explicit_views_and_switches_datasets_atomically() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let plot = state.focus_path().view.ok_or("plot view")?;
+    state.execute("view-open")?;
+    let table = state.focus_path().view.ok_or("empty view")?;
+    state.execute(&format!("view-focus {}", plot.get()))?;
+    let focus = state.focus_path().clone();
+
+    let output = state.execute(&format!(
+        "table view={} dataset=1 numbers=false",
+        table.get()
+    ))?;
+    assert_eq!(output.message, "dataset 1, row numbers off");
+    assert_eq!(state.focus_path(), &focus, "view= never moves focus");
+    assert_eq!(state.view_kind_for(table), Some(ViewKind::Table));
+    let configured = state.view_table_for(table).ok_or("table state")?;
+    assert_eq!(configured.dataset, DatasetId::new(1).ok_or("id")?);
+    assert!(!configured.row_numbers);
+
+    let output = state.execute(&format!("table view={} pad=3 hide=y search=2", table.get()))?;
+    assert_eq!(output.message, "column gap 3, hidden y, search `2`");
+    assert_eq!(state.focus_path(), &focus);
+    let configured = state.view_table_for(table).ok_or("table state")?;
+    assert_eq!(configured.pad, Some(3));
+    assert_eq!(configured.columns.visible(), [true, false]);
+    assert_eq!(configured.search, "2");
+
+    let before = configured.clone();
+    let error = state
+        .execute(&format!("table view={} dataset=9 hide=x", table.get()))
+        .expect_err("unknown dataset");
+    assert!(error.to_string().contains("unknown dataset `9`"), "{error}");
+    assert_eq!(state.view_table_for(table), Some(&before));
+    let error = state
+        .execute(&format!("table view={} pad=0 search=zzz", table.get()))
+        .expect_err("bad pad");
+    assert!(
+        error
+            .to_string()
+            .contains("pad must be a whole number >= 1"),
+        "{error}"
+    );
+    assert_eq!(state.view_table_for(table), Some(&before));
+    let error = state
+        .execute(&format!("table view={} hide=missing", table.get()))
+        .expect_err("bad hide");
+    assert!(
+        error.to_string().contains("unknown column `missing`"),
+        "{error}"
+    );
+    assert_eq!(state.view_table_for(table), Some(&before));
+
+    let error = state
+        .execute(&format!("table view={} dataset=1", plot.get()))
+        .expect_err("graphical target");
+    assert!(
+        error
+            .to_string()
+            .contains("table applies to empty or table views"),
+        "{error}"
+    );
+    assert!(state.view_table_for(plot).is_none());
+    assert_eq!(state.view_table_for(table), Some(&before));
+
+    state.execute(&format!(
+        "{} x=date y=close place=new",
+        open_command(&fixture("timestamp.csv"))
+    ))?;
+    let chart = state.focus_path().view.ok_or("chart view")?;
+    let focus = state.focus_path().clone();
+    let output = state.execute(&format!("table view={} dataset=2", table.get()))?;
+    assert_eq!(output.message, "dataset 2");
+    assert_eq!(state.focus_path(), &focus);
+    assert_eq!(state.view_kind_for(chart), Some(ViewKind::Plot));
+    let configured = state.view_table_for(table).ok_or("table state")?;
+    assert_eq!(configured.dataset, DatasetId::new(2).ok_or("id")?);
+    assert_eq!(configured.columns.visible(), [true, true]);
+    assert_eq!(configured.search, "");
+    assert_eq!(configured.pad, Some(3));
+    assert!(!configured.row_numbers);
+    Ok(())
+}
+
+#[test]
 fn dataset_list_reports_profile_displayed_and_rejects_selectors() -> TestResult {
     let mut state = CoreState::new();
     let empty = state.execute("dataset-list")?;
@@ -578,11 +843,20 @@ fn dataset_list_reports_profile_displayed_and_rejects_selectors() -> TestResult 
     state.execute(&open_command(&simple))?;
     state.execute(&open_command(&timestamp))?;
     let focus = state.focus_snapshot();
-    let table = state.table_dataset_id();
+    let table = state
+        .focus_path()
+        .view
+        .and_then(|view| state.view_table_for(view).map(|table| table.dataset));
     let generation = state.data_generation();
     let output = state.execute("dataset-list")?;
     assert_eq!(state.focus_snapshot(), focus);
-    assert_eq!(state.table_dataset_id(), table);
+    assert_eq!(
+        state
+            .focus_path()
+            .view
+            .and_then(|view| state.view_table_for(view).map(|table| table.dataset)),
+        table
+    );
     assert_eq!(state.data_generation(), generation);
     let Some(Payload::DatasetList(report)) = output.payload.clone() else {
         return Err("missing dataset-list payload".into());
@@ -592,14 +866,20 @@ fn dataset_list_reports_profile_displayed_and_rejects_selectors() -> TestResult 
     assert_eq!(first.id.get(), 1);
     assert_eq!(first.name, "simple");
     assert_eq!(first.path, simple);
-    assert!(!first.displayed, "the table switched to the second dataset");
+    assert!(
+        first.displayed,
+        "dataset 1 is still shown in its table view"
+    );
     assert_eq!(first.profile, crate::profile::ParsingProfile::default());
     let second = &report.datasets[1];
     assert_eq!(second.id.get(), 2);
     assert_eq!(second.name, "timestamp");
-    assert!(second.displayed);
+    assert!(
+        second.displayed,
+        "dataset 2 feeds the focused graphical view"
+    );
     assert!(output.message.contains(&format!(
-        "id=1 name=simple path={} displayed=false profile=inline delimiter=auto header=true trim=true comment=# on-error=abort",
+        "id=1 name=simple path={} displayed=true profile=inline delimiter=auto header=true trim=true comment=# on-error=abort",
         simple.display()
     )));
     assert!(output.message.contains(&format!(

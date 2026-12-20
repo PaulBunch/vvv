@@ -9,7 +9,7 @@ use vvv_core::{TableColumns, TableData};
 /// Placeholder shown when no dataset is loaded.
 pub const EMPTY_LABEL: &str = "No dataset";
 
-/// A column-visibility change requested by the table panel. The app applies
+/// A column-visibility change requested by the table view. The app applies
 /// it to [`vvv_core::CoreState`] after the frame draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableAction {

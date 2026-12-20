@@ -3,9 +3,11 @@
 
 //! Status bar, clipboard and command-line editing tests.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 
-use vvv_core::{CoreState, KeyboardFocus};
+use vvv_core::{CoreState, KeyboardFocus, ViewKind};
 
 use crate::app::VvvApp;
 use crate::app::input::apply_line;
@@ -13,7 +15,6 @@ use crate::app::status::{
     command_input_id, context_text, copy_requested, dataset_name, display_status,
     focus_coordinates, middle_click_paste, status_clipboard_text, status_points, table_rows,
 };
-use crate::table::TableFilter;
 
 use super::support::{open_series_fixture, quote, test_app};
 
@@ -114,8 +115,8 @@ fn command_bar_keeps_the_focus_path_and_restores_keyboard_focus() {
 fn context_text_summarises_core_state() {
     let core = CoreState::new();
     let text = context_text(&core);
-    assert!(text.contains("<none>"));
-    assert!(text.contains("points 0"));
+    assert_eq!(text, "<none>");
+    assert!(!text.contains("points"));
     assert!(!text.contains("annotations"));
 }
 
@@ -123,7 +124,7 @@ fn context_text_summarises_core_state() {
 fn status_bar_shows_a_short_dataset_and_outcome() {
     let core = CoreState::new();
     assert_eq!(dataset_name(&core), "no dataset");
-    assert_eq!(status_points(&core), "0 pts");
+    assert_eq!(status_points(&core), None);
     assert_eq!(display_status("opened data/btc.csv"), "opened btc.csv");
     assert_eq!(
         display_status("opened data/series.csv: dataset 1 added; no view created"),
@@ -143,41 +144,82 @@ fn status_bar_shows_a_short_dataset_and_outcome() {
             .execute(&format!("open {}", quote(&path)))
             .is_ok()
     );
-    assert!(dataset_only.show_table());
+    let view = dataset_only.focus_path().view.expect("table view");
+    assert_eq!(dataset_only.view_kind_for(view), Some(ViewKind::Table));
+    assert!(dataset_only.view_table_for(view).is_some());
     assert_eq!(dataset_name(&dataset_only), "series.csv");
 
     let mut annotated = CoreState::new();
-    annotated.create_view();
-    assert!(annotated.execute("vline 42").is_ok());
+    assert!(
+        annotated
+            .execute(&format!("open {} x=x y=y", quote(&path)))
+            .is_ok()
+    );
+    assert!(annotated.execute("vline 1").is_ok());
     assert_eq!(annotated.annotations().len(), 1);
+    assert!(
+        status_points(&annotated).is_some_and(|points| points.ends_with(" pts")),
+        "graphical view reports points"
+    );
 }
 
 #[test]
-fn table_rows_counts_matches_only_while_the_table_is_shown() {
+fn table_rows_counts_matches_only_while_a_table_view_is_open() {
     let mut core = CoreState::new();
-    let mut filter = TableFilter::default();
-    assert_eq!(table_rows(&core, &mut filter), None);
+    let mut filters = BTreeMap::new();
+    assert_eq!(table_rows(&core, &mut filters), None);
 
     let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
-    assert!(core.execute(&format!("open {}", quote(&path))).is_ok());
-    let total = core.table().rows.len();
+    let open = format!("open {}", quote(&path));
+    assert!(core.execute(&open).is_ok());
+    let view = core.focus_path().view.expect("table view");
+    let total = core.table_data_for(view).expect("table data").rows.len();
     assert!(total > 0, "fixture filled no table rows");
-    assert!(core.show_table(), "dataset-only open shows the table");
+    assert!(core.view_table_for(view).is_some());
     assert_eq!(
-        table_rows(&core, &mut filter),
+        table_rows(&core, &mut filters),
         Some(format!("{total}/{total} rows"))
     );
+    let table_context = context_text(&core);
+    assert!(
+        table_context.contains(&format!("| rows {total}")),
+        "{table_context}"
+    );
+    assert!(!table_context.contains("points"), "{table_context}");
 
-    assert!(core.execute("table").is_ok());
-    assert_eq!(table_rows(&core, &mut filter), None, "hidden table");
-    assert!(core.execute("table").is_ok());
+    assert!(core.execute("view-close confirm=true").is_ok());
+    assert_eq!(table_rows(&core, &mut filters), None, "closed table view");
+    assert!(core.execute(&open).is_ok());
+    let view = core.focus_path().view.expect("table view");
 
-    core.set_table_search("no-such-cell");
+    assert!(core.set_table_search_for(view, "no-such-cell"));
     assert_eq!(
-        table_rows(&core, &mut filter),
+        table_rows(&core, &mut filters),
         Some(format!("0/{total} rows"))
     );
+    let filter = filters.get(&view).expect("table filter cache");
     assert!(filter.matched().is_empty());
+
+    let series = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        core.execute(&format!("open {} x=x y=y place=new", quote(&series)))
+            .is_ok()
+    );
+    assert_eq!(core.view_kind_for(view), Some(ViewKind::Table));
+    assert_eq!(
+        table_rows(&core, &mut filters),
+        None,
+        "a focused graphical view hides table rows"
+    );
+    let graph_context = context_text(&core);
+    assert!(graph_context.contains(" | points "), "{graph_context}");
+    assert!(!graph_context.contains("rows"), "{graph_context}");
+    assert!(core.execute(&format!("view-focus {}", view.get())).is_ok());
+    assert_eq!(
+        table_rows(&core, &mut filters),
+        Some(format!("0/{total} rows")),
+        "focusing the table view restores its rows"
+    );
 }
 
 #[test]
@@ -188,19 +230,34 @@ fn table_dataset_selector_switches_the_shown_dataset() {
         core.execute(&format!("open {} x=x y=y", quote(&series)))
             .is_ok()
     );
-    assert_eq!(core.table().columns, ["x", "y"]);
+    let plot = core.focus_path().view.expect("plot view");
+    assert!(
+        core.view_table_for(plot).is_none(),
+        "visual open does not create a table view"
+    );
 
     let ohlc = format!(
         "{}/../vvv-core/tests/fixtures/ohlc.csv",
         env!("CARGO_MANIFEST_DIR")
     );
     assert!(core.execute(&format!("open {}", quote(&ohlc))).is_ok());
-    assert_eq!(core.table().columns[0], "time");
+    let table = core.focus_path().view.expect("table view");
+    assert_eq!(core.view_kind_for(table), Some(ViewKind::Table));
+    let state = core.view_table_for(table).expect("table state");
+    let data = core.table_data_for(table).expect("table data");
+    assert_eq!(data.columns[0], "time");
+    assert_eq!(state.columns.visible(), vec![true; data.columns.len()]);
     let revision = core.table_revision();
 
     assert!(core.execute("table dataset=1").is_ok());
-    assert_eq!(core.table().columns, ["x", "y"]);
+    let state = core.view_table_for(table).expect("table state");
+    assert_eq!(state.columns.visible(), [true, true]);
     assert!(core.table_revision() > revision);
+    assert_eq!(
+        core.table_data_for(table).map(|data| data.columns.clone()),
+        Some(vec!["x".to_string(), "y".to_string()])
+    );
+    assert!(core.activate_view(plot).is_ok());
     assert_eq!(
         core.dataset_path().and_then(|path| path.file_name()),
         Some(std::ffi::OsStr::new("series.csv"))
@@ -208,10 +265,10 @@ fn table_dataset_selector_switches_the_shown_dataset() {
 }
 
 #[test]
-fn dataset_only_open_focuses_table_and_preserves_focus_path() {
+fn dataset_only_open_focuses_a_new_table_view() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
-    let path = app.core.focus_snapshot();
+    let before = app.core.focus_snapshot();
     app.core.set_keyboard_focus(KeyboardFocus::Chart);
 
     let series = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
@@ -221,35 +278,59 @@ fn dataset_only_open_focuses_table_and_preserves_focus_path() {
         &format!("open {}", quote(&series)),
     );
     assert!(
-        app.status.ends_with("no view created"),
+        app.status.ends_with("table view 2 created"),
         "status: {}",
         app.status
     );
-    assert!(app.core.show_table());
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Table);
-    assert_eq!(app.core.focus_snapshot(), path);
+    assert_ne!(app.core.focus_snapshot(), before);
+    assert_eq!(app.core.focus_coordinates(), "v:2");
+    let table = app.core.focus_path().view.expect("table view");
+    assert_eq!(app.core.view_kind_for(table), Some(ViewKind::Table));
+    assert_eq!(
+        app.core
+            .view_table_for(table)
+            .map(|state| state.dataset.get()),
+        Some(1)
+    );
 
-    app.sync_table_focus();
-    assert!(app.table_state.focused);
+    app.sync_surfaces();
+    assert!(
+        app.table_states
+            .get(&table)
+            .is_some_and(|state| state.focused),
+        "new table view owns table keyboard focus"
+    );
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Table);
-    assert_eq!(app.core.focus_snapshot(), path);
+    assert_eq!(app.core.focus_coordinates(), "v:2");
 }
 
 #[test]
-fn context_text_lists_annotations_when_present() {
+fn context_text_lists_annotations_on_graphical_views_only() {
     let mut core = CoreState::new();
     core.create_view();
     assert!(core.execute("vline 42").is_ok());
+    let empty = context_text(&core);
+    assert!(!empty.contains("points"), "{empty}");
+    assert!(!empty.contains("annotations"), "{empty}");
+
+    let mut core = CoreState::new();
+    let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        core.execute(&format!("open {} x=x y=y", quote(&path)))
+            .is_ok()
+    );
+    assert!(core.execute("vline 1").is_ok());
     let text = context_text(&core);
-    assert!(text.contains("annotations 1"));
+    assert!(text.contains("points "), "{text}");
+    assert!(text.contains("annotations 1"), "{text}");
 }
 
 #[test]
 fn status_clipboard_text_includes_status_and_context() {
     let core = CoreState::new();
     let ready = status_clipboard_text("", &core);
-    assert!(ready.starts_with("ready | "));
-    assert!(ready.contains("<none>"));
+    assert_eq!(ready, "ready | <none>");
 
     let text = status_clipboard_text("error: bad\nsecond", &core);
     assert!(text.contains("error: bad | second"));

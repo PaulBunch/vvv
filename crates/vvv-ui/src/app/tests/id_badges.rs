@@ -205,3 +205,42 @@ fn chart_panel_paints_id_badges_only_while_prompt_is_active() {
     assert_eq!(*color, text_color);
     assert!(pos.x > view_rect.center().x && pos.y < view_rect.center().y);
 }
+
+#[test]
+fn table_view_gets_an_id_badge_while_prompt_is_active() {
+    let mut app = test_app();
+    let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+    app.run_line(&format!("open {}", quote(&path)));
+    let view = app.core.focus_path().view.expect("table view");
+    let rects = view_rects(&app.core, screen_rect());
+    let table_rect = rects
+        .iter()
+        .find(|(id, _)| *id == view)
+        .map(|(_, rect)| *rect)
+        .expect("table rect");
+    let badges = id_badges(&app.core, &rects, &app.surfaces, true);
+    assert_eq!(badges.len(), 1);
+    assert_eq!(badges[0].text, format!("v:{}", view.get()));
+    assert_eq!(badges[0].rect, table_rect);
+
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    app.prompt.activate();
+    let mut output = ctx.run_ui(raw_input(), |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+    let texts = badge_texts(&output);
+    let expected = format!("v:{}", view.get());
+    let (pos, _, _) = texts
+        .iter()
+        .find(|(_, label, _)| label == &expected)
+        .expect("table badge text missing");
+    assert!(pos.x > table_rect.center().x && pos.y < table_rect.center().y);
+    let plates = badge_plates(&output);
+    assert!(
+        plates.iter().any(|plate| {
+            (plate.right() - table_rect.right()).abs() < 0.01
+                && (plate.top() - table_rect.top()).abs() < 0.01
+        }),
+        "table badge plate not pinned to the cell top-right"
+    );
+}

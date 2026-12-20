@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vvv_core::{AxisKind, CoreState, KeyboardFocus, Viewport};
+use vvv_core::{AxisKind, CoreState, KeyboardFocus, ViewKind, Viewport};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,19 +50,29 @@ fn minimal_acceptance_scenario() -> Result<(), Box<dyn std::error::Error>> {
     assert_ne!(viewport, Viewport::default());
     let annotations = state.annotations().to_vec();
     let focus_path = state.focus_snapshot();
+    let plot = state.focus_path().view.ok_or("plot view")?;
 
-    // Opening an ambiguous two-numeric-column file adds only a dataset,
-    // switches the table panel and moves keyboard focus to the table.
+    // Opening an ambiguous two-numeric-column file registers its dataset and
+    // creates a focused table view without touching the existing plot view.
     let ambiguous = fixture("simple.csv");
     let output = state.execute(&open_command(&ambiguous))?;
-    assert!(output.message.contains("no view created"));
+    assert!(
+        output.message.contains("table view 2 created"),
+        "{}",
+        output.message
+    );
     assert_eq!(state.datasets().len(), 2);
-    assert_eq!(state.focus_snapshot(), focus_path);
+    let table = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(state.view_kind_for(table), Some(ViewKind::Table));
+    assert_eq!(state.focus_coordinates(), "v:2");
     assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
-    assert!(state.show_table());
+    assert!(state.view_table_for(table).is_some());
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+    assert_eq!(state.view_annotations_for(plot), annotations.as_slice());
+
+    state.execute(&format!("view-focus {}", plot.get()))?;
     assert_eq!(state.annotations(), annotations.as_slice());
     assert_eq!(state.viewport(), viewport);
-
     let status = state.execute("status")?;
     assert!(status.message.contains("datasets:"));
     assert!(

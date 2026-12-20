@@ -3,6 +3,8 @@
 
 //! Headless domain core state shared by the CLI, GUI, and future MCP.
 
+mod table;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -176,8 +178,43 @@ pub struct DatasetSummary {
     pub name: String,
     /// Source file path.
     pub path: PathBuf,
-    /// Whether the dataset is displayed in the focused view or the open table.
+    /// Whether the dataset feeds the focused view or any table view.
     pub displayed: bool,
+}
+
+/// Per-view state of a dataset-backed table view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableViewState {
+    /// Dataset shown by the table view.
+    pub dataset: DatasetId,
+    /// Per-column visibility.
+    pub columns: TableColumns,
+    /// Current search substring.
+    pub search: String,
+    /// Whether the row-number gutter is shown.
+    pub row_numbers: bool,
+    /// Column gap override; `None` uses [`DEFAULT_TABLE_PAD`].
+    pub pad: Option<usize>,
+}
+
+impl TableViewState {
+    /// Fresh table state for `dataset` with `column_count` visible columns.
+    #[must_use]
+    pub fn new(dataset: DatasetId, column_count: usize) -> Self {
+        Self {
+            dataset,
+            columns: TableColumns::all_visible(column_count),
+            search: String::new(),
+            row_numbers: true,
+            pad: None,
+        }
+    }
+
+    /// Spaces between table columns.
+    #[must_use]
+    pub fn gap(&self) -> usize {
+        self.pad.unwrap_or(DEFAULT_TABLE_PAD)
+    }
 }
 
 /// Per-view content: resolved series, materialized data and view-only state.
@@ -196,14 +233,8 @@ pub(crate) struct ViewContent {
     pub(crate) primary_pane_height_css: Option<f32>,
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
+    pub(crate) table: Option<TableViewState>,
 }
-
-static EMPTY_TABLE: TableData = TableData {
-    columns: Vec::new(),
-    rows: Vec::new(),
-    x: None,
-    series: Vec::new(),
-};
 
 static EMPTY_PANE_STYLES: BTreeMap<PaneId, PaneStyle> = BTreeMap::new();
 
@@ -214,8 +245,6 @@ pub struct CoreState {
     pub(crate) profile_store: Option<PathBuf>,
     pub(crate) datasets: Vec<DatasetEntry>,
     pub(crate) next_dataset_id: u32,
-    pub(crate) table_dataset: Option<DatasetId>,
-    pub(crate) columns: TableColumns,
     pub(crate) generation: u64,
     pub(crate) data_generation: u64,
     pub(crate) table_revision: u64,
@@ -223,10 +252,6 @@ pub struct CoreState {
     pub(crate) viewport_revision: u64,
     pub(crate) layout_revision: u64,
     pub(crate) annotations_generation: u64,
-    pub(crate) show_table: bool,
-    pub(crate) show_row_numbers: bool,
-    pub(crate) table_pad: Option<usize>,
-    pub(crate) table_search: String,
     pub(crate) layout: SplitSide,
     pub(crate) layout_area_css: Option<(f32, f32)>,
     pub(crate) focus: FocusState,
@@ -243,8 +268,6 @@ impl Default for CoreState {
             profile_store: None,
             datasets: Vec::new(),
             next_dataset_id: 1,
-            table_dataset: None,
-            columns: TableColumns::default(),
             generation: 0,
             data_generation: 0,
             table_revision: 0,
@@ -252,10 +275,6 @@ impl Default for CoreState {
             viewport_revision: 0,
             layout_revision: 0,
             annotations_generation: 0,
-            show_table: false,
-            show_row_numbers: true,
-            table_pad: None,
-            table_search: String::new(),
             layout: SplitSide::default(),
             layout_area_css: None,
             focus: FocusState::default(),
@@ -474,13 +493,32 @@ impl CoreState {
             .map_or_else(ViewState::default, |content| content.view)
     }
 
-    /// Selected dataset shown by the data-table panel.
-    #[must_use]
-    pub fn table_dataset_id(&self) -> Option<DatasetId> {
-        self.table_dataset
+    /// Resolves a `dataset=<id|name>` reference against registered datasets.
+    ///
+    /// # Errors
+    ///
+    /// Human-readable message for an unknown or ambiguous reference.
+    pub fn resolve_dataset_ref(&self, reference: &str) -> Result<DatasetId, String> {
+        if let Some(id) = DatasetId::parse(reference) {
+            if self.dataset(id).is_some() {
+                return Ok(id);
+            }
+            return Err(format!("unknown dataset `{reference}`"));
+        }
+        let matches: Vec<DatasetId> = self
+            .datasets
+            .iter()
+            .filter(|entry| entry.name() == reference)
+            .map(|entry| entry.id)
+            .collect();
+        match matches.as_slice() {
+            [id] => Ok(*id),
+            [] => Err(format!("unknown dataset `{reference}`")),
+            _ => Err(format!("ambiguous dataset `{reference}`; use a Dataset id")),
+        }
     }
 
-    /// Revision bumped when the table dataset or its displayed state changes.
+    /// Revision bumped when any table-view state changes.
     #[must_use]
     pub fn table_revision(&self) -> u64 {
         self.table_revision
@@ -509,11 +547,17 @@ impl CoreState {
         self.table_revision = self.table_revision.wrapping_add(1);
     }
 
-    /// Whether a dataset feeds the focused view or is shown in the open table.
+    /// Whether a dataset feeds the focused view or is shown in any table view.
     pub(crate) fn dataset_displayed(&self, id: DatasetId) -> bool {
         let in_view = self.focus.focused_view().is_some()
             && self.view_series().iter().any(|series| series.dataset == id);
-        in_view || (self.show_table && self.table_dataset == Some(id))
+        let in_table = self.views.values().any(|content| {
+            content
+                .table
+                .as_ref()
+                .is_some_and(|table| table.dataset == id)
+        });
+        in_view || in_table
     }
 
     /// Returns the number of loaded series on the focused view.
@@ -526,74 +570,6 @@ impl CoreState {
     #[must_use]
     pub fn data(&self) -> Option<&Dataset> {
         self.focused_content().map(|content| &content.data)
-    }
-
-    /// The raw tabular snapshot of the selected table dataset (empty before `open`).
-    #[must_use]
-    pub fn table(&self) -> &TableData {
-        self.table_dataset
-            .and_then(|id| self.dataset(id))
-            .map_or(&EMPTY_TABLE, |entry| &entry.table)
-    }
-
-    /// Per-column visibility for the data-table panel.
-    #[must_use]
-    pub fn table_columns(&self) -> &TableColumns {
-        &self.columns
-    }
-
-    /// Mutable column visibility (header clicks and the column menu).
-    #[must_use]
-    pub fn table_columns_mut(&mut self) -> &mut TableColumns {
-        &mut self.columns
-    }
-
-    /// Whether the data-table side panel is shown.
-    #[must_use]
-    pub fn show_table(&self) -> bool {
-        self.show_table
-    }
-
-    /// Whether the data table draws its original row-number gutter.
-    #[must_use]
-    pub fn row_numbers(&self) -> bool {
-        self.show_row_numbers
-    }
-
-    /// Sets the row-number gutter (the column menu and `table numbers=`).
-    pub fn set_row_numbers(&mut self, on: bool) {
-        self.show_row_numbers = on;
-    }
-
-    /// Spaces between table columns; `2` until `table pad=<n>` overrides it.
-    #[must_use]
-    pub fn table_pad(&self) -> usize {
-        self.table_pad.unwrap_or(DEFAULT_TABLE_PAD)
-    }
-
-    /// Current data-table search substring (shared by `table search=` and the
-    /// GUI search box).
-    #[must_use]
-    pub fn table_search(&self) -> &str {
-        &self.table_search
-    }
-
-    /// Replaces the data-table search substring (`table search=` and the GUI
-    /// search box edit this same value).
-    pub fn set_table_search(&mut self, query: &str) {
-        self.table_search = query.to_string();
-    }
-
-    /// Raw rows, column visibility and the editable search string for the
-    /// data-table panel (split so the panel can edit the query while reading
-    /// the table).
-    #[must_use]
-    pub fn table_panel_parts(&mut self) -> (&TableData, &TableColumns, &mut String) {
-        let table = self
-            .table_dataset
-            .and_then(|id| self.datasets.iter().find(|entry| entry.id == id))
-            .map_or(&EMPTY_TABLE, |entry| &entry.table);
-        (table, &self.columns, &mut self.table_search)
     }
 
     /// Path of the focused view's dataset, if it has series.

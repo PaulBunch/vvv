@@ -56,6 +56,7 @@ impl CoreState {
         }
         super::super::options::ensure_options(command, ALLOWED)?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("series-style", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         if let Some(pane) = self.target_pane(command, view)?
             && pane != PRIMARY_PANE

@@ -10,4 +10,5 @@ mod overlay;
 mod render;
 mod status;
 mod support;
+mod tables;
 mod views;

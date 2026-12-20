@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Bottom panel: the idle status bar, the command line and the data-table
-//! panel, plus the status/clipboard helpers they share.
+//! Bottom panel: the idle status bar and command line, plus the
+//! status/clipboard helpers they share.
+
+use std::collections::BTreeMap;
 
 use eframe::egui;
 
 use vvv_chart::theme::GRUVBOX_DARK;
-use vvv_core::{CoreState, KeyboardFocus};
+use vvv_core::{CoreState, KeyboardFocus, ViewId, ViewKind};
 
-use crate::table::{TableAction, TableFilter};
+use crate::table::TableFilter;
 use crate::theme;
 
 use super::VvvApp;
@@ -19,10 +21,6 @@ use super::input::CommandKeys;
 /// `1 px` top separator. Kept constant between idle and command modes so the
 /// chart never jumps.
 pub(super) const BOTTOM_HEIGHT: f32 = theme::CHROME_HEIGHT + 1.0;
-/// Table panel width: fixed while empty, the default while populated.
-const TABLE_WIDTH: f32 = 400.0;
-/// Minimum width of the populated table panel.
-const TABLE_MIN_WIDTH: f32 = 240.0;
 
 impl VvvApp {
     pub(super) fn bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -120,10 +118,13 @@ impl VvvApp {
         let dataset = dataset_name(&self.core);
         let message = display_status(&self.status);
         let points = status_points(&self.core);
-        let annotations = self.core.annotations().len();
-        // The table row counter lives here, so it must be computed before the
-        // table panel draws; `table_rows` refreshes the matched cache itself.
-        let rows = table_rows(&self.core, &mut self.table_filter);
+        let annotations = if is_graphical(&self.core) {
+            self.core.annotations().len()
+        } else {
+            0
+        };
+        // `table_rows` refreshes the focused table view's matched cache itself.
+        let rows = table_rows(&self.core, &mut self.table_filters);
         let focus = focus_coordinates(&self.core);
         let message_color = if message.starts_with("error") {
             GRUVBOX_DARK.status_danger
@@ -147,12 +148,14 @@ impl VvvApp {
                     ));
                     ui.add_space(theme::STATUS_GAP);
                 }
-                ui.add(egui::Label::new(
-                    egui::RichText::new(points)
-                        .font(theme::meta_font())
-                        .color(theme::color(GRUVBOX_DARK.text_muted)),
-                ));
-                ui.add_space(theme::STATUS_GAP);
+                if let Some(points) = points {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(points)
+                            .font(theme::meta_font())
+                            .color(theme::color(GRUVBOX_DARK.text_muted)),
+                    ));
+                    ui.add_space(theme::STATUS_GAP);
+                }
                 if annotations > 0 {
                     ui.add(egui::Label::new(
                         egui::RichText::new(format!("{annotations} ann"))
@@ -289,119 +292,6 @@ impl VvvApp {
         // Keep keyboard focus in the command line while it is open.
         output.response.request_focus();
     }
-
-    pub(super) fn table_panel(&mut self, ui: &mut egui::Ui) {
-        let generation = self.core.table_revision();
-        let numbers = self.core.row_numbers();
-        let pad = self.core.table_pad();
-        let (table, columns, query) = self.core.table_panel_parts();
-        let has_data = !table.rows.is_empty();
-
-        let panel = egui::Panel::right("vvv-table")
-            // Full-bleed content: the rows clip at the window edge, and the
-            // search/header separators span the whole panel width.
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::color(GRUVBOX_DARK.raised))
-                    .inner_margin(egui::Margin::ZERO),
-            )
-            // Draw the structural separator ourselves (below) so it uses the
-            // `separator` token without any hover highlight.
-            .show_separator_line(false);
-        // Empty: a snug fixed width around the placeholder; populated:
-        // resizable within an explicit minimum (the boundary stops hard at the
-        // minimum).
-        let panel = if has_data {
-            panel
-                .resizable(true)
-                .default_size(TABLE_WIDTH)
-                .min_size(TABLE_MIN_WIDTH)
-        } else {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let text_width = ui
-                .painter()
-                .layout_no_wrap(
-                    crate::table::EMPTY_LABEL.to_owned(),
-                    font,
-                    egui::Color32::WHITE,
-                )
-                .size()
-                .x;
-            panel.resizable(false).exact_size(text_width + 2.0 * 20.0)
-        };
-        let mut action = None;
-        let response = panel.show(ui, |ui| {
-            let content = ui.max_rect();
-            let view = crate::table::TableView {
-                keys: !self.prompt.is_active() && self.table_state.focused,
-                numbers,
-                pad,
-            };
-            action = crate::table::show(
-                ui,
-                table,
-                generation,
-                query,
-                &mut self.table_filter,
-                columns,
-                &mut self.table_state,
-                view,
-            );
-            content
-        });
-        // Column visibility is core state; apply the panel's request after the
-        // frame so the header and body collapse together.
-        if let Some(action) = action {
-            match action {
-                TableAction::Hide(column) => self.core.table_columns_mut().hide(column),
-                TableAction::Toggle(column) => self.core.table_columns_mut().toggle(column),
-                TableAction::ShowAll => self.core.table_columns_mut().show_all(),
-                TableAction::ToggleNumbers => {
-                    self.core.set_row_numbers(!self.core.row_numbers());
-                }
-            }
-        }
-        // The content rect is the table's real extent; the panel's own response
-        // rect can spill a few pixels past the status bar.
-        let rect = response.inner;
-
-        // A press anywhere in the panel moves keyboard focus to its rows.
-        let pressed_inside = ui.ctx().input(|input| {
-            input.pointer.any_pressed()
-                && input
-                    .pointer
-                    .interact_pos()
-                    .is_some_and(|pos| rect.contains(pos))
-        });
-        if pressed_inside {
-            self.table_state.focused = true;
-            if !self.prompt.is_active() {
-                self.core.set_keyboard_focus(KeyboardFocus::Table);
-            }
-        }
-
-        // Structural separator between the chart and the table (ui-style
-        // `separator`), drawn without any hover highlight.
-        ui.painter().vline(
-            rect.left() + 0.5,
-            rect.y_range(),
-            egui::Stroke::new(1.0, theme::color(GRUVBOX_DARK.separator)),
-        );
-
-        if has_data {
-            // Use the column-resize cursor (vertical bar with left/right
-            // arrows) across the whole hoverable band, matching the hit area
-            // egui gives the resize handle (grab radius plus interact radius).
-            let grab = ui.style().interaction.resize_grab_radius_side
-                + ui.style().interaction.interact_radius;
-            if let Some(pos) = ui.ctx().input(|input| input.pointer.hover_pos())
-                && (pos.x - rect.left()).abs() <= grab
-                && rect.y_range().contains(pos.y)
-            {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
-            }
-        }
-    }
 }
 
 /// Compact focus coordinates for the status and command bars.
@@ -409,13 +299,13 @@ pub(super) fn focus_coordinates(core: &CoreState) -> String {
     core.focus_coordinates()
 }
 
-/// Focused view dataset, falling back to the dataset selected for the table
-/// when no view is focused (dataset-only sessions).
+/// Focused view dataset, falling back to the focused table view's dataset
+/// when the view has no series.
 fn display_dataset_path(core: &CoreState) -> Option<&std::path::Path> {
     core.dataset_path().or_else(|| {
-        core.table_dataset_id()
-            .and_then(|id| core.dataset(id))
-            .map(|entry| entry.path.as_path())
+        let view = core.focus_path().view?;
+        let dataset = core.view_table_for(view)?.dataset;
+        core.dataset(dataset).map(|entry| entry.path.as_path())
     })
 }
 
@@ -448,28 +338,38 @@ fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// Compact point count: the most stable status number, so it sits at the right
-/// edge of the status bar.
-pub(super) fn status_points(core: &CoreState) -> String {
-    format!("{} pts", core.point_count())
+fn focused_kind(core: &CoreState) -> Option<ViewKind> {
+    let view = core.focus_path().view?;
+    core.view_kind_for(view)
 }
 
-/// `matched/total rows` for the status bar, only while the table panel is
-/// shown with data; `None` otherwise.
-pub(super) fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<String> {
-    if !core.show_table() {
+fn is_graphical(core: &CoreState) -> bool {
+    matches!(focused_kind(core), Some(ViewKind::Plot | ViewKind::Chart))
+}
+
+/// Compact point count for a graphical focused view, the most stable status
+/// number, so it sits at the right edge of the status bar.
+pub(super) fn status_points(core: &CoreState) -> Option<String> {
+    is_graphical(core).then(|| format!("{} pts", core.point_count()))
+}
+
+/// `matched/total rows` for the status bar, computed only for the focused
+/// table view with that view's cached filter.
+pub(super) fn table_rows(
+    core: &CoreState,
+    filters: &mut BTreeMap<ViewId, TableFilter>,
+) -> Option<String> {
+    let view = core.focus_path().view?;
+    if core.view_kind_for(view) != Some(ViewKind::Table) {
         return None;
     }
-    let table = core.table();
+    let state = core.view_table_for(view)?;
+    let table = core.table_data_for(view)?;
     if table.rows.is_empty() {
         return None;
     }
-    filter.refresh(
-        core.table_search(),
-        table,
-        core.table_columns(),
-        core.table_revision(),
-    );
+    let filter = filters.entry(view).or_default();
+    filter.refresh(&state.search, table, &state.columns, core.table_revision());
     Some(format!(
         "{}/{} rows",
         filter.matched().len(),
@@ -481,21 +381,34 @@ pub(super) fn table_rows(core: &CoreState, filter: &mut TableFilter) -> Option<S
 pub(super) fn context_text(core: &CoreState) -> String {
     let dataset = display_dataset_path(core)
         .map_or_else(|| "<none>".to_string(), |path| path.display().to_string());
-    let viewport = core.viewport();
-    let mut text = format!(
-        "{} | points {} | x [{:.3}, {:.3}] y [{:.3}, {:.3}]",
-        dataset,
-        core.point_count(),
-        viewport.x_min,
-        viewport.x_max,
-        viewport.y_min,
-        viewport.y_max
-    );
-    let annotations = core.annotations().len();
-    if annotations > 0 {
-        text.push_str(&format!(" | annotations {annotations}"));
+    match focused_kind(core) {
+        Some(ViewKind::Plot | ViewKind::Chart) => {
+            let viewport = core.viewport();
+            let mut text = format!(
+                "{} | points {} | x [{:.3}, {:.3}] y [{:.3}, {:.3}]",
+                dataset,
+                core.point_count(),
+                viewport.x_min,
+                viewport.x_max,
+                viewport.y_min,
+                viewport.y_max
+            );
+            let annotations = core.annotations().len();
+            if annotations > 0 {
+                text.push_str(&format!(" | annotations {annotations}"));
+            }
+            text
+        }
+        Some(ViewKind::Table) => {
+            let rows = core
+                .focus_path()
+                .view
+                .and_then(|view| core.table_data_for(view))
+                .map_or(0, |table| table.rows.len());
+            format!("{dataset} | rows {rows}")
+        }
+        Some(ViewKind::Empty) | None => dataset,
     }
-    text
 }
 
 /// Text copied by `Ctrl+C` when no text selection owns the copy.

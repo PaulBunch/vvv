@@ -4,8 +4,8 @@
 //! Introspection commands: status, data table, and help.
 
 use crate::profile::ParsingProfile;
-use crate::state::{DatasetId, DatasetSummary};
-use crate::{AxisKind, CoreState, Viewport};
+use crate::state::{DatasetSummary, TableViewState};
+use crate::{AxisKind, CoreState, ViewKind, Viewport};
 
 use super::catalog::{catalog, find, help_catalog_message, help_detail_message};
 use super::options::{
@@ -51,11 +51,20 @@ impl CoreState {
         } else {
             coordinates
         };
+        let table_dataset = self
+            .focus_path()
+            .view
+            .filter(|&view| self.view_table_for(view).is_some())
+            .or_else(|| {
+                self.view_ids()
+                    .find(|&view| self.view_table_for(view).is_some())
+            })
+            .and_then(|view| self.view_table_for(view).map(|state| state.dataset));
         let report = StatusReport {
             dataset: dataset_path.clone(),
             datasets: datasets.clone(),
             focus: focus.clone(),
-            table_dataset: self.table_dataset,
+            table_dataset,
             points,
             series: series.clone(),
             axis,
@@ -156,8 +165,9 @@ impl CoreState {
         })
     }
 
-    /// Toggles the data-table side panel; `dataset=` selects the shown dataset
-    /// and `numbers=`, `pad=`, `hide=` and `search=` configure it.
+    /// Configures a table view: target from `view=` or the focused view,
+    /// initialize an empty view with `dataset=`, and set `numbers=`, `pad=`,
+    /// `hide=` and `search=`. Never moves focus.
     pub(super) fn command_table(
         &mut self,
         command: &Command,
@@ -171,14 +181,8 @@ impl CoreState {
             )));
         }
         if command.options.is_empty() {
-            self.show_table = !self.show_table;
-            return Ok(CommandOutput::new(if self.show_table {
-                "table shown".to_string()
-            } else {
-                "table hidden".to_string()
-            }));
+            return Err(CommandError::execution("table: needs options or dataset="));
         }
-
         let mut dataset_ref = None;
         let mut numbers = None;
         let mut pad = None;
@@ -186,6 +190,7 @@ impl CoreState {
         let mut search = None;
         for (key, value) in &command.options {
             match key.as_str() {
+                "view" => {}
                 "dataset" => {
                     if value.trim().is_empty() {
                         return Err(CommandError::execution(
@@ -212,7 +217,7 @@ impl CoreState {
                 other => {
                     if matches!(
                         other,
-                        "view" | "pane" | "axis" | "axes" | "series" | "group" | "panel"
+                        "pane" | "axis" | "axes" | "series" | "group" | "panel"
                     ) {
                         return Err(CommandError::execution(format!(
                             "table: selector `{other}=` is not supported by this command"
@@ -224,41 +229,91 @@ impl CoreState {
                 }
             }
         }
+        let has_update = dataset_ref.is_some()
+            || numbers.is_some()
+            || pad.is_some()
+            || hide_value.is_some()
+            || search.is_some();
+        let view = self.target_view(command)?;
+        let kind = self
+            .view_kind_for(view)
+            .ok_or_else(|| CommandError::execution(format!("table: unknown view `{view}`")))?;
+        if matches!(kind, ViewKind::Plot | ViewKind::Chart) {
+            return Err(CommandError::execution(format!(
+                "table: view {view} is a {} view; table applies to empty or table views",
+                kind.as_str()
+            )));
+        }
+        if !has_update {
+            return Err(CommandError::execution("table: needs options or dataset="));
+        }
 
-        let selected_dataset = match dataset_ref {
-            Some(reference) => Some(resolve_table_dataset(&self.datasets, reference)?),
-            None => self.table_dataset,
+        let current = self.view_table_for(view).cloned();
+        let final_dataset = match dataset_ref {
+            Some(reference) => Some(
+                self.resolve_dataset_ref(reference)
+                    .map_err(|message| CommandError::execution(format!("table: {message}")))?,
+            ),
+            None => current.as_ref().map(|state| state.dataset),
         };
+        if kind == ViewKind::Empty && final_dataset.is_none() {
+            return Err(CommandError::execution(format!(
+                "table: view {view} is empty; specify dataset=<id|name> to create a table view"
+            )));
+        }
         let hidden_columns = match hide_value {
             Some(value) => {
-                let Some(entry) = selected_dataset.and_then(|id| self.dataset(id)) else {
+                let Some(id) = final_dataset else {
                     return Err(CommandError::execution(
-                        "table: no dataset; open a file first".to_string(),
+                        "table: no dataset; open a file first",
                     ));
+                };
+                let Some(entry) = self.dataset(id) else {
+                    return Err(CommandError::execution(format!(
+                        "table: unknown dataset `{id}`"
+                    )));
                 };
                 Some(resolve_hidden_columns(&entry.table.columns, value)?)
             }
             None => None,
         };
 
-        self.show_table = true;
         let mut message = Vec::new();
-        if let Some(id) = selected_dataset
-            && dataset_ref.is_some()
-        {
-            if self.table_dataset != Some(id) {
+        let mut next = match current.clone() {
+            Some(mut state) => {
+                if dataset_ref.is_some() {
+                    let Some(target) = final_dataset else {
+                        return Err(CommandError::execution(
+                            "table: no dataset; open a file first",
+                        ));
+                    };
+                    if state.dataset != target {
+                        let columns = self
+                            .dataset(target)
+                            .map_or(0, |entry| entry.table.columns.len());
+                        state.dataset = target;
+                        state.columns = crate::TableColumns::all_visible(columns);
+                        state.search.clear();
+                    }
+                    message.push(format!("dataset {target}"));
+                }
+                state
+            }
+            None => {
+                let Some(id) = final_dataset else {
+                    return Err(CommandError::execution(format!(
+                        "table: view {view} is empty; specify dataset=<id|name> to create a table view"
+                    )));
+                };
                 let columns = self
                     .dataset(id)
                     .map_or(0, |entry| entry.table.columns.len());
-                self.table_dataset = Some(id);
-                self.columns = crate::TableColumns::all_visible(columns);
-                self.table_search.clear();
-                self.touch_table();
+                message.push(format!("dataset {id}"));
+                TableViewState::new(id, columns)
             }
-            message.push(format!("dataset {id}"));
-        }
+        };
         if let Some(numbers) = numbers {
-            self.set_row_numbers(numbers);
+            next.row_numbers = numbers;
             message.push(if numbers {
                 "row numbers on".to_string()
             } else {
@@ -266,23 +321,23 @@ impl CoreState {
             });
         }
         if let Some(pad) = pad {
-            self.table_pad = Some(pad);
+            next.pad = Some(pad);
             message.push(format!("column gap {pad}"));
         }
         if let Some(hidden) = hidden_columns {
+            let dataset = next.dataset;
             let names: Vec<String> = {
-                let Some(entry) = self.table_dataset.and_then(|id| self.dataset(id)) else {
-                    return Err(CommandError::execution(
-                        "table: no dataset; open a file first".to_string(),
-                    ));
+                let Some(entry) = self.dataset(dataset) else {
+                    return Err(CommandError::execution(format!(
+                        "table: unknown dataset `{dataset}`"
+                    )));
                 };
                 hidden
                     .iter()
                     .map(|&index| entry.table.columns[index].clone())
                     .collect()
             };
-            self.columns.set_hidden(&hidden);
-            self.touch_table();
+            next.columns.set_hidden(&hidden);
             if hidden.is_empty() {
                 message.push("all columns visible".to_string());
             } else {
@@ -290,13 +345,24 @@ impl CoreState {
             }
         }
         if let Some(query) = search {
-            self.set_table_search(&query);
-            self.touch_table();
+            next.search = query.clone();
             if query.is_empty() {
                 message.push("search cleared".to_string());
             } else {
                 message.push(format!("search `{query}`"));
             }
+        }
+        let created = kind == ViewKind::Empty;
+        let changed = created || current.as_ref() != Some(&next);
+        if let Some(content) = self.content_mut(view) {
+            content.table = Some(next);
+        }
+        if created {
+            let _ = self.set_view_kind(view, ViewKind::Table);
+            let _ = self.focus.set_view_active_pane(view, None);
+        }
+        if changed {
+            self.touch_table();
         }
         Ok(CommandOutput::new(message.join(", ")))
     }
@@ -395,32 +461,4 @@ fn profile_label(profile: &ParsingProfile) -> String {
         "{name} delimiter={delimiter} header={} trim={} comment={comment} on-error={on_error}",
         profile.parsing.format.header, profile.parsing.format.trim
     )
-}
-
-fn resolve_table_dataset(
-    datasets: &[crate::DatasetEntry],
-    reference: &str,
-) -> Result<DatasetId, CommandError> {
-    if let Some(id) = DatasetId::parse(reference) {
-        if datasets.iter().any(|entry| entry.id == id) {
-            return Ok(id);
-        }
-        return Err(CommandError::execution(format!(
-            "table: unknown dataset `{reference}`"
-        )));
-    }
-    let matches: Vec<DatasetId> = datasets
-        .iter()
-        .filter(|entry| entry.name() == reference)
-        .map(|entry| entry.id)
-        .collect();
-    match matches.as_slice() {
-        [id] => Ok(*id),
-        [] => Err(CommandError::execution(format!(
-            "table: unknown dataset `{reference}`"
-        ))),
-        _ => Err(CommandError::execution(format!(
-            "table: ambiguous dataset `{reference}`; use a Dataset id"
-        ))),
-    }
 }

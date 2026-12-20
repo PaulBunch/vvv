@@ -426,7 +426,7 @@ impl FocusState {
 
     /// Sets a view's kind and keeps its remembered active pane consistent.
     ///
-    /// A chart view needs the primary pane; plot and empty views have none.
+    /// A chart view needs the primary pane; plot, empty and table views have none.
     ///
     /// # Errors
     ///
@@ -633,7 +633,7 @@ pub enum KeyboardFocus {
     /// Chart canvas.
     #[default]
     Chart,
-    /// Data-table panel or search field.
+    /// Focused table view or its search field.
     Table,
     /// In-GUI `:` command bar.
     CommandBar,

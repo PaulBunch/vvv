@@ -52,7 +52,7 @@ impl TableData {
     }
 }
 
-/// Per-column visibility for the data-table panel (`true` = shown).
+/// Per-column visibility for a table view (`true` = shown).
 ///
 /// Visibility is core state so the `table hide=` command, the in-GUI column
 /// menu and future MCP calls all change the same thing.

@@ -38,8 +38,11 @@ fn open_creates_focuses_and_reuses_the_root_view() -> TestResult {
     assert_eq!(state.focus_coordinates(), "v:1");
     assert_eq!(state.resolve_view(None)?, ViewId(1));
 
-    // `open` replaces content of the focused view; focus and id stay.
-    state.execute(&format!("open {}", quote(&fixture("simple.csv"))))?;
+    // `open place=replace` replaces content of the focused view; focus and id stay.
+    state.execute(&format!(
+        "open {} x=x y=y place=replace",
+        quote(&fixture("simple.csv"))
+    ))?;
     assert_eq!(state.focus_path().view, Some(ViewId(1)));
     assert_eq!(
         state.focus_state().view_ids().collect::<Vec<_>>(),
@@ -507,6 +510,23 @@ fn snapshot_round_trips_layout_tree_and_view_kinds() -> TestResult {
     assert_eq!(restored.view_kind_for(two), Some(ViewKind::Empty));
     assert_eq!(restored.view_ratio_for(one), Some(0.3));
     assert_eq!(restored.focus_snapshot().layout, snapshot.layout);
+    Ok(())
+}
+
+#[test]
+fn snapshot_round_trips_table_kind_and_restores_it_empty() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("open {}", quote(&fixture("simple.csv"))))?;
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
+
+    let json = serde_json::to_string(&state.focus_snapshot())?;
+    assert!(json.contains("\"kind\":\"table\""), "{json}");
+    let decoded: FocusSnapshot = serde_json::from_str(&json)?;
+    let mut restored = CoreState::new();
+    restored.restore_focus_snapshot(decoded);
+    assert_eq!(restored.view_kind_for(view), Some(ViewKind::Empty));
+    assert!(restored.view_table_for(view).is_none());
     Ok(())
 }
 

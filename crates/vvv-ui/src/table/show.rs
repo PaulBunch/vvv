@@ -18,7 +18,7 @@ use super::style::{
 use super::types::{EMPTY_LABEL, TableAction, TableFilter, TableState, TableView};
 use crate::theme;
 
-/// Draws the read-only table panel from a [`TableData`] snapshot.
+/// Draws the read-only table view from a [`TableData`] snapshot.
 ///
 /// `generation` is the core `table_revision`, so the matched rows are rebuilt
 /// only when a new dataset, query or column visibility changes. Returns the

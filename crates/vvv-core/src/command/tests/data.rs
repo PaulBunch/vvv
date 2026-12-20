@@ -71,7 +71,7 @@ fn invalid_csv_is_reported_with_line_number() {
 }
 
 #[test]
-fn ambiguous_open_is_dataset_only_and_shows_the_table() -> TestResult {
+fn ambiguous_open_creates_a_focused_table_view() -> TestResult {
     let mut state = CoreState::new();
     let path = fixture("simple.csv");
     let output = state.execute(&open_command(&path))?;
@@ -80,7 +80,11 @@ fn ambiguous_open_is_dataset_only_and_shows_the_table() -> TestResult {
             .message
             .starts_with(&format!("opened {}", path.display()))
     );
-    assert!(output.message.contains("dataset 1 added; no view created"));
+    assert!(
+        output
+            .message
+            .contains("dataset 1 added; table view 1 created")
+    );
     assert_eq!(state.datasets().len(), 1);
     assert_eq!(
         state
@@ -88,16 +92,30 @@ fn ambiguous_open_is_dataset_only_and_shows_the_table() -> TestResult {
             .map(|entry| entry.path.as_path()),
         Some(path.as_path())
     );
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(1)));
-    assert!(state.show_table());
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(view.get(), 1);
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
+    assert_eq!(
+        state.view_table_for(view).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+    let table = state.view_table_for(view).ok_or("table state")?;
+    assert!(table.row_numbers, "row numbers default on");
+    assert_eq!(table.pad, None);
+    assert_eq!(table.gap(), DEFAULT_TABLE_PAD);
+    assert_eq!(table.search, "");
+    assert_eq!(table.columns.visible(), [true, true]);
     assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
-    assert!(state.focus_path().view.is_none());
-    assert_eq!(state.focus_coordinates(), "");
-    assert!(state.data().is_none());
+    assert_eq!(state.focus_coordinates(), "v:1");
+    assert!(state.data().is_some_and(Dataset::is_empty));
+    assert_eq!(state.point_count(), 0);
     assert_eq!(state.data_generation(), 0);
     assert!(state.table_revision() > 0);
-    assert_eq!(state.table().columns, ["x", "y"]);
-    assert_eq!(state.table().rows.len(), 3);
+    assert!(state.view_panes(view).is_empty());
+    assert!(!state.view_is_ohlc(view));
+    let data = state.table_data_for(view).ok_or("table data")?;
+    assert_eq!(data.columns, ["x", "y"]);
+    assert_eq!(data.rows.len(), 3);
     Ok(())
 }
 
@@ -146,14 +164,16 @@ fn auto_timestamp_and_one_numeric_column_visualizes() -> TestResult {
 }
 
 #[test]
-fn ohlc_without_mapping_is_dataset_only() -> TestResult {
+fn ohlc_without_mapping_creates_a_table_view() -> TestResult {
     let mut state = CoreState::new();
     let output = state.execute(&open_command(&fixture("ohlc.csv")))?;
-    assert!(output.message.contains("no view created"));
-    assert!(state.data().is_none());
-    assert!(state.focus_path().view.is_none());
+    assert!(output.message.contains("table view 1 created"));
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
+    assert!(state.view_series_for(view).is_empty());
+    assert!(state.view_panes(view).is_empty());
     assert_eq!(state.datasets().len(), 1);
-    assert!(state.show_table());
+    assert!(state.view_table_for(view).is_some());
     assert_eq!(state.keyboard_focus(), KeyboardFocus::Table);
     Ok(())
 }
@@ -256,29 +276,133 @@ fn open_rejects_invalid_placement_combinations() -> TestResult {
 }
 
 #[test]
-fn open_dataset_only_rejects_placement_keys() -> TestResult {
+fn open_dataset_only_uses_standard_placement_rules() -> TestResult {
     let path = quote(&fixture("simple.csv").to_string_lossy());
-    for options in ["place=new", "place=replace", "split=right", "view=1"] {
-        let mut state = CoreState::new();
-        if options == "view=1" {
-            state.create_view();
-        }
-        let error = state
-            .execute(&format!("open {path} {options}"))
-            .expect_err(options);
-        assert!(
-            error.to_string().contains("dataset-only"),
-            "{options}: {error}"
-        );
-        assert_eq!(
-            state.focus_path().view,
-            if options == "view=1" {
-                ViewId::new(1)
-            } else {
-                None
-            }
-        );
-    }
+    let mut state = CoreState::new();
+    state.execute(&format!("open {path}"))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Table));
+
+    let error = state
+        .execute(&format!("open {path} split=left"))
+        .expect_err("split without place=new");
+    assert!(
+        error
+            .to_string()
+            .contains("split= requires explicit place=new"),
+        "{error}"
+    );
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [one]);
+
+    state.execute(&format!("open {path} place=new split=left"))?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    assert_ne!(two, one);
+    assert_eq!(state.view_kind_for(two), Some(ViewKind::Table));
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, one]);
+
+    let error = state
+        .execute(&format!("open {path} view={}", one.get()))
+        .expect_err("view without place=replace");
+    assert!(
+        error
+            .to_string()
+            .contains("view= requires explicit place=replace"),
+        "{error}"
+    );
+    assert_eq!(state.focus_path().view, Some(two));
+
+    let error = state
+        .execute(&format!("open {path} place=new view={}", one.get()))
+        .expect_err("place=new with view");
+    assert!(
+        error
+            .to_string()
+            .contains("place=new cannot be combined with view="),
+        "{error}"
+    );
+    let error = state
+        .execute(&format!("open {path} place=replace split=left"))
+        .expect_err("replace with split");
+    assert!(
+        error
+            .to_string()
+            .contains("split= requires explicit place=new"),
+        "{error}"
+    );
+    let error = state
+        .execute(&format!("open {path} place=sideways"))
+        .expect_err("bad place");
+    assert!(error.to_string().contains("unknown place"), "{error}");
+    let error = state
+        .execute(&format!("open {path} split=centre"))
+        .expect_err("bad split");
+    assert!(error.to_string().contains("unknown split"), "{error}");
+    assert_eq!(
+        state.datasets().len(),
+        1,
+        "validation errors register nothing"
+    );
+
+    let output = state.execute(&format!("open {path} place=replace view={}", one.get()))?;
+    assert!(
+        output
+            .message
+            .contains(&format!("table view {one} replaced")),
+        "{}",
+        output.message
+    );
+    assert_eq!(state.view_kind_for(one), Some(ViewKind::Table));
+    assert_eq!(state.focus_path().view, Some(one));
+    assert_eq!(state.view_ids().collect::<Vec<_>>(), [two, one]);
+    Ok(())
+}
+
+#[test]
+fn open_dataset_only_replaces_a_graphical_view_with_a_table_view() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let view = state.focus_path().view.ok_or("view")?;
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Plot));
+    let output = state.execute(&format!(
+        "{} place=replace",
+        open_command(&fixture("simple.csv"))
+    ))?;
+    assert!(
+        output.message.contains("table view 1 replaced"),
+        "{}",
+        output.message
+    );
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
+    assert!(state.view_series_for(view).is_empty());
+    assert!(state.data().is_some_and(Dataset::is_empty));
+    assert_eq!(
+        state.view_table_for(view).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+    assert!(state.view_panes(view).is_empty());
+    Ok(())
+}
+
+#[test]
+fn visual_open_does_not_mutate_existing_table_views() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&open_command(&fixture("simple.csv")))?;
+    let table_view = state.focus_path().view.ok_or("table view")?;
+    state.execute("table hide=y search=1 pad=4 numbers=false")?;
+    state.execute(&format!(
+        "{} x=date y=close",
+        open_command(&fixture("timestamp.csv"))
+    ))?;
+    let visual = state.focus_path().view.ok_or("visual view")?;
+    assert_ne!(visual, table_view);
+    assert_eq!(state.view_kind_for(visual), Some(ViewKind::Plot));
+    assert!(state.view_table_for(visual).is_none());
+    let table = state.view_table_for(table_view).ok_or("table state")?;
+    assert_eq!(table.dataset, DatasetId::new(1).ok_or("id")?);
+    assert_eq!(table.columns.visible(), [true, false]);
+    assert_eq!(table.search, "1");
+    assert_eq!(table.pad, Some(4));
+    assert!(!table.row_numbers);
     Ok(())
 }
 

@@ -84,6 +84,7 @@ impl CoreState {
         let dataset_ref = dataset_ref
             .ok_or_else(|| CommandError::execution("series-add: missing dataset=<id|name>"))?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("series-add", view)?;
         let current_kind = self
             .view_kind_for(view)
             .ok_or_else(|| CommandError::execution(format!("series-add: unknown view `{view}`")))?;
@@ -283,6 +284,7 @@ impl CoreState {
             None => None,
         };
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("series-remove", view)?;
         let content = self.content(view).ok_or_else(|| {
             CommandError::execution(format!("series-remove: unknown view `{view}`"))
         })?;
@@ -381,6 +383,7 @@ impl CoreState {
         ensure_max_positional(command, 0)?;
         ensure_options(command, &["view"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("series-list", view)?;
         let content = self.content(view).ok_or_else(|| {
             CommandError::execution(format!("series-list: unknown view `{view}`"))
         })?;

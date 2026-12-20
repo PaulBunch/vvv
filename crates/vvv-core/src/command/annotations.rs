@@ -19,6 +19,7 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis", "view"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("vline", view)?;
         ensure_max_positional(command, 1)?;
         let x_raw = required_arg(command, 0, "<x>")?;
         let x = self.parse_x_coordinate_on(view, "vline", x_raw, "<x>")?;
@@ -46,6 +47,7 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis", "pane", "view"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("hline", view)?;
         let on_ohlc = self.view_is_ohlc(view);
         ensure_max_positional(command, 1)?;
         let y = number_arg(command, 0, "<y>")?;
@@ -110,6 +112,7 @@ impl CoreState {
     ) -> Result<CommandOutput, CommandError> {
         ensure_options(command, &["label", "axis", "view"])?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("zone", view)?;
         ensure_max_positional(command, 2)?;
         let x1_raw = required_arg(command, 0, "<x1>")?;
         let x2_raw = required_arg(command, 1, "<x2>")?;
@@ -149,6 +152,7 @@ impl CoreState {
         ensure_options(command, &["view", "pane", "confirm"])?;
         ensure_max_positional(command, 0)?;
         let view = self.target_view(command)?;
+        self.ensure_graphical_view("clear-annotations", view)?;
         let pane = self.target_pane(command, view)?;
         let matches = |annotation: &Annotation| match annotation {
             Annotation::HorizontalLine { pane: target, .. } => {

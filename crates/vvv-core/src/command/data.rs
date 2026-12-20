@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use crate::csv::{ParseSummary, ProfileParse};
 use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
-use crate::state::{DatasetEntry, DatasetId, SplitSide, ViewContent, ViewSeries};
-use crate::{CoreState, Dataset, MarkKind, SeriesId, TableColumns, ViewKind, ViewState};
+use crate::state::{DatasetEntry, DatasetId, SplitSide, TableViewState, ViewContent, ViewSeries};
+use crate::{CoreState, Dataset, MarkKind, SeriesId, ViewKind, ViewState};
 
 use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
@@ -245,17 +245,34 @@ impl CoreState {
             }
         };
 
+        let effective_place = place_mode.unwrap_or(PlaceMode::New);
+        if view_selector.is_some() && place_mode.is_none() {
+            return Err(CommandError::execution(
+                "open: view= requires explicit place=replace (default placement is place=new)",
+            ));
+        }
+        if matches!(place_mode, Some(PlaceMode::New)) && view_selector.is_some() {
+            return Err(CommandError::execution(
+                "open: place=new cannot be combined with view=; use place=replace to target an existing view",
+            ));
+        }
+        if split_side.is_some() && !matches!(place_mode, Some(PlaceMode::New)) {
+            return Err(CommandError::execution(
+                "open: split= requires explicit place=new",
+            ));
+        }
+        let replace_target = if matches!(effective_place, PlaceMode::Replace) {
+            resolved_view.or_else(|| self.focus.focused_view())
+        } else {
+            None
+        };
+
         match prepared {
             Prepared::DatasetOnly {
                 existing,
                 new_entry,
                 summary,
             } => {
-                if resolved_view.is_some() || place_mode.is_some() || split_side.is_some() {
-                    return Err(CommandError::execution(
-                        "open: dataset-only open cannot use view=, place= or split=; pass explicit mapping",
-                    ));
-                }
                 let (dataset_id, added) = if let Some(id) = existing {
                     (id, false)
                 } else {
@@ -267,21 +284,43 @@ impl CoreState {
                     self.next_dataset_id = self.next_dataset_id.max(id.get().saturating_add(1));
                     (id, true)
                 };
-                let table_len = self
+                let column_count = self
                     .dataset(dataset_id)
                     .map_or(0, |entry| entry.table.columns.len());
-                self.table_dataset = Some(dataset_id);
-                self.columns = TableColumns::all_visible(table_len);
-                self.table_search.clear();
-                self.show_table = true;
+                let replaced =
+                    matches!(effective_place, PlaceMode::Replace) && replace_target.is_some();
+                let view = match effective_place {
+                    PlaceMode::Replace => match replace_target {
+                        Some(id) => id,
+                        None => self.create_placed_view(ViewKind::Table, self.layout),
+                    },
+                    PlaceMode::New => {
+                        let side = split_side.unwrap_or(self.layout);
+                        self.create_placed_view(ViewKind::Table, side)
+                    }
+                };
+                let content = ViewContent {
+                    table: Some(TableViewState::new(dataset_id, column_count)),
+                    ..ViewContent::default()
+                };
+                self.views.insert(view, content);
+                let _ = self.set_view_kind(view, ViewKind::Table);
+                let _ = self.focus.set_view_active_pane(view, None);
+                self.activate_view(view)
+                    .map_err(|error| CommandError::execution(format!("open: {error}")))?;
                 self.touch_table();
+                let sync_notice = self.sync_revalidate_view(view);
                 self.set_keyboard_focus(KeyboardFocus::Table);
                 self.profile = active_profile;
                 let mut message = format!(
-                    "opened {}: dataset {dataset_id} {}; no view created",
+                    "opened {}: dataset {dataset_id} {}; table view {view} {}",
                     path.display(),
-                    if added { "added" } else { "reused" }
+                    if added { "added" } else { "reused" },
+                    if replaced { "replaced" } else { "created" }
                 );
+                if let Some(notice) = sync_notice {
+                    message.push_str(&notice.message(view));
+                }
                 if summary.skipped > 0 {
                     message.push_str(&format!("\n{summary}"));
                 }
@@ -312,27 +351,6 @@ impl CoreState {
                 let dataset_id = existing
                     .or_else(|| new_entry.as_ref().map(|entry| entry.id))
                     .ok_or_else(|| CommandError::execution("open: missing dataset id"))?;
-                let effective_place = place_mode.unwrap_or(PlaceMode::New);
-                if view_selector.is_some() && place_mode.is_none() {
-                    return Err(CommandError::execution(
-                        "open: view= requires explicit place=replace (default placement is place=new)",
-                    ));
-                }
-                if matches!(place_mode, Some(PlaceMode::New)) && view_selector.is_some() {
-                    return Err(CommandError::execution(
-                        "open: place=new cannot be combined with view=; use place=replace to target an existing view",
-                    ));
-                }
-                if split_side.is_some() && !matches!(place_mode, Some(PlaceMode::New)) {
-                    return Err(CommandError::execution(
-                        "open: split= requires explicit place=new",
-                    ));
-                }
-                let replace_target = if matches!(effective_place, PlaceMode::Replace) {
-                    resolved_view.or_else(|| self.focus.focused_view())
-                } else {
-                    None
-                };
                 let existing_kind = replace_target.and_then(|id| self.view_kind_for(id));
                 if let Some(kind @ (ViewKind::Plot | ViewKind::Chart)) = existing_kind
                     && kind != mapping_kind
@@ -347,7 +365,7 @@ impl CoreState {
                 let view_kind = match existing_kind {
                     Some(ViewKind::Plot) => ViewKind::Plot,
                     Some(ViewKind::Chart) => ViewKind::Chart,
-                    Some(ViewKind::Empty) | None => mapping_kind,
+                    Some(ViewKind::Empty | ViewKind::Table) | None => mapping_kind,
                 };
                 let chart_style = replace_target
                     .and_then(|view| self.content(view))
@@ -373,11 +391,9 @@ impl CoreState {
                     })
                     .collect();
 
-                let dataset_id = if let Some(id) = existing {
+                if existing.is_none() {
                     // Reuse keeps the registered dataset and its initial mapping;
                     // the view owns its own materialized mapping.
-                    id
-                } else {
                     let Some(mut entry) = new_entry else {
                         return Err(CommandError::execution("open: missing dataset entry"));
                     };
@@ -387,8 +403,7 @@ impl CoreState {
                     let id = entry.id;
                     self.datasets.push(entry);
                     self.next_dataset_id = self.next_dataset_id.max(id.get().saturating_add(1));
-                    id
-                };
+                }
 
                 let view = match effective_place {
                     PlaceMode::Replace => match replace_target {
@@ -410,6 +425,7 @@ impl CoreState {
                     primary_pane_height_css,
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
+                    table: None,
                 };
                 self.views.insert(view, content);
                 let _ = self.set_view_kind(view, view_kind);
@@ -417,11 +433,6 @@ impl CoreState {
                     view,
                     (view_kind == ViewKind::Chart).then_some(PRIMARY_PANE),
                 );
-                let table_len = table.columns.len();
-                self.table_dataset = Some(dataset_id);
-                self.columns = TableColumns::all_visible(table_len);
-                self.table_search.clear();
-                self.touch_table();
                 self.profile = active_profile;
                 self.data_generation = self.data_generation.wrapping_add(1);
                 self.touch_presentation();

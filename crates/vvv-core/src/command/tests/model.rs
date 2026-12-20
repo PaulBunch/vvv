@@ -281,41 +281,88 @@ fn series_ids_restart_on_view_replacement() -> TestResult {
 }
 
 #[test]
-fn table_panel_is_decoupled_from_the_focused_view() -> TestResult {
+fn table_views_are_per_view_and_graphical_views_are_independent() -> TestResult {
     let mut state = CoreState::new();
     let simple = fixture("simple.csv");
     state.execute(&open_command(&simple))?;
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(1)));
-    assert!(state.focus_path().view.is_none());
-
-    let timestamp = fixture("timestamp.csv");
-    state.execute(&open_command(&timestamp))?;
-    let view = state.focus_path().view.ok_or("view")?;
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(2)));
-    assert_eq!(state.table().columns, ["date", "close"]);
-
-    state.execute(&open_command(&simple))?;
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(1)));
-    assert_eq!(state.table().columns, ["x", "y"]);
-    assert_eq!(state.focus_path().view, Some(view));
+    let table_one = state.focus_path().view.ok_or("table one")?;
+    assert_eq!(state.view_kind_for(table_one), Some(ViewKind::Table));
     assert_eq!(
-        state.dataset_path(),
-        Some(timestamp.as_path()),
-        "the focused view keeps showing its dataset"
+        state.view_table_for(table_one).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
     );
 
-    let output = state.execute("table dataset=2")?;
+    let timestamp = fixture("timestamp.csv");
+    state.execute(&format!("{} x=date y=close", open_command(&timestamp)))?;
+    let plot = state.focus_path().view.ok_or("plot view")?;
+    assert_ne!(plot, table_one);
+    assert_eq!(state.view_kind_for(plot), Some(ViewKind::Plot));
+    assert!(state.view_table_for(plot).is_none());
+    assert_eq!(
+        state.view_table_for(table_one).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+
+    state.execute(&format!("{} place=new", open_command(&simple)))?;
+    let table_two = state.focus_path().view.ok_or("table two")?;
+    assert_ne!(table_two, table_one);
+    assert_eq!(state.view_kind_for(table_two), Some(ViewKind::Table));
+    assert_eq!(
+        state.view_table_for(table_two).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+
+    let output = state.execute("table dataset=2 hide=date")?;
     assert!(output.message.contains("dataset 2"), "{}", output.message);
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(2)));
-    assert_eq!(state.table().columns, ["date", "close"]);
+    assert_eq!(
+        state.view_table_for(table_two).map(|table| table.dataset),
+        Some(DatasetId::new(2).ok_or("id")?)
+    );
+    assert_eq!(
+        state
+            .view_table_for(table_two)
+            .ok_or("table two")?
+            .columns
+            .visible(),
+        [false, true]
+    );
+    assert_eq!(
+        state.view_table_for(table_one).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+    assert_eq!(
+        state
+            .view_table_for(table_one)
+            .ok_or("table one")?
+            .columns
+            .visible(),
+        [true, true]
+    );
+    assert_eq!(state.focus_path().view, Some(table_two));
 
     state.execute("table dataset=timestamp")?;
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(2)));
+    assert_eq!(
+        state.view_table_for(table_two).map(|table| table.dataset),
+        Some(DatasetId::new(2).ok_or("id")?)
+    );
+    state.execute("table dataset=1")?;
+    assert_eq!(
+        state
+            .view_table_for(table_two)
+            .ok_or("table two")?
+            .columns
+            .visible(),
+        [true, true],
+        "switching datasets resets hidden columns"
+    );
     let error = state
         .execute("table dataset=9")
         .expect_err("unknown dataset");
     assert!(error.to_string().contains("unknown dataset"), "{error}");
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(2)));
+    assert_eq!(
+        state.view_table_for(table_two).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
     Ok(())
 }
 
@@ -339,8 +386,15 @@ fn table_dataset_name_must_be_unique() -> TestResult {
         .expect_err("duplicate names require an id");
     assert!(error.to_string().contains("ambiguous dataset"), "{error}");
     state.execute("table dataset=1")?;
-    assert_eq!(state.table_dataset_id(), Some(DatasetId(1)));
-    assert_eq!(state.table().rows[0], ["1", "2"]);
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(
+        state.view_table_for(view).map(|table| table.dataset),
+        Some(DatasetId::new(1).ok_or("id")?)
+    );
+    assert_eq!(
+        state.table_data_for(view).ok_or("table data")?.rows[0],
+        ["1", "2"]
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     Ok(())
@@ -356,16 +410,16 @@ fn status_reports_datasets_and_focus() -> TestResult {
     let Some(Payload::Status(report)) = output.payload.clone() else {
         return Err("missing status payload".into());
     };
-    assert_eq!(report.focus, "<none>");
+    assert_eq!(report.focus, "view:1");
     assert_eq!(report.dataset, None);
     assert_eq!(report.table_dataset, Some(DatasetId(1)));
     assert_eq!(report.datasets.len(), 1);
     assert!(
         report.datasets[0].displayed,
-        "dataset shown in the table panel"
+        "dataset shown in the focused table view"
     );
     assert!(output.message.contains("dataset: <none>"));
-    assert!(output.message.contains("focus: <none>"));
+    assert!(output.message.contains("focus: view:1"));
     assert!(
         output
             .message
@@ -381,11 +435,22 @@ fn status_reports_datasets_and_focus() -> TestResult {
     let Some(Payload::Status(report)) = output.payload else {
         return Err("missing status payload".into());
     };
-    assert_eq!(report.focus, "view:1");
-    assert_eq!(report.table_dataset, Some(DatasetId(2)));
+    assert_eq!(report.focus, "view:2");
+    assert_eq!(report.dataset, Some(timestamp));
+    assert_eq!(
+        report.table_dataset,
+        Some(DatasetId(1)),
+        "the first table view keeps dataset 1"
+    );
     assert_eq!(report.datasets.len(), 2);
-    assert!(!report.datasets[0].displayed);
-    assert!(report.datasets[1].displayed);
+    assert!(
+        report.datasets[0].displayed,
+        "dataset 1 is shown in the table view"
+    );
+    assert!(
+        report.datasets[1].displayed,
+        "dataset 2 feeds the focused graphical view"
+    );
     assert!(output.message.contains("displayed"));
     Ok(())
 }
@@ -559,6 +624,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
         "view-close",
         "layout",
         "view-sync",
+        "table",
     ];
     for name in targeted {
         let spec = find(name).ok_or(name)?;
@@ -583,16 +649,14 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
             .map(|selector| selector.key),
         Some("view")
     );
-    assert_eq!(
-        find("table").map(|spec| spec.target),
-        Some(TargetClass::Global)
-    );
-    assert_eq!(
-        find("table")
-            .and_then(|spec| spec.selectors.first())
-            .map(|selector| selector.key),
-        Some("dataset")
-    );
+    let table = find("table").ok_or("table")?;
+    assert_eq!(table.target, TargetClass::Targeted);
+    for key in ["view", "dataset"] {
+        assert!(
+            table.selectors.iter().any(|selector| selector.key == key),
+            "table missing selector {key}"
+        );
+    }
     let view_style = find("view-style").ok_or("view-style")?;
     for key in ["axes", "view", "pane"] {
         assert!(
@@ -642,6 +706,7 @@ fn command_spec_metadata_describes_every_command() -> TestResult {
 
     let detail = state.execute("help table")?;
     assert!(detail.message.contains("selectors:"));
+    assert!(detail.message.contains("view=<id>"));
     assert!(detail.message.contains("dataset=<id|name>"));
     assert!(detail.message.contains("options:"));
     assert!(detail.message.contains("numbers=<bool>"));
@@ -663,7 +728,7 @@ fn dataset_and_series_ids_parse_and_display() -> TestResult {
 }
 
 #[test]
-fn open_view_selector_validates_even_for_dataset_only_files() {
+fn open_view_selector_validates_even_for_dataset_only_files() -> TestResult {
     let mut state = CoreState::new();
     let path = quote(&fixture("simple.csv").to_string_lossy());
     let error = state
@@ -672,15 +737,30 @@ fn open_view_selector_validates_even_for_dataset_only_files() {
     assert!(error.to_string().contains("unknown view `9`"), "{error}");
     assert!(state.datasets().is_empty());
 
-    assert!(
-        state
-            .execute(&open_command(&fixture("timestamp.csv")))
-            .is_ok()
-    );
+    state.execute(&open_command(&fixture("timestamp.csv")))?;
+    let view = state.focus_path().view.ok_or("view")?;
     let error = state
-        .execute(&format!("open {path} view=1"))
-        .expect_err("dataset-only cannot target a view");
-    assert!(error.to_string().contains("dataset-only"), "{error}");
+        .execute(&format!("open {path} view={}", view.get()))
+        .expect_err("dataset-only view needs place=replace");
+    assert!(
+        error
+            .to_string()
+            .contains("view= requires explicit place=replace"),
+        "{error}"
+    );
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Plot));
+
+    let output = state.execute(&format!("open {path} place=replace view={}", view.get()))?;
+    assert!(
+        output
+            .message
+            .contains(&format!("table view {view} replaced")),
+        "{}",
+        output.message
+    );
+    assert_eq!(state.view_kind_for(view), Some(ViewKind::Table));
+    assert_eq!(state.focus_path().view, Some(view));
+    Ok(())
 }
 
 #[test]

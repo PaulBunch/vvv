@@ -115,19 +115,32 @@ fn failed_open_keeps_the_presentation_revision() -> TestResult {
 }
 
 #[test]
-fn table_panel_parts_share_the_search_string() {
+fn table_parts_share_the_search_string() -> TestResult {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/simple.csv");
     let mut state = CoreState::new();
-    assert_eq!(state.table_search(), "");
+    state.execute(&format!("open \"{}\"", path.display()))?;
+    let view = state.focus_path().view.ok_or("table view")?;
+    assert_eq!(
+        state.view_table_for(view).map(|s| s.search.as_str()),
+        Some("")
+    );
 
-    state.set_table_search("open high");
-    let (_, _, query) = state.table_panel_parts();
-    assert_eq!(query, "open high", "the panel edits the core value");
+    state.set_table_search_for(view, "open high");
+    let (_, _, query) = state.table_parts_for(view).ok_or("table parts")?;
+    assert_eq!(query, "open high", "the UI edits the core value");
     query.push('!');
-    assert_eq!(state.table_search(), "open high!", "edits write back");
+    assert_eq!(
+        state
+            .view_table_for(view)
+            .map(|table| table.search.as_str()),
+        Some("open high!"),
+        "edits write back"
+    );
 
-    state.set_table_search("");
-    let (_, _, query) = state.table_panel_parts();
-    assert!(query.is_empty(), "clearing the command clears the panel");
+    state.set_table_search_for(view, "");
+    let (_, _, query) = state.table_parts_for(view).ok_or("table parts")?;
+    assert!(query.is_empty(), "clearing the command clears the search");
+    Ok(())
 }
 
 #[test]

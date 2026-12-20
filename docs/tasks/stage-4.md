@@ -143,7 +143,7 @@ Constraints:
 
 ## 4.12 Data-table polish
 
-Deferred from the Stage 2 table panel.
+Deferred from the Stage 2 data table (now a `table` view).
 
 Goal: polish the data-table interactions and scrollbars.
 

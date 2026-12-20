@@ -14,7 +14,7 @@ use ferrochart_core::interaction::{
     WheelDelta,
 };
 
-use vvv_core::{KeyboardFocus, ViewId};
+use vvv_core::{KeyboardFocus, ViewId, ViewKind};
 
 use super::SeparatorDrag;
 use super::VvvApp;
@@ -105,19 +105,24 @@ impl VvvApp {
             return out;
         }
 
+        let chart_rects: Vec<(ViewId, egui::Rect)> = rects
+            .iter()
+            .copied()
+            .filter(|&(view, _)| self.core.view_kind_for(view) != Some(ViewKind::Table))
+            .collect();
         let separators = rects_area(rects)
             .map(|area| view_separators(&self.core, area))
             .unwrap_or_default();
         let time_ms = ctx.input(|input| input.time * 1000.0);
         let wants_keyboard = ctx.egui_wants_keyboard_input();
         let rect_of = |view: ViewId| {
-            rects
+            chart_rects
                 .iter()
                 .find(|(id, _)| *id == view)
                 .map(|(_, rect)| *rect)
         };
         let hit = |pos: egui::Pos2| {
-            rects
+            chart_rects
                 .iter()
                 .find(|(_, rect)| rect.contains(pos))
                 .map(|(view, _)| *view)
@@ -198,7 +203,7 @@ impl VvvApp {
                                     out.entry(cap).or_default(),
                                 );
                             }
-                            for (view, _) in rects {
+                            for (view, _) in &chart_rects {
                                 if *view == cap {
                                     continue;
                                 }
@@ -210,7 +215,7 @@ impl VvvApp {
                                 }
                             }
                         } else {
-                            for (view, rect) in rects {
+                            for (view, rect) in &chart_rects {
                                 let Some(surface) = self.surfaces.get_mut(view) else {
                                     continue;
                                 };
@@ -261,10 +266,7 @@ impl VvvApp {
                                 continue;
                             };
                             let _ = self.core.activate_view(view);
-                            self.table_state.focused = false;
-                            if self.core.keyboard_focus() == KeyboardFocus::Table {
-                                self.core.set_keyboard_focus(KeyboardFocus::Chart);
-                            }
+                            self.clear_table_focus();
                             let Some(surface) = self.surfaces.get_mut(&view) else {
                                 continue;
                             };
@@ -349,7 +351,7 @@ impl VvvApp {
                                     out.entry(cap).or_default(),
                                 );
                             }
-                            for (view, _) in rects {
+                            for (view, _) in &chart_rects {
                                 if *view == cap {
                                     continue;
                                 }
@@ -361,7 +363,7 @@ impl VvvApp {
                                 }
                             }
                         } else {
-                            for (view, rect) in rects {
+                            for (view, rect) in &chart_rects {
                                 let Some(surface) = self.surfaces.get_mut(view) else {
                                     continue;
                                 };

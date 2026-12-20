@@ -208,6 +208,41 @@ fn render_smoke_draws_rows() {
 }
 
 #[test]
+fn empty_table_renders_the_placeholder_label() {
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let data = vvv_core::TableData::default();
+    let mut filter = TableFilter::default();
+    let mut state = TableState::default();
+    let columns = TableColumns::all_visible(0);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(600.0, 400.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| {
+        show(
+            ui,
+            &data,
+            0,
+            &mut String::new(),
+            &mut filter,
+            &columns,
+            &mut state,
+            TableView::default(),
+        );
+    });
+    output.textures_delta.clear();
+    let text = rendered_text(&output);
+    assert!(
+        text.contains(crate::table::EMPTY_LABEL),
+        "empty table did not render the placeholder: {text:?}"
+    );
+}
+
+#[test]
 fn large_table_is_virtualized() {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);

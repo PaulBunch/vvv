@@ -193,12 +193,12 @@ fn dataset_only_open_reports_dataset_and_status_lists_datasets()
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
     assert!(stdout.contains(&format!(
-        "opened {}: dataset 1 added; no view created",
+        "opened {}: dataset 1 added; table view 1 created",
         path.display()
     )));
     assert!(stdout.contains("dataset: <none>"));
-    assert!(stdout.contains(&format!("datasets: 1=series {}", path.display())));
-    assert!(stdout.contains("focus: <none>"));
+    assert!(stdout.contains(&format!("datasets: 1=series {} displayed", path.display())));
+    assert!(stdout.contains("focus: view:1"));
     assert!(output.stderr.is_empty());
     Ok(())
 }
@@ -222,6 +222,50 @@ fn table_dataset_selector_switches_the_shown_dataset() -> Result<(), Box<dyn std
     let stdout = String::from_utf8(output.stdout)?;
     assert!(stdout.contains("dataset 2, hidden time"), "{stdout}");
     assert!(stdout.contains("dataset 1, hidden y"), "{stdout}");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn table_view_lifecycle_and_targeted_command_through_cli() -> Result<(), Box<dyn std::error::Error>>
+{
+    let series = fixture("series.csv");
+    let open_visual = format!("{} x=x y=y", open_command(&series));
+    let open_table = open_command(&series);
+    let output = vvv()
+        .args([
+            "exec",
+            open_visual.as_str(),
+            open_table.as_str(),
+            "view-focus 1",
+            "table view=2 dataset=1 hide=y search=1 numbers=false",
+            "view-list format=list",
+            "view-close view=2 confirm=true",
+            "dataset-list",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains("dataset 1, row numbers off, hidden y, search `1`"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("id=2 type=table focused=false dataset=1:series series=0"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("id=1 type=plot focused=true dataset=1:series series=1"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("closed view 2"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "id=1 name=series path={} displayed=true",
+            series.display()
+        )),
+        "{stdout}"
+    );
     assert!(output.stderr.is_empty());
     Ok(())
 }
@@ -489,7 +533,7 @@ fn dataset_list_reports_datasets_and_profile_through_cli() -> Result<(), Box<dyn
     let stdout = String::from_utf8(output.stdout)?;
     assert!(
         stdout.contains(&format!(
-            "id=1 name=series path={} displayed=false",
+            "id=1 name=series path={} displayed=true",
             series.display()
         )),
         "{stdout}"

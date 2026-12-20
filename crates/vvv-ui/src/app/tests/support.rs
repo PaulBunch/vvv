@@ -13,7 +13,6 @@ use vvv_core::CoreState;
 use crate::app::VvvApp;
 use crate::app::input::apply_line;
 use crate::prompt::CommandPrompt;
-use crate::table::{TableFilter, TableState};
 
 pub(super) fn quote(value: &str) -> String {
     let mut quoted = String::from("\"");
@@ -90,9 +89,8 @@ pub(super) fn test_app() -> VvvApp {
         quit_requested: false,
         capture: None,
         separator_drag: None,
-        table_filter: TableFilter::default(),
-        table_state: TableState::default(),
-        table_was_open: false,
+        table_filters: BTreeMap::new(),
+        table_states: BTreeMap::new(),
         result_overlay: None,
         result_scroll: 0.0,
         result_max_scroll: 0.0,
