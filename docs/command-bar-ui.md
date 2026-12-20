@@ -82,7 +82,7 @@ Entered exclusively by pressing `:`.
 - Multi-column grid of candidates, **always full window width**, flush against the command bar (zero gap).
 - Each cell / entry shows **only the canonical command name** in `text.ui` (`13 px` monospace). Aliases are not displayed in Level-1 (they remain available for typing and are shown in the Level-2 card).
 - No signatures, descriptions, hotkey labels, or other secondary information inside the Level-1 grid. Additional information belongs exclusively to the Level-2 card. This keeps visual noise low and keeps the user’s attention on the chart and the task.
-- Row height is `24 px` (line ratio `1.85`, between Helix `20/15` and Zed `33/14`) with no vertical padding; at most **10 rows** are visible, so the popup is at most `240 px` high.
+- Row height is `24 px` (line ratio `1.85`, between Helix `20/15` and Zed `33/14`) with `4 px` vertical padding above and below the rows; at most **10 rows** are visible, so the popup is at most `248 px` high.
 - Columns are equal width and fill the window without a partial column. With `MAX = 320 px`:
   `columns = max(1, ceil(width / MAX))`; `column_width = width / columns`.
   Examples: `959 px → 3 × 320`, `1568 px → 5 × 314`, `1920 px → 6 × 320`, `2560 px → 8 × 320`.
@@ -91,7 +91,7 @@ Entered exclusively by pressing `:`.
 - Candidates fill the grid column-major: top-to-bottom within a column, then the next column. `Tab` / `Shift+Tab` follow the same visual order.
 - **Nothing is highlighted** when the prompt opens or while the user types. The first highlight appears only after explicit list navigation (`Tab` / `Shift+Tab` / `Ctrl+N` / `Ctrl+P`), and any text edit clears it again.
 - The highlighted candidate gets an inverted filled plate sized to the command text (Helix-style rectangle), with the single accent radius from `docs/ui-style.md` and no border or left bar: fill `bg.card`, text `card.text`. Other candidates are `text.primary`. Unavailable commands stay visible in `text.disabled`; when selected, their plate uses `selection.fill` and `text.muted`.
-- Level-1 height is independent from Level-2: at most 10 rows (`240 px`) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows per column, the grid shows a window of columns: `Tab` past the bottom of the last visible column scrolls exactly one column to the right and selects the top of the newly visible column; `Shift+Tab` mirrors the order.
+- Level-1 height is independent from Level-2: at most 10 rows (`248 px` including vertical padding) are visible; opening the Level-2 card never moves, shrinks or clips the Level-1 grid. When the filtered catalog needs more than 10 rows per column, the grid shows a window of columns: `Tab` past the bottom of the last visible column scrolls exactly one column to the right and selects the top of the newly visible column; `Shift+Tab` mirrors the order.
 
 ### 4.2 Filtering & Ordering
 

@@ -144,9 +144,10 @@ Base unit is `4 px`; the chrome inset is `12 px`, the same token as the Level-1 
 | `row.chrome`         | `30`   | status/command content row; panel is `31` with the `1 px` top separator |
 | `row.candidate`      | `24`   | Level-1 row                                                             |
 | `cell.candidate.x`   | `12`   | Level-1 text inset; shared with `space.chrome.x`                        |
+| `cell.candidate.y`   | `4`    | Level-1 vertical padding above and below the rows                       |
 | `cell.candidate.min` | `240`  | comfortable minimum equal column width                                  |
 | `cell.candidate.max` | `320`  | hard maximum equal column width                                         |
-| `rows.candidate.max` | `10`   | visible Level-1 rows (`240 px` popup; extra columns scroll)             |
+| `rows.candidate.max` | `10`   | visible Level-1 rows (`248 px` popup; extra columns scroll)             |
 | `level2.padding`     | `12`   | Level-2 card inset on all sides                                         |
 | `level2.max`         | `54em` | maximum Level-2 width (`702 px` at 13 px)                               |
 | `level2.max.height`  | `164`  | seven `20 px` lines plus padding; scroll beyond                         |
@@ -173,7 +174,7 @@ Measured from Helix and Zed, then adapted to the stable `30 px` content row (`31
 
 - status bar: dataset basename on the left, a `24 px` gap, a short outcome message, and compact stats (`N pts`, `N ann`) right-aligned; `text.meta`, vertically centered; full path and ranges stay in the `Ctrl+C` clipboard text;
 - command line: `text.ui` (13 px) on a 24 px line, vertically centered in the 30 px fill; no extra row; horizontal inset `space.chrome.x`; command mode paints the bar with `bg.canvas` and `text.primary` (active editing happens on the canvas), while idle keeps the `bg.chrome` wall; the bar content is the 30 px fill under a `1 px` top separator;
-- Level-1: full window width, no vertical padding, up to 10 rows of 24 px; equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
+- Level-1: full window width, `4 px` vertical padding above and below the rows, up to 10 rows of 24 px (`248 px` max); equal-width columns computed as `columns = max(1, ceil(width / 320))`, `col_width = width / columns`; this fills the window without a partial column and keeps columns at or below 320 px (`240 px` is the comfortable minimum; it is relaxed only in the narrow band just above a column boundary). Text starts `12 px` into the cell, with no separate column gap;
 - Level-1 selection: none until list navigation; an inverted filled plate around the command text with the accent radius, no border and no left bar. `Tab` activates it and substitutes the name. An available command uses `bg.card` as the fill and `card.text` as the text; an unavailable command uses `selection.fill` and `text.muted`. Other commands use `text.primary`; unavailable ones use `text.disabled`;
 - Level-2: left-aligned, width `min(54em, window width)`, `12 px` padding, 20 px line height; the calmer light `bg.card` with one `card.text` color and `card.danger` only for the unavailable reason. It draws one top separator and, only when the window is wider than the card, one right separator; no full frame, no bottom or left line; same 13 px font as Level-1. Wrapped text scrolls only after seven lines; normal catalog entries never reach the cap.
 - command line, Level-1 and Level-2 touch with **zero gaps**; Level-1 is full width, Level-2 is the only width-limited layer.

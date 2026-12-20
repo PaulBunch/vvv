@@ -201,6 +201,12 @@ impl VvvApp {
     ) {
         let grid = egui::Frame::NONE
             .fill(theme::color(GRUVBOX_DARK.raised))
+            .inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: theme::CANDIDATE_PADDING_Y as i8,
+                bottom: theme::CANDIDATE_PADDING_Y as i8,
+            })
             .show(ui, |ui| {
                 ui.set_width(width);
                 if candidates.is_empty() {
@@ -622,10 +628,11 @@ pub(super) fn first_candidate_column(
 }
 
 /// Deterministic Level-1 height so Level-2 anchors without a frame lag.
-fn level1_height(candidates: usize, width: f32) -> f32 {
+pub(super) fn level1_height(candidates: usize, width: f32) -> f32 {
+    let padding = 2.0 * theme::CANDIDATE_PADDING_Y;
     if candidates == 0 {
-        return theme::ROW_UI;
+        return theme::ROW_UI + padding;
     }
     let columns = candidate_columns(width);
-    candidate_rows(candidates, columns) as f32 * theme::ROW_UI
+    candidate_rows(candidates, columns) as f32 * theme::ROW_UI + padding
 }

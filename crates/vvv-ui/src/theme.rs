@@ -25,6 +25,8 @@ pub const LINE_UI: f32 = 20.0;
 pub const CHROME_HEIGHT: f32 = 30.0;
 /// Left inset inside a Level-1 candidate cell.
 pub const CANDIDATE_INSET_X: f32 = 12.0;
+/// Vertical inset above and below the Level-1 candidate rows.
+pub const CANDIDATE_PADDING_Y: f32 = 4.0;
 /// Chrome inset; equals the candidate inset so `:` lines up with Level-1.
 pub const CHROME_INSET_X: f32 = CANDIDATE_INSET_X;
 /// Maximum visible Level-1 rows.

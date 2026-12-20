@@ -9,7 +9,8 @@ use vvv_core::KeyboardFocus;
 use vvv_core::command::CommandSpec;
 
 use crate::app::overlay::{
-    arguments_text, candidate_columns, candidate_rows, first_candidate_column, level2_area_id,
+    arguments_text, candidate_columns, candidate_rows, first_candidate_column, level1_height,
+    level2_area_id,
 };
 use crate::theme;
 
@@ -229,6 +230,79 @@ fn level_2_wraps_and_caps_a_long_summary() {
         rect.height() > 3.0 * theme::LINE_UI,
         "long summary did not wrap"
     );
+}
+
+#[test]
+fn level_1_height_includes_vertical_padding() {
+    let padding = 2.0 * theme::CANDIDATE_PADDING_Y;
+    assert_eq!(level1_height(0, 1000.0), theme::ROW_UI + padding);
+    assert_eq!(level1_height(3, 1000.0), theme::ROW_UI + padding);
+    assert_eq!(level1_height(30, 1000.0), 8.0 * theme::ROW_UI + padding);
+}
+
+#[test]
+fn level_1_rows_are_inset_from_the_popup_edges() {
+    let mut app = test_app();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    app.prompt.activate();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        ..egui::RawInput::default()
+    };
+
+    let mut rect = egui::Rect::NOTHING;
+    let mut output = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        rect = app.command_overlay(&ctx).0;
+    });
+    output.textures_delta.clear();
+    let mut output = ctx.run_ui(raw, |ui| {
+        let ctx = ui.ctx().clone();
+        rect = app.command_overlay(&ctx).0;
+    });
+    output.textures_delta.clear();
+
+    let expected = level1_height(app.prompt.candidates().len(), rect.width());
+    assert!(
+        (rect.height() - expected).abs() < 0.5,
+        "level 1 height {} expected {expected}",
+        rect.height()
+    );
+
+    let mut text_rects = Vec::new();
+    for clipped in &output.shapes {
+        collect_text_rects(&clipped.shape, rect, &mut text_rects);
+    }
+    assert!(!text_rects.is_empty(), "no Level-1 text painted");
+    let padding = theme::CANDIDATE_PADDING_Y;
+    for text_rect in text_rects {
+        assert!(
+            text_rect.top() >= rect.top() + padding - 0.5
+                && text_rect.bottom() <= rect.bottom() - padding + 0.5,
+            "Level-1 text {text_rect:?} inside popup {rect:?} violates {padding}px padding"
+        );
+    }
+}
+
+fn collect_text_rects(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<egui::Rect>) {
+    match shape {
+        egui::Shape::Text(text) => {
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            if clip.contains_rect(rect) {
+                out.push(rect);
+            }
+        }
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_text_rects(shape, clip, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[test]
