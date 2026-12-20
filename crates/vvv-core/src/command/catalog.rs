@@ -558,6 +558,12 @@ const VIEW_FOCUS_SELECTORS: &[SelectorSpec] = &[PANE_SELECTOR];
 const VIEW_CLOSE_OPTIONS: &[OptionSpec] = &[CONFIRM_OPTION];
 const VIEW_CLOSE_SELECTORS: &[SelectorSpec] = &[VIEW_SELECTOR];
 
+const VIEW_LIST_OPTIONS: &[OptionSpec] = &[OptionSpec {
+    key: "format",
+    value: "<tree|list>",
+    summary: "Output format (default tree)",
+}];
+
 const LAYOUT_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         key: "split",
@@ -1001,15 +1007,15 @@ pub const CATALOG: [CommandSpec; 29] = [
     CommandSpec {
         name: "view-list",
         aliases: &[],
-        syntax: "view-list",
-        summary: "List views with id, type, focus marker and layout position.",
+        syntax: "view-list [format=<tree|list>]",
+        summary: "Show the view layout tree or flat list with focus and dataset.",
         category: Category::ViewsLayout,
         positionals: &[],
-        options: &[],
+        options: VIEW_LIST_OPTIONS,
         selectors: &[],
         target: TargetClass::Global,
         availability: Availability::Always,
-        examples: &["view-list"],
+        examples: &["view-list", "view-list format=list"],
     },
     CommandSpec {
         name: "layout",

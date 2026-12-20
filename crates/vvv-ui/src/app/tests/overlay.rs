@@ -363,11 +363,21 @@ fn list_payload_opens_the_result_overlay() {
     assert!(
         app.result_overlay
             .as_deref()
-            .is_some_and(|text| text.contains("type=empty") && text.contains("focused=true")),
+            .is_some_and(|text| text.contains("v:1 empty") && text.contains("(focused)")),
         "view-list overlay: {:?}",
         app.result_overlay
     );
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Modal);
+    app.dismiss_overlay();
+    assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
+    app.run_line("view-list format=list");
+    assert!(
+        app.result_overlay
+            .as_deref()
+            .is_some_and(|text| text.contains("type=empty") && text.contains("focused=true")),
+        "flat view-list overlay: {:?}",
+        app.result_overlay
+    );
     app.dismiss_overlay();
     assert_eq!(app.core.keyboard_focus(), KeyboardFocus::Chart);
 }

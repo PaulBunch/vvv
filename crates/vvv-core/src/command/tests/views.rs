@@ -179,20 +179,85 @@ fn view_list_reports_layout_focus_kind_and_payload() -> TestResult {
     assert_eq!(second.position, 2);
     assert_eq!(second.ratio, Some(0.5));
 
-    assert!(output.message.contains(&format!(
-        "id={one} type=plot focused=false dataset=1:simple series=1 position=1 ratio=0.5"
-    )));
-    assert!(output.message.contains(&format!(
-        "id={two} type=empty focused=true dataset=<none> series=0 position=2 ratio=0.5"
-    )));
+    assert_eq!(
+        output.message,
+        format!(
+            "layout: vertical ratio=0.5\n├── v:{one} plot dataset=1:simple series=1\n└── v:{two} empty dataset=<none> series=0 (focused)"
+        )
+    );
+    let tree_upper = state.execute("view-list format=TREE")?;
+    assert_eq!(tree_upper.message, output.message);
+
+    let flat = state.execute("view-list format=list")?;
+    assert_eq!(
+        flat.message,
+        format!(
+            "id={one} type=plot focused=false dataset=1:simple series=1 position=1 ratio=0.5\nid={two} type=empty focused=true dataset=<none> series=0 position=2 ratio=0.5"
+        )
+    );
+    assert_eq!(flat.payload, output.payload);
+
+    let focus = state.focus_snapshot();
     for line in [
         "view-list view=1",
         "view-list dataset=1",
         "view-list extra",
         "view-list confirm=true",
+        "view-list format=bogus",
+        "view-list format=",
+        "view-list format",
+        "view-list format=tree extra",
     ] {
         assert!(state.execute(line).is_err(), "accepted `{line}`");
+        assert_eq!(state.focus_snapshot(), focus, "changed by `{line}`");
     }
+    Ok(())
+}
+
+#[test]
+fn view_list_tree_renders_root_leaf_and_nested_connectors() -> TestResult {
+    let mut state = CoreState::new();
+    state.execute(&format!("{} x=x y=y", open_command(&fixture("simple.csv"))))?;
+    let one = state.focus_path().view.ok_or("view one")?;
+    let root_leaf = state.execute("view-list")?;
+    assert_eq!(
+        root_leaf.message,
+        format!("v:{one} plot dataset=1:simple series=1 (focused)")
+    );
+
+    state.execute("view-open split=right")?;
+    let two = state.focus_path().view.ok_or("view two")?;
+    state.execute(&format!("view-focus {}", one.get()))?;
+    state.execute("view-open split=bottom")?;
+    let three = state.focus_path().view.ok_or("view three")?;
+    state.execute(&format!("view-focus {}", two.get()))?;
+    state.execute("view-open split=bottom")?;
+    let four = state.focus_path().view.ok_or("view four")?;
+    state.execute(&format!("layout view={} ratio=0.4", one.get()))?;
+
+    let output = state.execute("view-list")?;
+    let expected = [
+        "layout: horizontal ratio=0.5".to_string(),
+        "├── vertical ratio=0.4".to_string(),
+        format!("│   ├── v:{one} plot dataset=1:simple series=1"),
+        format!("│   └── v:{three} empty dataset=<none> series=0"),
+        "└── vertical ratio=0.5".to_string(),
+        format!("    ├── v:{two} empty dataset=<none> series=0"),
+        format!("    └── v:{four} empty dataset=<none> series=0 (focused)"),
+    ]
+    .join("\n");
+    assert_eq!(output.message, expected);
+    let Some(Payload::ViewList(report)) = output.payload else {
+        return Err("missing view-list payload".into());
+    };
+    let ids: Vec<_> = report.views.iter().map(|entry| entry.id).collect();
+    assert_eq!(ids, [one, three, two, four]);
+    assert!(
+        report
+            .views
+            .iter()
+            .all(|entry| entry.focused == (entry.id == four))
+    );
     Ok(())
 }
 

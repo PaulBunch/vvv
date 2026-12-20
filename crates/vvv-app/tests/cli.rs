@@ -551,6 +551,7 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
             "view-open split=bottom",
             "layout view=1 ratio=0.4",
             "view-list",
+            "view-list format=list",
             "view-focus 2",
             "status",
         ])
@@ -559,6 +560,15 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     let stdout = String::from_utf8(output.stdout)?;
     assert!(stdout.contains("created empty view 2"), "{stdout}");
     assert!(stdout.contains("layout: view 1 ratio 0.4"), "{stdout}");
+    assert!(stdout.contains("layout: vertical ratio=0.4"), "{stdout}");
+    assert!(
+        stdout.contains("├── v:1 plot dataset=1:series series=1"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("└── v:2 empty dataset=<none> series=0 (focused)"),
+        "{stdout}"
+    );
     assert!(
         stdout.contains(
             "id=1 type=plot focused=false dataset=1:series series=1 position=1 ratio=0.4"
@@ -593,8 +603,11 @@ fn view_lifecycle_layout_and_list_through_cli() -> Result<(), Box<dyn std::error
     assert!(closed.status.success());
     let stdout = String::from_utf8(closed.stdout)?;
     assert!(stdout.contains("closed view 1"), "{stdout}");
-    assert!(stdout.contains("id=2 type=empty focused=true"), "{stdout}");
-    assert!(!stdout.contains("id=1 "), "{stdout}");
+    assert!(
+        stdout.contains("v:2 empty dataset=<none> series=0 (focused)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("v:1 "), "{stdout}");
     assert!(closed.stderr.is_empty());
     Ok(())
 }

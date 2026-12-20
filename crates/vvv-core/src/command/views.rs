@@ -7,8 +7,8 @@ use crate::clamp::adjusted_message;
 use crate::focus::{PaneId, ViewId};
 use crate::state::SplitSide;
 use crate::{
-    CoreState, LayoutRect, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation, SyncScope,
-    VIEW_SEPARATOR_CSS,
+    CoreState, LayoutNode, LayoutRect, MIN_VIEW_HEIGHT_CSS, MIN_VIEW_WIDTH_CSS, Orientation,
+    SyncScope, VIEW_SEPARATOR_CSS,
 };
 
 use super::options::{
@@ -107,13 +107,14 @@ impl CoreState {
         Ok(CommandOutput::new(message))
     }
 
-    /// Lists all views in layout order without changing focus or state.
+    /// Lists all views as a layout tree or flat list without changing focus or state.
     pub(super) fn command_view_list(
         &self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
         ensure_max_positional(command, 0)?;
-        ensure_options(command, &[])?;
+        ensure_options(command, &["format"])?;
+        let format = parse_list_format(command)?;
         let focused = self.focus_path().view;
         let views: Vec<ViewListEntry> = self
             .view_ids()
@@ -142,30 +143,15 @@ impl CoreState {
         let message = if views.is_empty() {
             "no views".to_string()
         } else {
-            views
-                .iter()
-                .map(|entry| {
-                    let dataset = match (entry.dataset, &entry.dataset_name) {
-                        (Some(id), Some(name)) => format!("{id}:{name}"),
-                        (Some(id), None) => id.to_string(),
-                        (None, _) => "<none>".to_string(),
-                    };
-                    let ratio = entry
-                        .ratio
-                        .map_or_else(|| "-".to_string(), |ratio| ratio.to_string());
-                    format!(
-                        "id={} type={} focused={} dataset={} series={} position={} ratio={}",
-                        entry.id,
-                        entry.kind.as_str(),
-                        entry.focused,
-                        dataset,
-                        entry.series,
-                        entry.position,
-                        ratio
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
+            match format {
+                ViewListFormat::Tree => {
+                    let root = self.layout_tree().root().ok_or_else(|| {
+                        CommandError::execution("view-list: layout tree is unavailable")
+                    })?;
+                    render_view_tree(root, &views)?
+                }
+                ViewListFormat::List => render_view_list(&views),
+            }
         };
         Ok(CommandOutput {
             message,
@@ -369,6 +355,118 @@ impl CoreState {
             Ok(CommandOutput::new(format!("sync disabled for {list}")))
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewListFormat {
+    Tree,
+    List,
+}
+
+fn parse_list_format(command: &Command) -> Result<ViewListFormat, CommandError> {
+    match command.options.get("format") {
+        None => Ok(ViewListFormat::Tree),
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "tree" => Ok(ViewListFormat::Tree),
+            "list" => Ok(ViewListFormat::List),
+            _ => Err(CommandError::execution(format!(
+                "view-list: unknown format `{raw}`; expected tree or list"
+            ))),
+        },
+    }
+}
+
+fn dataset_label(entry: &ViewListEntry) -> String {
+    match (entry.dataset, &entry.dataset_name) {
+        (Some(id), Some(name)) => format!("{id}:{name}"),
+        (Some(id), None) => id.to_string(),
+        (None, _) => "<none>".to_string(),
+    }
+}
+
+fn render_view_list(views: &[ViewListEntry]) -> String {
+    views
+        .iter()
+        .map(|entry| {
+            let ratio = entry
+                .ratio
+                .map_or_else(|| "-".to_string(), |ratio| ratio.to_string());
+            format!(
+                "id={} type={} focused={} dataset={} series={} position={} ratio={}",
+                entry.id,
+                entry.kind.as_str(),
+                entry.focused,
+                dataset_label(entry),
+                entry.series,
+                entry.position,
+                ratio
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_view_tree(root: &LayoutNode, views: &[ViewListEntry]) -> Result<String, CommandError> {
+    let mut lines = Vec::new();
+    write_layout_node(root, "", None, views, &mut lines)?;
+    Ok(lines.join("\n"))
+}
+
+fn write_layout_node(
+    node: &LayoutNode,
+    prefix: &str,
+    connector: Option<&str>,
+    views: &[ViewListEntry],
+    lines: &mut Vec<String>,
+) -> Result<(), CommandError> {
+    let connector = connector.unwrap_or("");
+    match node {
+        LayoutNode::Leaf { view } => {
+            let entry = views
+                .iter()
+                .find(|entry| entry.id == *view)
+                .ok_or_else(|| {
+                    CommandError::execution(format!(
+                        "view-list: view {view} is missing from the layout"
+                    ))
+                })?;
+            let focus = if entry.focused { " (focused)" } else { "" };
+            lines.push(format!(
+                "{prefix}{connector}v:{} {} dataset={} series={}{focus}",
+                entry.id,
+                entry.kind.as_str(),
+                dataset_label(entry),
+                entry.series,
+            ));
+        }
+        LayoutNode::Split {
+            orientation,
+            ratio,
+            first,
+            second,
+        } => {
+            let orientation = match orientation {
+                Orientation::Horizontal => "horizontal",
+                Orientation::Vertical => "vertical",
+            };
+            let header = format!("{orientation} ratio={ratio}");
+            if connector.is_empty() {
+                lines.push(format!("layout: {header}"));
+            } else {
+                lines.push(format!("{prefix}{connector}{header}"));
+            }
+            let child_prefix = if connector.is_empty() {
+                String::new()
+            } else if connector.starts_with('└') {
+                format!("{prefix}    ")
+            } else {
+                format!("{prefix}│   ")
+            };
+            write_layout_node(first, &child_prefix, Some("├── "), views, lines)?;
+            write_layout_node(second, &child_prefix, Some("└── "), views, lines)?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_sync_axes(value: Option<&str>) -> Result<SyncScope, CommandError> {
