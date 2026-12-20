@@ -110,6 +110,7 @@ Details: [docs/tasks/stage-3.md](docs/tasks/stage-3.md)
 - [ ] Screenshot overlay annotation (3.18) — calibrated image underlay in logical coordinates
 - [ ] Theme system (3.19) — light theme, font choice, editable themes
 - [ ] Chart settings panel (3.20) — GUI drives existing command API
+- [ ] N-ary view layout branches (3.21) — variable-arity containers with per-child shares
 
 ## Stage 4. Research and Systems
 

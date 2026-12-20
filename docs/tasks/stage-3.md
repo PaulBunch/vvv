@@ -230,6 +230,45 @@ Depends on: 2.5.4 command surface; benefits from 2.12 (multi-view) and optionall
 
 Acceptance: every panel control has a command equivalent, and the chart is fully configurable without the panel.
 
+## 3.21 N-ary view layout branches
+
+Plan only: the current layout tree is intentionally **binary**; this task is deferred until after 0.1.0 and should be coordinated with session/panel work in 4.15. Do not start it as part of Stage 2 fixes.
+
+### Current state (binary model)
+
+- `LayoutNode::Split` has exactly two children (`first` = left/top, `second` = right/bottom), one `ratio` (share of the first child, the second gets `1 - ratio`), and a stable non-reused `BranchId` (`b1`, `b2`, ...). A single-view root is a leaf with no branch; collapse promotes the surviving child, including at root.
+- `layout view=<id> move=<side> [relative-to=<anchor>]` treats a branch anchor (`b<id>` or `root`) as a target to **wrap** in a new split: the old branch stays intact as one child and receives a new parent branch id (for example `relative-to=root move=right` can introduce a new root branch above the old root). It cannot append a third child to an existing branch.
+- This is a direct consequence of the binary shape, not a bug in anchor validation. A requested result such as `b:1 horizontal` with children `[v:1, b:2, v:5]` is not representable with two-child split nodes.
+
+### Goal
+
+Replace the binary split node with an n-ary layout branch so that moving/inserting relative to a branch can add a sibling child inside that branch instead of always wrapping it.
+
+- `Branch { branch_id, orientation, children: Vec<Child>, ... }` with at least two children; no unary branches. A leaf is still a view; branch ids remain stable, monotonic and non-reused, and collapse promotes a surviving child (or drops an empty branch).
+- `relative-to=<leaf>` keeps the current behavior: split that view's cell into a new two-child branch (new branch id).
+- `relative-to=<branch>` / `relative-to=root`: tentative rule — when the `move=` axis matches the target branch orientation (`left`/`right` ↔ horizontal, `top`/`bottom` ↔ vertical), insert the moved view as the first/last child of that branch and preserve the branch id; when the orientation differs, wrap the target branch in a new branch with the requested orientation (new branch id). Moving relative to a branch that contains the moved view removes it first with normal collapse rules, then resolves the remaining target as in the binary rule.
+- Do not automatically flatten nested same-orientation branches: existing branch ids are user-addressable and must survive ordering/nesting changes. Decide explicitly whether any optional normalization is allowed.
+- The desired UX example is: given `b1 H(v1, b2 H(b3 V(v4, v2), v3))`, `layout view=5 move=right relative-to=root` removes `v5` from its old branch and produces root `b1` with children `[v1, b2, v5]` (same `b1`/`b2` ids), rather than a new root branch wrapping `b1`.
+
+### Open questions
+
+1. **Share/ratio model for 3+ children.** Choose one: per-child shares summing to 1, child weights, or n−1 separator/boundary shares. Define what `layout [view=<id>] ratio=` means with 3+ children (set the target child's share and proportionally rescale siblings? adjust an adjacent boundary?), and how separator drag redistributes space between adjacent children while keeping `MIN_VIEW_WIDTH_CSS = 96` / `MIN_VIEW_HEIGHT_CSS = 24` for every cell (including nested subtrees).
+2. **Default share of an inserted child.** Equal split with all siblings? `1/(n+1)`? Preserve existing children proportions and give the new child a fixed share (or split the adjacent edge)? The choice must be observable in `view-list`, `layout ratio=`, separator drag and snapshot output.
+3. **`view-list` and structured payload format.** The binary tree header prints `b:<id> <orientation> ratio=<ratio>`. With 3+ children one branch ratio is ambiguous: decide whether to print per-child shares, separator ratios, or a branch header without a single ratio, and extend `ViewListReport.layout`/`ViewListEntry` consistently (branch ids, child order, shares).
+4. **Orientation-mismatch and root behavior.** Confirm: matching orientation inserts into the branch; differing orientation wraps the branch (new branch id, old id preserved). Confirm what happens on a leaf root (`root` anchor rejected) and when a branch contains the moved view and collapses.
+5. **Snapshot/migration.** Convert legacy binary trees into two-child branches preserving branch ids and `ratio` as shares `[ratio, 1-ratio]`; define linear-fallback construction (equal shares?) and schema/default compatibility for old snapshots. Preserve never-reuse of branch ids across restore.
+6. **UI/geometry scope.** Update leaf rectangle/separator geometry and drag hit-testing for n children; confirm view badges still show the immediate parent branch (`b:<id> v:<id>`), and check whether `view-close`/`open place=new`/`split=` placement rules need changes for multi-child branches.
+7. **Dependencies.** Coordinate with 4.15 (panels/tabs UI) so the n-ary model does not conflict with the future tab-group split layout; the task remains post-0.1.0 and should not block 0.1.0.
+
+### Expected tests when implemented
+
+- Insertion into a matching-orientation branch preserves branch ids and appends/prepends as requested; orthogonal orientation wraps with a new id; nested same-orientation branches keep their ids unless explicitly removed.
+- Collapse/pruning: branches never have one child; empty views/branches disappear; branch ids are never reused.
+- Ratios/shares: `layout ratio=`, separator drag clamp, minimum pixel sizes, and consistent `view-list` tree/list/structured output for 2 and 3+ children.
+- Snapshot round-trip and legacy binary conversion; the example above asserts exact tree output and ids.
+
+Acceptance: a user can insert a view into an existing branch at its edge without creating an outer wrapper level, while the binary snapshot format and all current branch-id/focus/sync guarantees remain valid.
+
 ## Derived counts and distribution view
 
 Plan only: no counts or histogram view is implemented now. `mark=histogram` was removed on 2026-12-12 and is not promised for 0.1.0. This plan replaces the old 2.5.5 series mark; the actionable tasks are 3.13 (derived counts overlay), 3.14 (counts per X source) and 3.15 (distribution view).
