@@ -159,6 +159,7 @@ fn switches_plot_and_chart() -> TestResult {
     renderer.apply_core_view_state(view_state(FULL), 1)?;
     renderer.render_frame(0.0)?;
     assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
+    assert!(renderer.pane_layouts_css().is_empty());
 
     let bars = OhlcBars {
         time: vec![0.0, 60.0, 120.0, 180.0],
@@ -176,6 +177,7 @@ fn switches_plot_and_chart() -> TestResult {
     renderer.apply_core_view_state(ViewState::default(), 2)?;
     renderer.render_frame(0.0)?;
     assert_eq!(renderer.rgba()?.len(), 320 * 200 * 4);
+    assert_eq!(renderer.pane_layouts_css().len(), 1);
 
     renderer.prepare_plot(&line, 3, 0, ChartStyle::default(), 320, 200)?;
     renderer.apply_core_view_state(view_state(FULL), 3)?;

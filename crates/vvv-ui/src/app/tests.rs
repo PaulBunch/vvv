@@ -4,6 +4,7 @@
 //! App tests, split by responsibility.
 
 mod commands;
+mod id_badges;
 mod input;
 mod overlay;
 mod render;

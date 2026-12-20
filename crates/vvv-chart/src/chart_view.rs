@@ -15,13 +15,14 @@ use ferrochart_core::appearance::{Appearance, Padding};
 use ferrochart_core::chart::{ChartDataView, ChartOptions};
 use ferrochart_core::data::{LayerPluginId, PaneId, SeriesId, ValueColumns};
 use ferrochart_core::frame::{Frame, Invalidation, SeriesKind};
-use ferrochart_core::geom::{Css, PointCss, SizeCss};
+use ferrochart_core::geom::{Css, PointCss, RectPx, SizeCss};
 use ferrochart_core::interaction::{InputEvent, InputResult};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
 use vvv_core::{
-    PRIMARY_PANE, PaneId as CorePaneId, PaneViewState, VOLUME_PANE, ViewState, VolumeMode,
+    LayoutRect, PRIMARY_PANE, PaneId as CorePaneId, PaneViewState, VOLUME_PANE, ViewState,
+    VolumeMode,
 };
 
 mod annotations;
@@ -179,6 +180,28 @@ impl ChartView {
         (height > 0.0).then_some(height / self.dpr)
     }
 
+    /// CSS rects of the existing panes from the last built layout.
+    ///
+    /// Primary pane first, then the volume pane; coordinates are relative to
+    /// the view surface.
+    #[must_use]
+    pub fn pane_layouts_css(&self) -> Vec<(CorePaneId, LayoutRect)> {
+        let mut panes = Vec::new();
+        let main = self.chart.main_pane();
+        if let Some(layout) = self.chart.pane_layout(main)
+            && let Some(rect) = css_rect(layout.plot, self.dpr)
+        {
+            panes.push((PRIMARY_PANE, rect));
+        }
+        if let Some(volume) = self.volume_pane
+            && let Some(layout) = self.chart.pane_layout(volume)
+            && let Some(rect) = css_rect(layout.plot, self.dpr)
+        {
+            panes.push((VOLUME_PANE, rect));
+        }
+        panes
+    }
+
     /// Logical pane under a CSS point, using the last built layout.
     #[must_use]
     pub fn pane_at(&self, pos: PointCss) -> Option<CorePaneId> {
@@ -207,4 +230,13 @@ impl ChartView {
     pub fn needs_redraw(&self) -> bool {
         self.chart.needs_redraw() != Invalidation::None
     }
+}
+
+fn css_rect(plot: RectPx, dpr: f32) -> Option<LayoutRect> {
+    (plot.w > 0.0 && plot.h > 0.0).then_some(LayoutRect {
+        x: plot.x / dpr,
+        y: plot.y / dpr,
+        width: plot.w / dpr,
+        height: plot.h / dpr,
+    })
 }

@@ -33,7 +33,8 @@ use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, SharedResources, WgpuRenderer};
 use ferrochart_text::TextEngine;
 use vvv_core::{
-    Annotation, ChartStyle, Dataset, PaneId as CorePaneId, PaneStyle, PaneViewState, ViewState,
+    Annotation, ChartStyle, Dataset, LayoutRect, PaneId as CorePaneId, PaneStyle, PaneViewState,
+    ViewState,
 };
 
 use crate::{ChartView, PlotView};
@@ -424,6 +425,18 @@ impl ChartRenderer {
         self.chart
             .as_ref()
             .and_then(|chart| chart.primary_pane_height_css())
+    }
+
+    /// CSS rects of the active chart's panes; empty for a plot view.
+    #[must_use]
+    pub fn pane_layouts_css(&self) -> Vec<(CorePaneId, LayoutRect)> {
+        if self.active != ActiveView::Chart {
+            return Vec::new();
+        }
+        self.chart
+            .as_ref()
+            .map(|chart| chart.pane_layouts_css())
+            .unwrap_or_default()
     }
 
     /// Logical chart pane under a CSS point, when the chart engine is active.

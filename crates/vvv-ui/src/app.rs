@@ -13,6 +13,7 @@
 //! events into engine input.
 
 mod command_line;
+mod id_badges;
 mod input;
 mod overlay;
 mod render;

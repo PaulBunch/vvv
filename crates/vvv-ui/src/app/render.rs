@@ -20,6 +20,7 @@ use vvv_core::{
 
 use crate::theme;
 
+use super::id_badges::{id_badges, paint_id_badges};
 use super::input::apply_cursor;
 use super::{SeparatorDrag, ViewSurface, VvvApp};
 
@@ -296,6 +297,8 @@ impl VvvApp {
                         }
                     }
                 }
+                let badges = id_badges(&self.core, &rects, &self.surfaces, self.prompt.is_active());
+                paint_id_badges(ui, &badges);
             });
     }
 

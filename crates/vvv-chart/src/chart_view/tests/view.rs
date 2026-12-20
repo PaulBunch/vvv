@@ -347,6 +347,35 @@ fn secondary_pane_view_is_applied_and_read_back_without_touching_primary() -> Te
 }
 
 #[test]
+fn pane_layouts_css_cover_primary_and_volume_panes() -> TestResult {
+    let mut view = ChartView::new()?;
+    view.resize(320, 200, 2.0);
+    view.set_data(&dataset(), 1)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let layouts = view.pane_layouts_css();
+    assert_eq!(layouts.len(), 1);
+    assert_eq!(layouts[0].0, PRIMARY_PANE);
+    assert!(layouts[0].1.width > 0.0 && layouts[0].1.height > 0.0);
+
+    let mut data = dataset();
+    data.series[0].presentation.volume = VolumeMode::Pane;
+    let panes = [(VOLUME_PANE, PaneStyle::default())];
+    view.set_data_styled_with_panes(&data, 1, 2, ChartStyle::default(), &panes)?;
+    view.build_frame(0.0, &MonoMeasurer);
+    let layouts = view.pane_layouts_css();
+    assert_eq!(layouts.len(), 2);
+    assert_eq!(layouts[0].0, PRIMARY_PANE);
+    assert_eq!(layouts[1].0, VOLUME_PANE);
+    for (_, rect) in &layouts {
+        assert!(rect.x >= 0.0 && rect.y >= 0.0, "{rect:?}");
+        assert!(rect.right() <= 160.0 + 0.01, "{rect:?}");
+        assert!(rect.bottom() <= 100.0 + 0.01, "{rect:?}");
+    }
+    assert!(layouts[1].1.y >= layouts[0].1.bottom() - 0.01);
+    Ok(())
+}
+
+#[test]
 fn click_points_map_to_logical_panes() -> TestResult {
     let mut data = dataset();
     data.series[0].presentation.volume = VolumeMode::Pane;
