@@ -21,16 +21,16 @@ Cargo workspace (`resolver = "3"`, edition 2024, `rust-version = 1.95`), single 
 
 ## Commands
 
-The workspace may live on NTFS/FAT/exFAT, where Cargo's incremental cache is unreliable. Prefix workspace check/test/clippy with `CARGO_INCREMENTAL=0`. Release builds are non-incremental by default.
+Incremental compilation is disabled in `.cargo/config.toml`; override with `CARGO_INCREMENTAL=1` only when needed.
 
-- Check: `CARGO_INCREMENTAL=0 cargo check --workspace`
-- Test: `CARGO_INCREMENTAL=0 cargo test --workspace`
-- Clippy: `CARGO_INCREMENTAL=0 cargo clippy --workspace --all-targets -- -D warnings`
+- Check: `cargo check --workspace`
+- Test: `cargo test --workspace --quiet 2>&1 | cut -c1-400 | tail -n 120` — quiet workspace tests with bounded output
+- Clippy: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File-size report (soft): `scripts/check-file-sizes.sh` — `SMALL` <40, `WARN` >=800, `ERROR` >=1500 total lines (tests included); medium files stay silent; exit code is always 0.
 - Release build: `cargo build --release -p vvv-app`
 
-If Cargo/rustc reports corrupted build metadata (`stream did not contain valid UTF-8`) or an ICE decoding the dependency graph, ask the user to run `cargo clean`; do not switch to a temporary target directory.
+Test output is bounded for agent context: the test command clips every line to 400 characters and keeps the last 120 lines. For a focused rerun add the test filter after `--quiet`, keeping the same pipe filter. Do not pass `-- --quiet`: Cargo already forwards quiet to the test harness, and the duplicate option fails with `Option 'quiet' given more than once`. The pipeline's exit status is the last utility's status, so treat `test result: FAILED` in the output as failure; never stream unbounded test output into the agent context.
 
 ## Architecture Constraints
 
@@ -43,11 +43,11 @@ Hard rules (traps) — prefer these over reinventing layer boundaries. The full 
 - **Input belongs to the engine.** `vvv-ui` maps `egui` events to `InputEvent`, passes them to the active engine, and applies `InputResult::cursor`. Pan/zoom/axis-scaling/hit-testing math stays in the engine.
 - **Domain Core is the single source of truth.** It owns parsing, the explicit axis model, series (OHLC bars in `Series.bars`; `Series.points` is the close projection for shared X–Y code), presentation, logical annotations, and sessions.
 - **Logical coordinates for all markup.** Annotations must survive pan/zoom, resolution changes and prepends; anchor to domain keys/timestamps, never pixels or row indices. On the Chart, render core annotations with a first-party `LayerPlugin` overlay (2.7); do not mirror them into vendor drawings (that creates a second source of truth and conflicts with engine undo/selection).
-- **Chart/Plot parity is a release gate.** OHLC must not feel like a different application: annotations, presentation, cursor modes and value-axis read-back are parity items. No command may be accepted but ignored; a deferred capability must be an explicit documented limitation.
+- **Chart/Plot parity is a release gate.** OHLC must not feel like a different application: annotations, presentation, cursor modes and value-axis read-back are parity items. No command may be accepted but ignored: validate every key, selector and precondition before mutating state, and document a deferred capability as an explicit limitation.
 - **UI host is `egui`/`eframe`.** `ferrochart-winit` is not vendored; see [docs/ferrochart-audit.ru.md](docs/ferrochart-audit.ru.md) (RU). UI is progressive: chart first, panels appear as needed.
 - **Unified command surface.** `vvv-core` owns one parser/dispatcher shared by CLI args/stdin, the in-GUI `:` prompt, scripts, sessions, and MCP. Canon: `command [positionals...] [key=value...]`; named options are always `key=value`, with file paths and domain coordinates as the documented positional exceptions. Details: [docs/commands.md](docs/commands.md) §2.
 - **MCP (Stage 5)** is a thin wrapper over the same operations, never separate business logic.
-- **Vendoring is narrow.** Prefer a small vendored slice over a heavy dependency when control over interaction, overlays or the axis model is needed. Keep the set minimal (`ferrochart-indicators`/`-orderflow` stay deferred until a stage needs them).
+- **Vendoring is narrow.** Prefer a small vendored slice over a heavy dependency when control over interaction, overlays or the axis model is needed. Keep the set minimal (`ferrochart-indicators`/`-orderflow` stay deferred until a stage needs them). Do not modify `vendor/ferrochart` without a real need; when a patch is unavoidable, keep it narrow and update the file's SPDX header and `VENDOR.md`.
 
 ## Rust Rules
 
@@ -95,32 +95,12 @@ Hard rules (traps) — prefer these over reinventing layer boundaries. The full 
 
 ## Agent workflow
 
-### Roles
-
-- **Arbiter** (multi-step or multi-crate tasks): owns the plan, writes self-contained prompts, assigns disjoint scopes, reviews diffs, runs the final checks, and commits only when the user asks. Delegate heavy research, broad searches, bulk implementation and long test logs to subagents.
-- **Subagent/implementer:** receives the repo root, exact scope, files to read, non-goals, verification commands and report format. It does not rediscover the whole repository, does not edit outside its scope, and does not commit unless asked.
-- **Skills:** the arbiter may load the `skill` tool and tell a subagent to load a relevant skill (for example `ponytail` for a minimal-code task) when it materially helps.
-- **Context hygiene:** if the arbiter's context is saturated or the task drifts, propose a fresh arbiter session with a short handoff (state, commits, next prompt). Suggest rather than silently degrading.
-
-### Tooling
-
-- Prefer native IDE tools: `read_file`, `grep`, `find_path`, `list_directory`, `edit_file`, `write_file`, `diagnostics`.
-- If `read_file` returns an outline for a large file, call it again with `start_line`/`end_line`; do not switch to `sed`/`cat` for that.
-- Batch independent reads/searches in one step.
-- Use `terminal` only for build/test/git/scripts, or when no native tool applies. Minimize `cat`, `sed`, `head`, `tail`, `echo` and shell `rg`/`find` for source reading; prefer the native tools. Shell `rg`/`fd` is fine when it is genuinely simpler.
-- For long command output, write to `target/*.log` and inspect only the summary/tail. Before opening a full log on failure, check its size (`wc -l` / `ls -lh`): if it is abnormally large (> 1024 KB or > 10,000 lines), stop, do not read it into context, and warn the user.
-
-### Reporting
-
-- Report in the user's language. Be concise and human: what changed in behavior, what was verified, what is left.
-- If all checks pass, one line is enough: "checks passed, no issues."
-- If something fails, give the cause, the failing command, and the next step; do not dump the whole log.
-- Answer the user's explicit questions. Call out only changes that affect architecture, UX, data safety, or the public command surface; a file-by-file dump is unnecessary otherwise.
+General agent behavior — tool priority, subagent orchestration, context hygiene, skill usage, safety and user reporting — is defined in the global agent rules. Machine-specific terminal allowlist, permissions, local Cargo notes and output limits live in the gitignored `.tools` file at the project root; read and follow it together with this file. Project-specific workflow:
 
 ### Definition of done
 
-1. Read `AGENTS.md`, `ROADMAP.md` and the relevant `docs/` before editing.
-2. Make minimal, targeted changes aligned with the current stage; keep the workspace compiling.
+1. Read `AGENTS.md`, `ROADMAP.md`, the relevant `docs/`, and `.tools` (when present) before editing.
+2. Make minimal, targeted changes aligned with the current stage; keep the workspace compiling and preserve accepted models.
 3. Run `check`, `test`, and `clippy` for non-trivial edits; fix errors and warnings.
 4. Leave the tree in a state the user can review; commit only when asked.
 

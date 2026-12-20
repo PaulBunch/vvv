@@ -7,6 +7,9 @@
 .agents/
 skills-lock.json
 
+# --- Local agent rules (machine-specific) ---
+.tools
+
 # --- Project temporary & dev files ---
 changes.diff
 /tmp/
