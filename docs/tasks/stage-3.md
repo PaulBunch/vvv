@@ -27,7 +27,6 @@ Depends on: the Stage 1 command bar and status bar.
 
 - **Fuzzy-match character highlight in Level-1.** Extend `filter_candidates`/`rank` to return matched character ranges (prefix, alias prefix, substring) and paint only those characters in an accent while the user types, Zed/Helix(boo-berry) style. Keep the row selection plate a separate state: `Tab` navigation clears the character highlight, and the first text edit restores it. Do not rely on color alone; the command name must stay readable without the highlight.
 - **Status line and `Ctrl+C` contract.** Define what belongs to the status bar (dataset identity, base statistics, transient outcome/error, what is deliberately excluded) and how it is displayed (single line, truncation, error color, compact numbers). Make copy predictable: one target, no competing label/text-selection copy; decide whether `Ctrl+C` copies the visible line or the full context and document the rule. Add a clipboard test and update `docs/command-bar-ui.md`.
-- **`help` result widget.** Render `Payload::Help` in a dedicated scrollable panel or overlay (category sections with aligned command/description columns) instead of squeezing it into the status line; `?` and `:help` open it, `Esc` closes it, and the CLI text message stays the fallback format. Reuse the same `HelpReport` payload; no separate help data in `vvv-ui`.
 - **Command/status baseline.** Verify that the `24 px` command line and the `12 px` status line share a baseline and do not visibly jump when switching modes; tune the status line box if needed without changing the command font size.
 - **Argument hints after a space.** Once the command verb is complete and a space is typed, switch Level-1 from command names to command-specific argument, option and value hints. For `open`/`save`, offer filesystem paths and directory contents; for options, offer option names/values. Use the Helix completion menu as a UX reference, but keep one completion model in `vvv-core` (catalog metadata plus a path source) so CLI, GUI and MCP stay identical. Level-1 stays full width and keeps the same row metrics; the command list remains reachable by deleting back to the verb.
 - **History in Level-1.** When the input is empty or nearly empty, `↑`/`↓` shows the saved command history of the current session in the Level-1 grid (newest first, with the same row metrics and columns as candidates) instead of only pasting one line into the input. Selecting an entry substitutes the command into the input line, the arrows continue browsing the history, and `Esc` cancels. History remains session-local unless persisting it in the session is separately approved.
@@ -268,6 +267,17 @@ Replace the binary split node with an n-ary layout branch so that moving/inserti
 - Snapshot round-trip and legacy binary conversion; the example above asserts exact tree output and ids.
 
 Acceptance: a user can insert a view into an existing branch at its edge without creating an outer wrapper level, while the binary snapshot format and all current branch-id/focus/sync guarantees remain valid.
+
+## 3.22 Status output scopes
+
+Depends on: 2.12 (multi-view) and 2.13 (cursor settings).
+
+- **Split global and per-view reports.** Bare `status` becomes session-level information (focus path, datasets, view summary, sync groups); view-specific details (view type, dataset, series, axis, data bounds, points, viewport, per-axis modes, annotations, table state, and cursor settings from 2.13) move to a read-only `status [view=<id>]` that never moves focus. Unknown ids are errors without fallback; the selector follows the flat `view=` rules.
+- **Keep `view-list` a list.** Do not add per-view detail or cursor state to `view-list` output; keep the tree format clean and do not overload `format=list` with detail fields. `status [view=<id>]` is the canonical per-view read-back for CLI, GUI and MCP.
+- **Model and structured output.** Update the command model (§5, §11.4 open question 3), `docs/commands.md` §3.6, `StatusReport` and its per-view/global payload split for agents and MCP, `docs/cursor.ru.md` read-back notes, and CLI/GUI tests.
+- **Tests:** global status contains no view-specific ranges/viewport/cursor fields; `status view=<id>` reports one view, leaves focus and state unchanged, and rejects unknown view ids; `view-list` tree/list output is unchanged by the new status fields.
+
+Acceptance: `status` reports session-wide state, `status [view=<id>]` reports one view read-only without moving focus, and `view-list` remains a simple view list.
 
 ## Derived counts and distribution view
 

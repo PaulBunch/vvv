@@ -92,7 +92,7 @@ Details: [docs/tasks/stage-3.md](docs/tasks/stage-3.md)
 
 - [ ] Column introspection command (3.1) — list CSV column count and names
 - [ ] Semantic X validation (3.2) — duplicate keys reported; no coercion
-- [ ] Command bar polish (3.3) — fuzzy highlights, hints, history, help panel
+- [ ] Command bar polish (3.3) — fuzzy highlights, hints, history, status copy
 - [ ] Data composition (3.4) — concatenate files with ordering and provenance
 - [ ] Columnar working cache (3.5) — binary column cache for large series
 - [ ] FerroChart convergence study (3.6) — core/plot fork decision recorded
@@ -111,6 +111,7 @@ Details: [docs/tasks/stage-3.md](docs/tasks/stage-3.md)
 - [ ] Theme system (3.19) — light theme, font choice, editable themes
 - [ ] Chart settings panel (3.20) — GUI drives existing command API
 - [ ] N-ary view layout branches (3.21) — variable-arity containers with per-child shares
+- [ ] Status output scopes (3.22) — global and per-view status reports
 
 ## Stage 4. Research and Systems
 

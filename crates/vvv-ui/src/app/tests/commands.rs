@@ -5,9 +5,25 @@
 
 use vvv_core::{CoreState, KeyboardFocus, ViewKind};
 
+use crate::app::command_line::apply_line_collect;
 use crate::app::input::apply_line;
 
 use super::support::quote;
+
+#[test]
+fn help_opens_overlay_without_echoing_its_first_line_in_status() {
+    let mut core = CoreState::new();
+    let mut status = String::from("previous");
+
+    let outcome = apply_line_collect(&mut core, &mut status, "help");
+    assert!(
+        outcome
+            .overlay
+            .as_deref()
+            .is_some_and(|text| text.contains("open"))
+    );
+    assert!(status.is_empty(), "status: {status}");
+}
 
 #[test]
 fn apply_line_reports_success_and_quit() {

@@ -21,7 +21,12 @@ fn opens_result_overlay(output: &CommandOutput) -> bool {
     output.message.contains('\n')
         || matches!(
             output.payload,
-            Some(Payload::DatasetList(_) | Payload::SeriesList(_) | Payload::ViewList(_))
+            Some(
+                Payload::Help(_)
+                    | Payload::DatasetList(_)
+                    | Payload::SeriesList(_)
+                    | Payload::ViewList(_)
+            )
         )
 }
 
@@ -51,6 +56,7 @@ pub(super) fn apply_line_collect(
     let mut quit = false;
     let mut overlay = None;
     let mut confirm = None;
+    let mut skipped_help = false;
     for part in split_sequence(line) {
         if let Ok(parsed) = parse(part)
             && let Some(spec) = find(&parsed.name)
@@ -62,10 +68,17 @@ pub(super) fn apply_line_collect(
         match core.execute(part) {
             Ok(output) => {
                 quit |= output.effects.quit;
+                let is_help = matches!(output.payload, Some(Payload::Help(_)));
                 if opens_result_overlay(&output) {
                     overlay = Some(output.message.clone());
                 }
-                messages.push(output.message);
+                if is_help {
+                    // The full help is shown in the overlay; echoing its first
+                    // line in the status bar would duplicate it.
+                    skipped_help = true;
+                } else {
+                    messages.push(output.message);
+                }
                 if quit {
                     break;
                 }
@@ -83,6 +96,8 @@ pub(super) fn apply_line_collect(
     }
     if !messages.is_empty() {
         *status = messages.join("; ");
+    } else if skipped_help {
+        status.clear();
     }
     LineOutcome {
         quit,
