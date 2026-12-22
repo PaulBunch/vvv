@@ -198,16 +198,16 @@ Rules:
 
 ## 7. Axes and scales
 
-| Capability                 | OHLC primary pane                                        | OHLC secondary pane             | Generic view     |
-| :------------------------- | :------------------------------------------------------- | :------------------------------ | :--------------- |
-| Time / X axis              | Shared by all panes                                      | Shared                          | Own per view     |
-| Left value axis            | Not available                                            | Not available                   | Yes              |
-| Right value axis           | Yes                                                      | Yes, its own scale              | Yes              |
-| Logarithmic value scale    | Right scale                                              | Its own right scale             | Per side         |
-| Percentage / indexed scale | 3.9 (vendor-native)                                      | Not applicable (volume)         | Planned 3.10     |
-| Manual X range             | Shared; panning any pane moves time                      | Shared                          | Per view/axis    |
-| Manual Y range             | Right scale                                              | Own right scale (`pane=2`)      | Left/right       |
-| `fit`                      | X + right                                                | Shared X + own right (`pane=2`) | Per axis         |
+| Capability                 | OHLC primary pane                   | OHLC secondary pane             | Generic view     |
+| :------------------------- | :---------------------------------- | :------------------------------ | :--------------- |
+| Time / X axis              | Shared by all panes                 | Shared                          | Own per view     |
+| Left value axis            | Not available                       | Not available                   | Yes              |
+| Right value axis           | Yes                                 | Yes, its own scale              | Yes              |
+| Logarithmic value scale    | Right scale                         | Its own right scale             | Per side         |
+| Percentage / indexed scale | 3.9 (vendor-native)                 | Not applicable (volume)         | Planned 3.10     |
+| Manual X range             | Shared; panning any pane moves time | Shared                          | Per view/axis    |
+| Manual Y range             | Right scale                         | Own right scale (`pane=2`)      | Left/right       |
+| `fit`                      | X + right                           | Shared X + own right (`pane=2`) | Per axis         |
 | Core annotations           | `vline`/`zone` across panes; `hline` on its target pane; `zone` label on the primary pane; `vline` labels above the bottom-most pane | `vline`/`zone`; `hline` on its target pane | Rules and labels |
 
 The market chart has only a right price scale. Multiple price series (3.8) share that one right scale; each pane keeps its own scale. The generic view has a full X + left/right Y axis model.
@@ -216,24 +216,24 @@ The market chart has only a right price scale. Multiple price series (3.8) share
 
 Status values: **now** = implemented today; **0.1.0** = planned for the release (2.12); **post** = planned after 0.1.0 (Stage 3 tasks, e.g. 3.8–3.15); **later** = Stage 4 or later.
 
-| Capability                                           | OHLC view (Chart)                                         | Generic view (Plot)              | Status / notes                   |
-| :--------------------------------------------------- | :-------------------------------------------------------- | :------------------------------- | :------------------------------- |
-| Primary data                                         | One OHLC price series                                     | One or more value series         | OHLC multiple series: post 3.8   |
-| Mark kinds                                           | Candles, OHLC bars, close line/area/scatter/bars          | Line, area, scatter, bars        | Both now                         |
-| Volume                                               | Overlay, separate pane or off (`series-style volume=`; ratios `view-style overlay-ratio=`/`ratio=`) | Not applicable | Now      |
-| Value axes                                           | Right only                                                | Left and right                   | OHLC left axis stays unavailable |
-| Multiple marks with independent Y                    | No (one price series now)                                 | Yes                              | OHLC multiple series: post 3.8   |
-| Chart panes                                          | Volume pane now; indicator panes later                    | No pane concept                  | Now                              |
-| Shared time across panes                             | Yes, structurally                                         | Not applicable                   | No `SyncGroup` inside one Chart  |
-| Separate synchronized views                          | Yes: explicit `view-sync` X sync through core `ViewState` | Yes: explicit `view-sync` X sync | Value axes independent; no echo  |
-| View split layout (layout tree with ratios)          | Yes: split tree with stable branch ids (`b:<id>`), draggable 1px separators, `layout split=` default side | Yes | Now           |
-| Series visibility                                    | Command now; legend later (3.12)                          | Command now; legend later (3.12) |                                  |
-| Annotations                                          | Core overlay; pane-spanning in 0.1.0                      | Rules and labels                 |                                  |
-| Drawings and undo                                    | Engine drawings (not core annotations)                    | No drawings                      |                                  |
-| Crosshair modes                                      | Engine has modes; product mode later                      | Boolean now; modes later         | Pre-release crosshair task       |
-| Percentage/indexed price scale                       | No                                                        | No                               | Post 3.9 (Chart); Generic 3.10   |
-| Series from another dataset in the same view         | Future (3.11)                                             | Future (3.11)                    | 0.1.0 graphical views share one dataset; each series keeps its source dataset |
-| Vendor patch for the 0.1.0 scope                     | Not needed                                                | Not needed                       | 3.8/3.9 also expect no patch     |
+| Capability                                   | OHLC view (Chart) | Generic view (Plot) | Status / notes |
+| :------------------------------------------- | :---------------- | :------------------ | :------------- |
+| Primary data                                 | One OHLC price series | One or more value series | OHLC multiple series: post 3.8 |
+| Mark kinds                                   | Candles, OHLC bars, close line/area/scatter/bars | Line, area, scatter, bars | Both now |
+| Volume                                       | Overlay, separate pane or off (`series-style volume=`; ratios `view-style overlay-ratio=`/`ratio=`) | Not applicable | Now |
+| Value axes                                   | Right only | Left and right | OHLC left axis stays unavailable |
+| Multiple marks with independent Y            | No (one price series now) | Yes | OHLC multiple series: post 3.8 |
+| Chart panes                                  | Volume pane now; indicator panes later | No pane concept | Now |
+| Shared time across panes                     | Yes, structurally | Not applicable | No `SyncGroup` inside one Chart |
+| Separate synchronized views                  | Yes: explicit `view-sync` X sync through core `ViewState` | Yes: explicit `view-sync` X sync | Value axes independent; no echo |
+| View split layout (layout tree with ratios)  | Yes: split tree with stable branch ids (`b:<id>`), draggable 1px separators, `layout split=` default side | Yes | Now |
+| Series visibility                            | Command now; legend later (3.12) | Command now; legend later (3.12) | |
+| Annotations                                  | Core overlay; pane-spanning in 0.1.0 | Rules and labels | |
+| Drawings and undo                            | Engine drawings (not core annotations) | No drawings | |
+| Crosshair modes                              | Per-view `cursor`: `off`/`follow`/`magnet`, lines, labels, Plot-only highlight | Same modes via narrow Plot patch | Implemented (2.13); semantics in [cursor.ru.md](cursor.ru.md) |
+| Percentage/indexed price scale               | No | No | Post 3.9 (Chart); Generic 3.10 |
+| Series from another dataset in the same view | Future (3.11) | Future (3.11) | 0.1.0 graphical views share one dataset; each series keeps its source dataset |
+| Vendor patch for the 0.1.0 scope             | Narrow mode-gated cursor patch (2.13) | Narrow crosshair/hit patch (2.13) | 3.8/3.9 expect no additional patch |
 
 ## 9. Why one feature can require two vendor changes (3.6)
 
@@ -241,16 +241,16 @@ The vendored slice contains two engines that overlap conceptually but share no a
 
 Examples in our slice:
 
-| Concept                  | OHLC engine               | Generic engine                     |
-| :----------------------- | :------------------------ | :--------------------------------- |
-| Axis chrome              | `Appearance`              | `AxisOptions`                      |
-| Keyboard navigation      | Engine interaction        | Narrow Plot patch in Stage 1       |
-| Crosshair                | `CrosshairMode` / style   | Boolean toggle; modes need a patch |
-| Layers and z-order       | `LayerPlugin` / `LayerId` | Mark add order only                |
-| Panes                    | Native                    | Not available                      |
-| Left value axis          | Not available             | Native                             |
-| Percentage/indexed scale | Native                    | Not available                      |
-| Bar/dot border fields    | Some candle options       | Needs a narrow patch (3.20)        |
+| Concept                  | OHLC engine               | Generic engine                                             |
+| :----------------------- | :------------------------ | :--------------------------------------------------------- |
+| Axis chrome              | `Appearance`              | `AxisOptions`                                              |
+| Keyboard navigation      | Engine interaction        | Narrow Plot patch in Stage 1                               |
+| Crosshair                | `CrosshairMode` / style   | `CrosshairMode` / `CrosshairStyle` via narrow patch (2.13) |
+| Layers and z-order       | `LayerPlugin` / `LayerId` | Mark add order only                                        |
+| Panes                    | Native                    | Not available                                              |
+| Left value axis          | Not available             | Native                                                     |
+| Percentage/indexed scale | Native                    | Not available                                              |
+| Bar/dot border fields    | Some candle options       | Needs a narrow patch (3.20)                                |
 
 This is why task **3.6** studies convergence. Until then:
 
@@ -262,19 +262,20 @@ This is why task **3.6** studies convergence. Until then:
 
 Command names are lowercase; model types are capitalized in prose. Keep the mapping explicit when writing docs, help text or issues.
 
-| Command         | What it manages                                               | Model term                   | Notes                                                                               |
-| :-------------- | :------------------------------------------------------------ | :--------------------------- | :---------------------------------------------------------------------------------- |
-| `open`          | Load a source table into a dataset                            | dataset                      | Not a view. Dataset-only when mapping is ambiguous creates/replaces and focuses a `table` view; explicit mapping or a documented unambiguous case creates/replaces a `plot`/`chart` view. Visual `open` never mutates existing table views. |
-| `range`, `zoom`, `pan`, `fit`, `pin` | Axis ranges, fitting and manual pinning  | axis range, `ViewState`      | Apply to the target axis; `fit` refits and returns to automatic, `pin` freezes the urrent visible range as manual. |
-| `layout`        | Layout tree of views with stable branch ids (`b:<id>`): `split=` sets the default placement side; `move=`/`relative-to=` moves a view relative to a view id, `b<id>` or `root`; `ratio=` sets its parent split share; becomes targeted for tab-group split layout in 4.15 | view, layout branch, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
+| Command                                              | What it manages | Model term | Notes |
+| :--------------------------------------------------- | :-------------- | :--------- | :---- |
+| `open`                                               | Load a source table into a dataset | dataset | Not a view. Dataset-only when mapping is ambiguous creates/replaces and focuses a `table` view; explicit mapping or a documented unambiguous case creates/replaces a `plot`/`chart` view. Visual `open` never mutates existing table views. |
+| `range`, `zoom`, `pan`, `fit`, `pin`                 | Axis ranges, fitting and manual pinning | axis range, `ViewState` | Apply to the target axis; `fit` refits and returns to automatic, `pin` freezes the urrent visible range as manual. |
+| `layout`                                             | Layout tree of views with stable branch ids (`b:<id>`): `split=` sets the default placement side; `move=`/`relative-to=` moves a view relative to a view id, `b<id>` or `root`; `ratio=` sets its parent split share; becomes targeted for tab-group split layout in 4.15 | view, layout branch, tab group | Named `layout` from the start so it survives the introduction of tabs; not a chart pane. |
 | `view-add`, `view-focus`, `view-remove`, `view-list` | View lifecycle, structural focus and view introspection | view, focus path | `view-add` adds an empty universal view; `view-remove` is destructive (`confirm=true`); `view-list` is read-only and defaults to the layout tree (`format=list` prints the flat list). |
-| `view-style`    | Chrome of the target graphical view: axes, grid, overlay ratio, auxiliary pane ratio | chart style, chart pane | `overlay-ratio=` sets the overlay share; `pane=<id> ratio=` sets an auxiliary pane's share; axes/grid/ratio are per-pane where applicable. |
-| `series-style`  | Presentation of existing series on the target view (both engines), including `volume=overlay\|pane\|off` | presentation | Does not add or remove series; `volume=` is stored per OHLC series (`Presentation`). |
-| `table`         | Targeted dataset table view and its per-view table state      | dataset table view, `table`  | Targets focused or `view=<id>` `empty`/`table` view; `dataset=` initializes an empty view or switches a table view's dataset; never moves focus; bare `table` is an error; not a chart pane or UI panel. |
-| `vline`, `hline`, `zone`, `clear-annotations` | Logical annotations             | annotation                   | Anchored to the domain, not pixels.                                                 |
-| `status`        | A state report                                                | status                       | Reports datasets, focus coordinates and the per-axis `ViewState`.                   |
-| `profile-save`, `profile-list`, `profile-delete` | Parsing profiles             | parsing profile              | Not a dataset.                                                                      |
-| `help`, `quit`  | Control                                                       | —                            | —                                                                                   |
+| `view-style`                                         | Chrome of the target graphical view: axes, grid, overlay ratio, auxiliary pane ratio | chart style, chart pane | `overlay-ratio=` sets the overlay share; `pane=<id> ratio=` sets an auxiliary pane's share; axes/grid/ratio are per-pane where applicable. |
+| `series-style`                                       | Presentation of existing series on the target view (both engines), including `volume=overlay\|pane\|off` | presentation | Does not add or remove series; `volume=` is stored per OHLC series (`Presentation`). |
+| `cursor`                                             | Per-view cursor and crosshair: mode, lines, labels, Plot highlight | cursor, crosshair | Target `plot`/`chart` views only; `view=` never moves focus; semantics in [cursor.ru.md](cursor.ru.md). |
+| `table`                                              | Targeted dataset table view and its per-view table state | dataset table view, `table` | Targets focused or `view=<id>` `empty`/`table` view; `dataset=` initializes an empty view or switches a table view's dataset; never moves focus; bare `table` is an error; not a chart pane or UI panel. |
+| `vline`, `hline`, `zone`, `clear-annotations`        | Logical annotations | annotation | Anchored to the domain, not pixels. |
+| `status`                                             | A state report | status | Reports datasets, focus coordinates and the per-axis `ViewState`. |
+| `profile-save`, `profile-list`, `profile-delete`     | Parsing profiles | parsing profile | Not a dataset. |
+| `help`, `quit`                                       | Control | — | — |
 
 Sessions are Stage 4 work (task 4.13); there are no session commands in the current catalog. There is no separate axis-mode command: `fit` returns axes to automatic and refits, while `pin` freezes the current visible range as manual.
 

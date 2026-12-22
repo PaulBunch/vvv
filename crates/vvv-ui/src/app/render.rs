@@ -519,7 +519,9 @@ impl VvvApp {
                 .map(|pane| (pane, self.core.view_pane_view_state_for(*view, pane)))
                 .collect();
             let annotations = self.core.view_annotations_for(*view);
+            let cursor = self.core.view_cursor_settings_for(*view);
             let applied = if let Some(surface) = self.surfaces.get_mut(view) {
+                surface.renderer.set_cursor_settings(cursor);
                 surface
                     .renderer
                     .apply_core_view_state(view_state, viewport_revision)

@@ -9,6 +9,7 @@
 mod annotations;
 mod catalog;
 mod chart;
+mod cursor;
 mod data;
 mod exec;
 mod options;

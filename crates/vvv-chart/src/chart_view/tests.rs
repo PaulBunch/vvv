@@ -4,6 +4,7 @@
 //! Unit tests for [`ChartView`](super::ChartView), split by concern.
 
 mod annotations;
+mod cursor;
 mod data;
 mod support;
 mod view;

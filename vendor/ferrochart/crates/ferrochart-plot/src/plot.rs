@@ -7,21 +7,24 @@
 // The axis line follows `line_visible`, while ticks and labels follow `visible`.
 // `axis_auto` exposes the existing automatic/manual axis state to the host.
 // `PlotOptions::padding` / `Plot::padding` / `Plot::set_padding` use the core `Padding` to inset the plot and axes.
+// Crosshair modes, style, labels and dot reuse the core crosshair types.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
 //!
 
-use ferrochart_core::appearance::Padding;
+use ferrochart_core::appearance::{CrosshairStyle, Padding};
 use ferrochart_core::drawing::{FrameBuilder, Label};
 use ferrochart_core::error::{Error, Result};
 use ferrochart_core::frame::{
-    DrawCmd, FontId, FontStyleRef, Frame, Invalidation, LayerId, LineDash, Reveal, StrokeStyle,
-    TextAlign,
+    DrawCmd, FontId, FontStyleRef, Frame, IconInst, Invalidation, LabelBg, LayerId, LineDash,
+    Reveal, StrokeStyle, TextAlign,
 };
 use ferrochart_core::geom::{Css, PointPx, Px, RectPx, SizeCss, SizePx};
+use ferrochart_core::interaction::CrosshairMode;
 use ferrochart_core::text::{StackStr, TextMeasurer, text_width};
 use ferrochart_core::theme::Theme;
+use ferrochart_core::time_scale::TickWeight;
 
 use crate::axis::{
     Axis, AxisFormat, AxisId, AxisKind, AxisOptions, AxisRange, TickLabel, number_format,
@@ -72,8 +75,11 @@ pub struct PlotOptions {
     pub padding: Padding,
     /// The hovered element is highlighted.
     pub hover_highlight: bool,
-    /// Crosshair lines through the hovered element.
-    pub crosshair: bool,
+    /// Crosshair behavior: hidden, follows the pointer, or snaps to the
+    /// nearest drawn element.
+    pub crosshair_mode: CrosshairMode,
+    /// What the crosshair draws: lines, labels and dot.
+    pub crosshair_style: CrosshairStyle,
 }
 
 impl Default for PlotOptions {
@@ -86,7 +92,8 @@ impl Default for PlotOptions {
             right: AxisOptions::linear(),
             padding: Padding::default(),
             hover_highlight: true,
-            crosshair: false,
+            crosshair_mode: CrosshairMode::Hidden,
+            crosshair_style: CrosshairStyle::default(),
         }
     }
 }
@@ -124,7 +131,8 @@ pub struct Plot {
     pub(crate) theme: Theme,
     pub(crate) padding: Padding,
     pub(crate) hover_highlight: bool,
-    pub(crate) crosshair: bool,
+    pub(crate) crosshair_mode: CrosshairMode,
+    pub(crate) crosshair_style: CrosshairStyle,
     pub(crate) x: Axis,
     pub(crate) left: Axis,
     pub(crate) right: Axis,
@@ -168,7 +176,8 @@ impl Plot {
             theme: options.theme,
             padding: options.padding,
             hover_highlight: options.hover_highlight,
-            crosshair: options.crosshair,
+            crosshair_mode: options.crosshair_mode,
+            crosshair_style: options.crosshair_style,
             x: Axis::new(options.x, true),
             left: Axis::new(options.left, false),
             right: Axis::new(options.right, false),
@@ -244,6 +253,45 @@ impl Plot {
         if padding != self.padding {
             self.padding = padding;
             self.invalidation = Invalidation::Full;
+        }
+    }
+
+    /// How the crosshair behaves.
+    pub fn crosshair_mode(&self) -> CrosshairMode {
+        self.crosshair_mode
+    }
+
+    /// Sets how the crosshair behaves.
+    pub fn set_crosshair_mode(&mut self, mode: CrosshairMode) {
+        if mode != self.crosshair_mode {
+            self.crosshair_mode = mode;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// What the crosshair draws.
+    pub fn crosshair_style(&self) -> CrosshairStyle {
+        self.crosshair_style
+    }
+
+    /// Sets what the crosshair draws.
+    pub fn set_crosshair_style(&mut self, style: CrosshairStyle) {
+        if style != self.crosshair_style {
+            self.crosshair_style = style;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// Whether the hovered element is highlighted.
+    pub fn hover_highlight(&self) -> bool {
+        self.hover_highlight
+    }
+
+    /// Sets whether the hovered element is highlighted.
+    pub fn set_hover_highlight(&mut self, on: bool) {
+        if on != self.hover_highlight {
+            self.hover_highlight = on;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
         }
     }
 
@@ -883,15 +931,41 @@ impl Plot {
         }
     }
 
-    /// The hovered element: crosshair lines through it and a highlight.
+    /// The crosshair and the hover highlight.
     fn emit_overlay(&mut self, text: &dyn TextMeasurer, font: FontStyleRef, line_h: f32, pad: f32) {
-        let Some((hit, shape)) = self.input.hover.filter(|_| !self.revealing()) else {
+        if self.revealing() {
             return;
-        };
-        let Some(m) = self.marks.iter().find(|m| m.id == hit.mark) else {
-            return;
-        };
+        }
+        let mode = self.crosshair_mode;
+        let style = self.crosshair_style;
+        let hover = self.input.hover;
         let plot = self.layout.plot;
+        let mut anchor: Option<PointPx> = None;
+        let mut dot_color = None;
+        if let Some(p) = self.input.pointer.filter(|p| plot.contains(*p)) {
+            match mode {
+                CrosshairMode::Hidden => {}
+                CrosshairMode::Normal => anchor = Some(p),
+                CrosshairMode::Magnet => {
+                    if let Some((hit, _)) = self.snap_shape(p) {
+                        let a = PointPx {
+                            x: hit.pos.x * self.dpr,
+                            y: hit.pos.y * self.dpr,
+                        };
+                        anchor = Some(a);
+                        dot_color = self
+                            .marks
+                            .iter()
+                            .find(|m| m.id == hit.mark)
+                            .map(|m| m.point_color(hit.index));
+                    }
+                }
+            }
+        }
+        let highlight = hover.filter(|_| self.hover_highlight);
+        if anchor.is_none() && highlight.is_none() {
+            return;
+        }
         let ctx = Ctx {
             geo: geometry!(self),
             font,
@@ -901,33 +975,111 @@ impl Plot {
         };
         self.frame
             .push_cmd(LayerId::Overlay, DrawCmd::PushClip(plot));
-        let mut b = FrameBuilder::new(&mut self.frame, LayerId::Overlay);
-        if self.crosshair {
-            let stroke = StrokeStyle {
-                width: Px(1.0),
-                color: self.theme.crosshair,
-                dash: LineDash::Dashed,
-            };
-            let c = shape.center();
-            let (x, y) = (c.x.floor() + 0.5, c.y.floor() + 0.5);
-            b.line(
-                PointPx { x, y: plot.y },
-                PointPx {
-                    x,
-                    y: plot.bottom(),
-                },
-                stroke,
-            );
-            b.line(
-                PointPx { x: plot.x, y },
-                PointPx { x: plot.right(), y },
-                stroke,
-            );
-        }
-        if self.hover_highlight {
-            draw::highlight(&ctx, m, hit.index, shape, &mut b);
+        {
+            let mut b = FrameBuilder::new(&mut self.frame, LayerId::Overlay);
+            if let Some(a) = anchor {
+                let x = a.x.floor() + 0.5;
+                let y = a.y.floor() + 0.5;
+                let stroke = StrokeStyle {
+                    width: Px(1.0),
+                    color: self.theme.crosshair,
+                    dash: LineDash::Dashed,
+                };
+                if style.vertical {
+                    b.line(
+                        PointPx { x, y: plot.y },
+                        PointPx {
+                            x,
+                            y: plot.bottom(),
+                        },
+                        stroke,
+                    );
+                }
+                if style.horizontal {
+                    b.line(
+                        PointPx { x: plot.x, y },
+                        PointPx { x: plot.right(), y },
+                        stroke,
+                    );
+                }
+                if let Some(dot) = style.dot {
+                    let d = (2.0 * dot.radius.to_px(self.dpr).0).round().max(2.0);
+                    let ring = self.dpr.round().max(1.0);
+                    let color = dot.color.or(dot_color).unwrap_or(self.theme.crosshair);
+                    let pos = PointPx {
+                        x: x.round(),
+                        y: y.round(),
+                    };
+                    for (size, c) in [(d + 2.0 * ring, self.theme.background), (d, color)] {
+                        b.icon(IconInst {
+                            pos,
+                            size: Px(size),
+                            icon: ferrochart_core::transform_helpers::ICON_CIRCLE,
+                            color: c,
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            if let Some((hit, shape)) = highlight
+                && let Some(m) = self.marks.iter().find(|m| m.id == hit.mark)
+            {
+                draw::highlight(&ctx, m, hit.index, shape, &mut b);
+            }
         }
         self.frame.push_cmd(LayerId::Overlay, DrawCmd::PopClip);
+        if !style.labels {
+            return;
+        }
+        let Some(a) = anchor else {
+            return;
+        };
+        let bg = Some(LabelBg {
+            color: self.theme.crosshair_label_bg,
+            padding: Px((pad * 0.5).round()),
+        });
+        let color = self.theme.crosshair_label_text;
+        let mut b = FrameBuilder::new(&mut self.frame, LayerId::Overlay);
+        if self.x.opts.visible {
+            let value = self.x.value_at(f64::from(a.x));
+            let mut s = StackStr::<64>::new();
+            let t = crosshair_label(&self.x, value, &mut s);
+            b.text(
+                PointPx {
+                    x: a.x.round(),
+                    y: plot.bottom() + pad + line_h * 0.5,
+                },
+                t,
+                Label {
+                    font,
+                    color,
+                    align: TextAlign::Center,
+                    bg,
+                },
+            );
+        }
+        let y_axis = if self.right.opts.visible {
+            Some((&self.right, plot.right() + pad, TextAlign::Left))
+        } else if self.left.opts.visible {
+            Some((&self.left, plot.x - pad, TextAlign::Right))
+        } else {
+            None
+        };
+        if let Some((axis, x, align)) = y_axis {
+            let value = axis.value_at(f64::from(a.y));
+            let mut s = StackStr::<64>::new();
+            let t = crosshair_label(axis, value, &mut s);
+            b.text(
+                PointPx { x, y: a.y.round() },
+                t,
+                Label {
+                    font,
+                    color,
+                    align,
+                    bg,
+                },
+            );
+        }
     }
 
     fn layout_axes(
@@ -1383,6 +1535,26 @@ fn rule_label_near(
     })
 }
 
+/// Formats a crosshair coordinate label with the axis' own formatter.
+fn crosshair_label<'a>(a: &'a Axis, value: f64, buf: &'a mut StackStr<64>) -> &'a str {
+    if a.opts.kind == AxisKind::Category {
+        let k = value.floor();
+        if k >= 0.0
+            && let Some(name) = a.categories.get(k as usize)
+        {
+            return name;
+        }
+    }
+    a.write_tick(
+        TickLabel {
+            value,
+            weight: TickWeight::Second,
+        },
+        buf,
+    );
+    buf.as_str()
+}
+
 fn check_rule(r: &RuleOptions) -> Result<()> {
     if !r.value.is_finite() || r.to.is_some_and(|t| !t.is_finite()) {
         return Err(Error::InvalidArgument("rule values must be finite"));
@@ -1460,6 +1632,41 @@ mod tests {
                 _ => 0,
             })
             .sum()
+    }
+
+    fn layer_text_runs(frame: &Frame, layer: LayerId) -> usize {
+        frame.layers[layer as usize]
+            .cmds
+            .iter()
+            .map(|cmd| match cmd {
+                DrawCmd::Text(span) => span.len as usize,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn layer_lines_inst(frame: &Frame, layer: LayerId) -> Vec<ferrochart_core::frame::LineInst> {
+        frame.layers[layer as usize]
+            .cmds
+            .iter()
+            .flat_map(|cmd| match cmd {
+                DrawCmd::Lines(span) => frame.pools.lines[span.range()].to_vec(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn move_pointer(p: &mut Plot, x: f32, y: f32) -> ferrochart_core::interaction::CursorIcon {
+        use ferrochart_core::geom::PointCss;
+        use ferrochart_core::interaction::{InputEvent, Modifiers, PointerKind};
+        p.handle_input(InputEvent::PointerMove {
+            id: 0,
+            kind: PointerKind::Mouse,
+            pos: PointCss { x, y },
+            mods: Modifiers::default(),
+            time_ms: 0.0,
+        })
+        .cursor
     }
 
     #[test]
@@ -1787,5 +1994,105 @@ mod tests {
         assert!(p.axis_auto(AxisId::X));
         assert!(p.axis_auto(AxisId::Left));
         assert!(p.axis_auto(AxisId::Right));
+    }
+
+    #[test]
+    fn crosshair_modes_draw_lines_labels_and_cursor() {
+        use ferrochart_core::appearance::CrosshairStyle;
+        use ferrochart_core::geom::PointCss;
+        use ferrochart_core::interaction::{CrosshairMode, CursorIcon};
+
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        let rect = p.layout().plot;
+        // Left of the line's data extent: inside the plot, no hovered element.
+        let (px, py) = (rect.x + 2.0, rect.y + rect.h * 0.5);
+        assert!(p.hit_test(PointCss { x: px, y: py }).is_none());
+
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Default);
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 0);
+        assert_eq!(layer_text_runs(p.frame(), LayerId::Overlay), 0);
+
+        p.set_crosshair_mode(CrosshairMode::Normal);
+        assert_eq!(p.crosshair_mode(), CrosshairMode::Normal);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Crosshair);
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 2);
+        assert_eq!(layer_text_runs(p.frame(), LayerId::Overlay), 2);
+        let bg = p.theme().crosshair_label_bg;
+        let fg = p.theme().crosshair_label_text;
+        let mut runs = Vec::new();
+        for cmd in &p.frame().layers[LayerId::Overlay as usize].cmds {
+            if let DrawCmd::Text(span) = cmd {
+                for run in &p.frame().pools.text_runs[span.range()] {
+                    runs.push(run);
+                }
+            }
+        }
+        assert_eq!(runs.len(), 2);
+        for run in runs {
+            assert_eq!(run.color, fg);
+            assert_eq!(run.bg.map(|b| b.color), Some(bg));
+        }
+
+        p.set_crosshair_style(CrosshairStyle {
+            vertical: false,
+            labels: false,
+            ..CrosshairStyle::default()
+        });
+        assert_eq!(
+            p.crosshair_style(),
+            CrosshairStyle {
+                vertical: false,
+                labels: false,
+                ..CrosshairStyle::default()
+            }
+        );
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 1);
+        assert_eq!(layer_text_runs(p.frame(), LayerId::Overlay), 0);
+
+        p.set_hover_highlight(false);
+        assert!(!p.hover_highlight());
+        p.set_crosshair_mode(CrosshairMode::Hidden);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Default);
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 0);
+    }
+
+    #[test]
+    fn magnet_crosshair_snaps_to_nearest_drawn_point() {
+        use ferrochart_core::interaction::CrosshairMode;
+
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        p.set_crosshair_mode(CrosshairMode::Magnet);
+        let x0 = p.value_to_px(AxisId::X, 0.0).expect("x px").0;
+        let y0 = p.value_to_px(AxisId::Right, 1.0).expect("y px").0;
+        let (px, py) = (x0 + 3.0, y0 + 4.0);
+        move_pointer(&mut p, px, py);
+        p.build_frame(0.0, &MonoMeasurer);
+        let lines = layer_lines_inst(p.frame(), LayerId::Overlay);
+        let vertical = lines
+            .iter()
+            .find(|l| (l.from.x - l.to.x).abs() < f32::EPSILON)
+            .expect("vertical crosshair line");
+        let horizontal = lines
+            .iter()
+            .find(|l| (l.from.y - l.to.y).abs() < f32::EPSILON)
+            .expect("horizontal crosshair line");
+        assert!(
+            (vertical.from.x - (x0.floor() + 0.5)).abs() < 0.01,
+            "snapped x {} vs {}",
+            vertical.from.x,
+            x0.floor() + 0.5
+        );
+        assert!(
+            (horizontal.from.y - (y0.floor() + 0.5)).abs() < 0.01,
+            "snapped y {} vs {}",
+            horizontal.from.y,
+            y0.floor() + 0.5
+        );
     }
 }

@@ -15,9 +15,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::CoreState;
 use crate::layout::{LayoutError, LayoutTree, Orientation, ViewKind};
 use crate::state::SplitSide;
+use crate::{CoreState, CursorSettings};
 
 mod layout;
 
@@ -211,6 +211,9 @@ pub struct ViewFocusSnapshot {
     /// View type (`empty`, `plot` or `chart`); restored views start empty.
     #[serde(default)]
     pub kind: ViewKind,
+    /// Remembered cursor settings; legacy snapshots default to `off`.
+    #[serde(default)]
+    pub cursor: CursorSettings,
 }
 
 /// Serializable structural focus state for the future session format.
@@ -516,6 +519,7 @@ impl FocusState {
                     id: view.id,
                     active_pane: view.active_pane,
                     kind: view.kind,
+                    cursor: CursorSettings::default(),
                 })
                 .collect(),
             active: self.path.clone(),
@@ -755,10 +759,16 @@ impl CoreState {
         self.focus.set_view_active_pane(id, pane)
     }
 
-    /// Captures structural focus for persistence.
+    /// Captures structural focus and per-view cursor settings for persistence.
     #[must_use]
     pub fn focus_snapshot(&self) -> FocusSnapshot {
-        self.focus.snapshot()
+        let mut snapshot = self.focus.snapshot();
+        for view in &mut snapshot.views {
+            if let Some(content) = self.views.get(&view.id) {
+                view.cursor = content.cursor;
+            }
+        }
+        snapshot
     }
 
     /// Current transient keyboard focus owner.

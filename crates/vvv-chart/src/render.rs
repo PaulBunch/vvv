@@ -33,8 +33,8 @@ use ferrochart_render_cpu::CpuRenderer;
 use ferrochart_render_wgpu::{GpuContext, SharedResources, WgpuRenderer};
 use ferrochart_text::TextEngine;
 use vvv_core::{
-    Annotation, ChartStyle, Dataset, LayoutRect, PaneId as CorePaneId, PaneStyle, PaneViewState,
-    ViewState,
+    Annotation, ChartStyle, CursorSettings, Dataset, LayoutRect, PaneId as CorePaneId, PaneStyle,
+    PaneViewState, ViewState,
 };
 
 use crate::{ChartView, PlotView};
@@ -106,6 +106,7 @@ impl ChartGpu {
             plot: PlotView::new(),
             chart: None,
             active: ActiveView::Plot,
+            cursor_settings: CursorSettings::default(),
         }
     }
 }
@@ -122,6 +123,8 @@ pub struct ChartRenderer {
     /// One `Chart` for the renderer's lifetime, created lazily for OHLC data.
     chart: Option<Box<ChartView>>,
     active: ActiveView,
+    /// Cursor settings applied to whichever engine is active.
+    cursor_settings: CursorSettings,
 }
 
 impl fmt::Debug for ChartRenderer {
@@ -159,6 +162,7 @@ impl ChartRenderer {
             plot: PlotView::new(),
             chart: None,
             active: ActiveView::Plot,
+            cursor_settings: CursorSettings::default(),
         }
     }
 
@@ -176,6 +180,7 @@ impl ChartRenderer {
                 plot: PlotView::new(),
                 chart: None,
                 active: ActiveView::Plot,
+                cursor_settings: CursorSettings::default(),
             };
         }
         #[cfg(target_arch = "wasm32")]
@@ -205,6 +210,24 @@ impl ChartRenderer {
             plot: PlotView::new(),
             chart: None,
             active: ActiveView::Plot,
+            cursor_settings: CursorSettings::default(),
+        }
+    }
+
+    /// Stores cursor settings and applies them to the active engine.
+    pub fn set_cursor_settings(&mut self, settings: CursorSettings) {
+        self.cursor_settings = settings;
+        self.apply_cursor_settings();
+    }
+
+    fn apply_cursor_settings(&mut self) {
+        match self.active {
+            ActiveView::Plot => self.plot.set_cursor_settings(self.cursor_settings),
+            ActiveView::Chart => {
+                if let Some(chart) = self.chart.as_mut() {
+                    chart.set_cursor_settings(self.cursor_settings);
+                }
+            }
         }
     }
 
@@ -220,6 +243,7 @@ impl ChartRenderer {
             BackendImpl::Wgpu(renderer) => renderer.invalidate_cache(),
             BackendImpl::Cpu(_) => {}
         }
+        self.apply_cursor_settings();
     }
 
     /// The `wgpu` device when the GPU backend is active.

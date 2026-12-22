@@ -4,6 +4,7 @@
 //
 // Modified from FerroChart 0.6.0.
 // Rule labels can be drawn inside the plot; rules of a hidden axis are not drawn.
+// Hover highlighting uses the anchored rectangle shape of hit testing.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Marks, rules and labels turned into immediate frame primitives.
@@ -677,7 +678,9 @@ pub(crate) fn highlight(
                 ..Default::default()
             });
         }
-        crate::hit::Shape::Rect(r) => b.rect(r, ctx.theme.text.with_alpha(40)),
+        crate::hit::Shape::Rect { rect, .. } => {
+            b.rect(rect, ctx.theme.text.with_alpha(40));
+        }
     }
 }
 

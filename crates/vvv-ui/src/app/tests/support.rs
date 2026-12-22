@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use eframe::egui;
 
 use vvv_chart::ChartRenderer;
-use vvv_core::CoreState;
+use vvv_core::{CoreState, ViewId};
 
 use crate::app::VvvApp;
 use crate::app::input::apply_line;
@@ -75,6 +75,30 @@ pub(super) fn open_series_fixture(core: &mut CoreState, status: &mut String) {
 
 pub(super) fn chart_rect() -> egui::Rect {
     egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0))
+}
+
+pub(super) fn chart_screen_rect() -> egui::Rect {
+    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))
+}
+
+pub(super) fn run_chart_frame(app: &mut VvvApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(chart_screen_rect()),
+        time: Some(0.0),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| app.chart_panel(ui));
+    output.textures_delta.clear();
+}
+
+pub(super) fn view_pixels(app: &VvvApp, view: ViewId) -> Result<Vec<u8>, String> {
+    app.surfaces
+        .get(&view)
+        .ok_or_else(|| format!("no surface for view {}", view.get()))?
+        .renderer
+        .rgba()
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn test_app() -> VvvApp {

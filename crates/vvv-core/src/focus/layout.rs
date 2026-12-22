@@ -3,10 +3,13 @@
 
 //! Layout-tree integration for [`FocusState`] and [`CoreState`].
 
+use std::collections::BTreeMap;
+
 use super::{FocusError, FocusSnapshot, FocusState, PRIMARY_PANE, ViewFocus, ViewId};
 use crate::CoreState;
+use crate::CursorSettings;
 use crate::layout::{BranchId, LayoutAnchor, LayoutError, LayoutTree, ViewKind};
-use crate::state::SplitSide;
+use crate::state::{SplitSide, ViewContent};
 
 impl FocusState {
     /// View type of an existing view.
@@ -239,11 +242,24 @@ impl CoreState {
     /// Restored views start with empty content, so every restored view
     /// (including table views) is normalized to [`ViewKind::Empty`].
     pub fn restore_focus_snapshot(&mut self, snapshot: FocusSnapshot) {
+        let mut cursors: BTreeMap<ViewId, CursorSettings> = BTreeMap::new();
+        for view in &snapshot.views {
+            cursors.entry(view.id).or_insert(view.cursor);
+        }
         self.focus = FocusState::from_snapshot(snapshot);
         self.views = self
             .focus
             .view_ids()
-            .map(|id| (id, crate::state::ViewContent::default()))
+            .map(|id| {
+                let cursor = cursors.get(&id).copied().unwrap_or_default();
+                (
+                    id,
+                    ViewContent {
+                        cursor,
+                        ..ViewContent::default()
+                    },
+                )
+            })
             .collect();
         self.sync_groups.clear();
         self.layout_revision = self.layout_revision.wrapping_add(1);

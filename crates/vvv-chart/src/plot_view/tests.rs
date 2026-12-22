@@ -5,6 +5,7 @@
 
 mod adapters;
 mod annotations;
+mod cursor;
 mod data;
 mod support;
 mod view;

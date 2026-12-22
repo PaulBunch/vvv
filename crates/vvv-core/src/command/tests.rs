@@ -5,6 +5,7 @@
 
 mod annotations;
 mod chart;
+mod cursor;
 mod data;
 mod model;
 mod ohlc;

@@ -11,7 +11,7 @@ use crate::csv::{ParseSummary, ProfileParse};
 use crate::focus::{KeyboardFocus, PRIMARY_PANE};
 use crate::profile::ParsingProfile;
 use crate::state::{DatasetEntry, DatasetId, SplitSide, TableViewState, ViewContent, ViewSeries};
-use crate::{CoreState, Dataset, MarkKind, SeriesId, ViewKind, ViewState};
+use crate::{CoreState, CursorSettings, Dataset, MarkKind, SeriesId, ViewKind, ViewState};
 
 use super::options::{ensure_max_positional, ensure_options, profile_from_options, required_arg};
 use super::syntax::{Command, CommandError, CommandOutput, Effects};
@@ -379,6 +379,12 @@ impl CoreState {
                 let primary_pane_height_css = replace_target
                     .and_then(|view| self.content(view))
                     .and_then(|content| content.primary_pane_height_css);
+                let cursor = match existing_kind {
+                    Some(ViewKind::Plot | ViewKind::Chart) => replace_target
+                        .and_then(|view| self.content(view))
+                        .map_or_else(CursorSettings::default, |content| content.cursor),
+                    _ => CursorSettings::default(),
+                };
                 let series: Vec<ViewSeries> = dataset
                     .series
                     .iter()
@@ -426,6 +432,7 @@ impl CoreState {
                     view: ViewState::auto_from_viewport(fitted(range)),
                     annotations: Vec::new(),
                     table: None,
+                    cursor,
                 };
                 self.views.insert(view, content);
                 let _ = self.set_view_kind(view, view_kind);

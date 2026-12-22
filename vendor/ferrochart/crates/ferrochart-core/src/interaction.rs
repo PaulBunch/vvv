@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Modified from FerroChart 0.6.0.
-// Double-click fit behavior and Shift + price/time-axis panning.
+// Double-click fit behavior and Shift + price/time-axis panning; the plot
+// hover cursor shows Crosshair only when the crosshair is visible.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Platform-independent input events and the interaction state machine:
@@ -544,7 +545,8 @@ impl Chart {
                 match self.hit_drawing(pane, p) {
                     Some((_, HitPart::Handle(_))) => CursorIcon::Move,
                     Some((_, HitPart::Body)) => CursorIcon::Pointer,
-                    None => CursorIcon::Crosshair,
+                    None if self.crosshair_shown() => CursorIcon::Crosshair,
+                    None => CursorIcon::Default,
                 }
             }
             Region::PriceAxis(_) | Region::Separator(_) => CursorIcon::NsResize,

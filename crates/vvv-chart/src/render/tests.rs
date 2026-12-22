@@ -2,19 +2,56 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use ferrochart_core::frame::{DrawCmd, LayerId};
+use ferrochart_core::appearance::CrosshairStyle;
+use ferrochart_core::frame::{DrawCmd, Frame, LayerId, LineInst};
 use ferrochart_core::geom::PointCss;
-use ferrochart_core::interaction::{Modifiers, WheelDelta};
+use ferrochart_core::interaction::{CrosshairMode, Modifiers, PointerKind, WheelDelta};
 use ferrochart_plot::AxisId;
 use vvv_core::{
-    Anchor, Annotation, AxisKind, AxisView, KeyKind, NamedSeries, OhlcBars, Point, Series,
-    Viewport, YAxis,
+    Anchor, Annotation, AxisKind, AxisView, CursorLines, CursorMode, KeyKind, NamedSeries,
+    OhlcBars, Point, Series, Viewport, YAxis,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn dataset(series: &Series) -> Dataset {
     Dataset::new("test", vec![NamedSeries::new("y", series.clone())])
+}
+
+fn ohlc_dataset() -> Dataset {
+    let bars = OhlcBars {
+        time: vec![0.0, 60.0, 120.0, 180.0, 240.0, 300.0],
+        open: vec![100.0, 105.0, 108.0, 110.0, 115.0, 112.0],
+        high: vec![110.0, 112.0, 115.0, 118.0, 120.0, 116.0],
+        low: vec![95.0, 100.0, 104.0, 108.0, 110.0, 105.0],
+        close: vec![105.0, 108.0, 110.0, 115.0, 112.0, 107.0],
+        volume: Some(vec![1000.0, 1200.0, 900.0, 1500.0, 1100.0, 800.0]),
+    };
+    Dataset::new(
+        "ohlc",
+        vec![NamedSeries::new("ohlc", Series::with_ohlc(bars))],
+    )
+}
+
+fn overlay_lines(frame: &Frame) -> Vec<LineInst> {
+    frame.layers[LayerId::Overlay as usize]
+        .cmds
+        .iter()
+        .flat_map(|cmd| match cmd {
+            DrawCmd::Lines(span) => frame.pools.lines[span.range()].to_vec(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn pointer_move_to(renderer: &mut ChartRenderer, pos: PointCss) {
+    renderer.handle_input(InputEvent::PointerMove {
+        id: 0,
+        kind: PointerKind::Mouse,
+        pos,
+        mods: Modifiers::default(),
+        time_ms: 0.0,
+    });
 }
 
 /// GPU device creation is serialized: several headless `wgpu` contexts
@@ -509,4 +546,127 @@ fn chart_annotations_render() -> TestResult {
     renderer.apply_annotations(&annotations, 1, 1)?;
     renderer.render_frame(0.0)?;
     assert_frame(&renderer)
+}
+
+#[test]
+fn renderer_cursor_settings_apply_without_recreating_the_plot() -> TestResult {
+    let mut renderer = ChartRenderer::cpu();
+    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Hidden);
+    assert!(renderer.plot.plot().hover_highlight());
+
+    let line = dataset(&sample_series());
+    renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
+    renderer.set_cursor_settings(CursorSettings {
+        mode: CursorMode::Follow,
+        lines: CursorLines::Horizontal,
+        labels: false,
+        highlight: false,
+    });
+    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
+    assert_eq!(
+        renderer.plot.plot().crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: true,
+            labels: false,
+            dot: None,
+        }
+    );
+    assert!(!renderer.plot.plot().hover_highlight());
+    assert_eq!(renderer.plot.data_revision(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn renderer_cursor_settings_survive_engine_switches() -> TestResult {
+    let line = dataset(&sample_series());
+    let ohlc = ohlc_dataset();
+    let mut renderer = ChartRenderer::cpu();
+    renderer.set_cursor_settings(CursorSettings {
+        mode: CursorMode::Follow,
+        lines: CursorLines::Horizontal,
+        labels: false,
+        highlight: false,
+    });
+
+    renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
+    renderer.render_frame(0.0)?;
+    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
+    assert!(!renderer.plot.plot().hover_highlight());
+
+    renderer.prepare_chart(&ohlc, 2, 0, ChartStyle::default(), 320, 200, 1.0)?;
+    renderer.render_frame(0.0)?;
+    let rect = renderer
+        .chart
+        .as_ref()
+        .ok_or("no chart engine")?
+        .pane_layouts_css()
+        .into_iter()
+        .next()
+        .ok_or("no chart pane")?
+        .1;
+    pointer_move_to(
+        &mut renderer,
+        PointCss {
+            x: rect.x + rect.width * 0.5,
+            y: rect.y + rect.height * 0.5,
+        },
+    );
+    renderer.render_frame(16.0)?;
+    let lines = overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame());
+    assert_eq!(
+        lines.len(),
+        1,
+        "stored cursor settings were not applied to the chart"
+    );
+
+    renderer.prepare_plot(&line, 3, 0, ChartStyle::default(), 320, 200)?;
+    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
+    assert_eq!(
+        renderer.plot.plot().crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: true,
+            labels: false,
+            dot: None,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn renderer_cursor_settings_update_the_active_chart() -> TestResult {
+    let ohlc = ohlc_dataset();
+    let mut renderer = ChartRenderer::cpu();
+    renderer.prepare_chart(&ohlc, 1, 0, ChartStyle::default(), 320, 200, 1.0)?;
+    renderer.render_frame(0.0)?;
+    let rect = renderer
+        .chart
+        .as_ref()
+        .ok_or("no chart engine")?
+        .pane_layouts_css()
+        .into_iter()
+        .next()
+        .ok_or("no chart pane")?
+        .1;
+    pointer_move_to(
+        &mut renderer,
+        PointCss {
+            x: rect.x + rect.width * 0.5,
+            y: rect.y + rect.height * 0.5,
+        },
+    );
+    renderer.render_frame(16.0)?;
+    assert!(overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame()).is_empty());
+
+    renderer.set_cursor_settings(CursorSettings {
+        mode: CursorMode::Magnet,
+        lines: CursorLines::Cross,
+        labels: false,
+        highlight: true,
+    });
+    renderer.render_frame(32.0)?;
+    let lines = overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame());
+    assert_eq!(lines.len(), 2);
+    Ok(())
 }

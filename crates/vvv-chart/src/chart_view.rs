@@ -11,18 +11,18 @@
 
 use std::collections::BTreeMap;
 
-use ferrochart_core::appearance::{Appearance, Padding};
+use ferrochart_core::appearance::{Appearance, CrosshairStyle, Padding};
 use ferrochart_core::chart::{ChartDataView, ChartOptions};
 use ferrochart_core::data::{LayerPluginId, PaneId, SeriesId, ValueColumns};
 use ferrochart_core::frame::{Frame, Invalidation, SeriesKind};
 use ferrochart_core::geom::{Css, PointCss, RectPx, SizeCss};
-use ferrochart_core::interaction::{InputEvent, InputResult};
+use ferrochart_core::interaction::{CrosshairMode, InputEvent, InputResult};
 use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
 use vvv_core::{
-    LayoutRect, PRIMARY_PANE, PaneId as CorePaneId, PaneViewState, VOLUME_PANE, ViewState,
-    VolumeMode,
+    CursorLines, CursorMode, CursorSettings, LayoutRect, PRIMARY_PANE, PaneId as CorePaneId,
+    PaneViewState, VOLUME_PANE, ViewState, VolumeMode,
 };
 
 mod annotations;
@@ -85,6 +85,7 @@ impl ChartView {
             },
             ..ChartOptions::default()
         });
+        chart.set_crosshair_mode(CrosshairMode::Hidden);
         let candle = chart.add_candlestick()?;
         // Auto X keeps the same 3% air as the Plot; `fit` and a double-click
         // both use this single engine-side margin.
@@ -110,6 +111,33 @@ impl ChartView {
             annotations_layers: Vec::new(),
             annotations_revision: None,
         })
+    }
+
+    /// Applies cursor mode and crosshair shape/labels; the highlight is
+    /// Plot-only and ignored here.
+    pub fn set_cursor_settings(&mut self, settings: CursorSettings) {
+        let mode = match settings.mode {
+            CursorMode::Off => CrosshairMode::Hidden,
+            CursorMode::Follow => CrosshairMode::Normal,
+            CursorMode::Magnet => CrosshairMode::Magnet,
+        };
+        let (vertical, horizontal) = match settings.lines {
+            CursorLines::Cross => (true, true),
+            CursorLines::Horizontal => (false, true),
+            CursorLines::Vertical => (true, false),
+        };
+        if self.chart.crosshair_mode() != mode {
+            self.chart.set_crosshair_mode(mode);
+        }
+        let style = CrosshairStyle {
+            vertical,
+            horizontal,
+            labels: settings.labels,
+            dot: self.chart.crosshair_style().dot,
+        };
+        if self.chart.crosshair_style() != style {
+            self.chart.set_crosshair_style(style);
+        }
     }
 
     /// The volume series, or `None` when hidden or the data has no volume.

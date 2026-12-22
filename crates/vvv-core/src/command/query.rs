@@ -5,7 +5,7 @@
 
 use crate::profile::ParsingProfile;
 use crate::state::{DatasetSummary, TableViewState};
-use crate::{AxisKind, CoreState, ViewKind, Viewport};
+use crate::{AxisKind, CoreState, CursorSettings, ViewKind, Viewport};
 
 use super::catalog::{catalog, find, help_catalog_message, help_detail_message};
 use super::options::{
@@ -356,6 +356,7 @@ impl CoreState {
         let changed = created || current.as_ref() != Some(&next);
         if let Some(content) = self.content_mut(view) {
             content.table = Some(next);
+            content.cursor = CursorSettings::default();
         }
         if created {
             let _ = self.set_view_kind(view, ViewKind::Table);

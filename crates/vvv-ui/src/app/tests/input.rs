@@ -3,6 +3,8 @@
 
 //! Input-bridge tests: `egui` event mapping, cursor mapping and command keys.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 
 use ferrochart_core::geom::{Css, PointCss};
@@ -10,11 +12,33 @@ use ferrochart_core::interaction::{
     CursorIcon, InputEvent, Key as EngineKey, Modifiers, WheelDelta,
 };
 
+use vvv_core::ViewId;
+
+use crate::app::VvvApp;
 use crate::app::input::{
     CommandKeys, apply_cursor, map_chart_event, map_key, map_modifiers, map_pos, map_wheel,
 };
 
-use super::support::{chart_rect, test_app};
+use super::support::{chart_rect, chart_screen_rect, open_series_fixture, test_app};
+
+fn collect_view_events(
+    app: &mut VvvApp,
+    ctx: &egui::Context,
+    rects: &[(ViewId, egui::Rect)],
+    events: Vec<egui::Event>,
+) -> BTreeMap<ViewId, Vec<InputEvent>> {
+    let raw = egui::RawInput {
+        screen_rect: Some(chart_screen_rect()),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut out = BTreeMap::new();
+    let mut output = ctx.run_ui(raw, |ui| {
+        out = app.collect_view_events(ui.ctx(), rects, 1.0);
+    });
+    output.textures_delta.clear();
+    out
+}
 
 #[test]
 fn wheel_mapping_negates_vertical_delta() {
@@ -282,4 +306,56 @@ fn shift_tab_is_not_consumed_as_plain_tab() {
     let keys = keys.expect("keys");
     assert!(keys.shift_tab);
     assert!(!keys.tab);
+}
+
+#[test]
+fn modal_prompt_and_overlay_leave_each_chart_pointer_once() {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    app.run_line("cursor mode=follow");
+    app.sync_surfaces();
+    let view = app.core.focus_path().view.expect("view");
+    let rects = vec![(view, chart_rect())];
+    let ctx = egui::Context::default();
+    let moved = || vec![egui::Event::PointerMoved(egui::pos2(50.0, 50.0))];
+    let has_leave = |events: &BTreeMap<ViewId, Vec<InputEvent>>| {
+        events.get(&view).map_or(0, |list| {
+            list.iter()
+                .filter(|event| matches!(event, InputEvent::PointerLeave))
+                .count()
+        })
+    };
+
+    let inside = collect_view_events(&mut app, &ctx, &rects, moved());
+    assert!(inside.get(&view).is_some_and(|list| {
+        list.iter()
+            .any(|event| matches!(event, InputEvent::PointerMove { .. }))
+    }));
+    assert!(
+        app.surfaces
+            .get(&view)
+            .is_some_and(|surface| surface.pointer_inside)
+    );
+
+    app.prompt.activate();
+    let opened = collect_view_events(&mut app, &ctx, &rects, moved());
+    assert_eq!(has_leave(&opened), 1);
+    assert!(app.surfaces.get(&view).is_some_and(|surface| {
+        !surface.pointer_inside && surface.cursor == CursorIcon::Default
+    }));
+    let again = collect_view_events(&mut app, &ctx, &rects, Vec::new());
+    assert!(again.values().all(Vec::is_empty));
+
+    app.prompt.cancel();
+    let inside = collect_view_events(&mut app, &ctx, &rects, moved());
+    assert!(inside.get(&view).is_some_and(|list| {
+        list.iter()
+            .any(|event| matches!(event, InputEvent::PointerMove { .. }))
+    }));
+    app.run_line("help");
+    assert!(app.overlay_active());
+    let opened = collect_view_events(&mut app, &ctx, &rects, moved());
+    assert_eq!(has_leave(&opened), 1);
+    let again = collect_view_events(&mut app, &ctx, &rects, Vec::new());
+    assert!(again.values().all(Vec::is_empty));
 }

@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: FerroChart contributors
+// SPDX-FileCopyrightText: 2026 Paul Bunch (modifications)
+// SPDX-License-Identifier: Apache-2.0
+//
+// Modified from FerroChart 0.6.0.
+// Drawn bar/area span helpers are shared with hit testing.
+// See the top-level NOTICE and REUSE.toml for full upstream attribution.
+
 //! Areas, bars, waterfalls and cells turned into immediate frame primitives.
 //!
 //! Areas are emitted as one convex piece per segment (renderers fill
@@ -26,7 +34,7 @@ fn pt(x: f32, y: f32) -> PointPx {
 
 /// Pixel position of `v` on `a`; values without one (≤ 0 on a log axis)
 /// go to the low end of the view.
-fn edge_px(a: &Axis, v: f64) -> f32 {
+pub(crate) fn edge_px(a: &Axis, v: f64) -> f32 {
     let p = a.to_px(v);
     clamp_px(if p.is_finite() {
         p
@@ -83,7 +91,7 @@ fn values(m: &MarkEntry) -> &[f64] {
 }
 
 /// Where point `i` of an unstacked bar or area starts: `y0`, or the base value.
-fn lower(m: &MarkEntry, i: usize) -> f64 {
+pub(crate) fn lower(m: &MarkEntry, i: usize) -> f64 {
     m.data
         .y0
         .as_ref()
@@ -96,7 +104,7 @@ fn lower(m: &MarkEntry, i: usize) -> f64 {
 /// Sum at index `i` of the visible marks of the same kind and stack drawn
 /// before `m`. Bars add positive and negative values apart (`v` picks the
 /// side); areas add everything.
-fn stack_base(all: &[MarkEntry], m: &MarkEntry, i: usize, v: f64) -> f64 {
+pub(crate) fn stack_base(all: &[MarkEntry], m: &MarkEntry, i: usize, v: f64) -> f64 {
     let mut sum = 0.0;
     for o in all {
         if o.id == m.id {
@@ -111,6 +119,18 @@ fn stack_base(all: &[MarkEntry], m: &MarkEntry, i: usize, v: f64) -> f64 {
         }
     }
     sum
+}
+
+/// Drawn `(lower, upper)` values of point `i` of an area: stacked
+/// `(base, base + v)`; otherwise `(lower, v)`.
+pub(crate) fn area_span(all: &[MarkEntry], m: &MarkEntry, i: usize) -> (f64, f64) {
+    let v = m.data.y[i];
+    if m.opts.stack.is_some() {
+        let base = stack_base(all, m, i, v);
+        (base, base + v)
+    } else {
+        (lower(m, i), v)
+    }
 }
 
 /// Column of `m` among the bars of its group, and the number of columns:
@@ -283,28 +303,31 @@ impl<'a> BarGeom<'a> {
         (self.half, self.off)
     }
 
+    /// The category-axis pixel span of bar `i` (without its value span).
+    pub(crate) fn cat_px(&self, i: usize) -> Option<(f32, f32)> {
+        let c = self.cats().get(i).copied().filter(|c| c.is_finite())?;
+        let left = c + self.off - self.half + self.width * self.col as f64;
+        let cs = snap(
+            clamp_px(self.ca.to_px(left)),
+            clamp_px(self.ca.to_px(left + self.width)),
+        );
+        (cs.0.is_finite() && cs.1.is_finite()).then_some(cs)
+    }
+
     /// Bar `i` if it has one and it meets the plot.
     pub fn bar(&self, i: usize) -> Option<Bar> {
         let m = self.m;
-        let c = self.cats().get(i).copied()?;
         let v = values(m).get(i).copied()?;
-        if !(c.is_finite() && v.is_finite()) {
+        if !v.is_finite() {
             return None;
         }
+        let cs = self.cat_px(i)?;
         let (from, to) = if self.stacked {
             let base = stack_base(self.all, m, i, v);
             (base, base + v)
         } else {
             (lower(m, i), v)
         };
-        let left = c + self.off - self.half + self.width * self.col as f64;
-        let cs = snap(
-            clamp_px(self.ca.to_px(left)),
-            clamp_px(self.ca.to_px(left + self.width)),
-        );
-        if !(cs.0.is_finite() && cs.1.is_finite()) {
-            return None;
-        }
         let px = (edge_px(self.va, from), edge_px(self.va, to));
         let rect = rect_of(m.horizontal(), cs, snap(px.0, px.1));
         intersects(rect, self.plot).then_some(Bar {
@@ -368,7 +391,6 @@ pub(crate) fn area(
     let (i0, i1) = visible_range(&d.x, m.x_sorted, ctx.x.view);
     let step = m.opts.step_line;
     let decimate = m.x_sorted && !step && (i1 - i0) as f32 > 4.0 * ctx.plot.w;
-    let stacked = m.opts.stack.is_some();
     // In pixels, `(lower - upper) * o > 0` where the value is above the
     // lower edge.
     let o: f32 = if ya.opts.inverted { -1.0 } else { 1.0 };
@@ -386,12 +408,7 @@ pub(crate) fn area(
             s.area.push(GAP);
             continue;
         }
-        let (lo, hi) = if stacked {
-            let base = stack_base(all, m, i, v);
-            (base, base + v)
-        } else {
-            (lower(m, i), v)
-        };
+        let (lo, hi) = area_span(all, m, i);
         let p = [x, edge_px(ya, hi), edge_px(ya, lo)];
         if !decimate {
             s.area.push(p);

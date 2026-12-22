@@ -96,8 +96,11 @@ impl VvvApp {
                     .or_default()
                     .push(InputEvent::PointerCancel { id: 0 });
             }
-            for surface in self.surfaces.values_mut() {
-                surface.pointer_inside = false;
+            for (view, surface) in &mut self.surfaces {
+                surface.cursor = CursorIcon::Default;
+                if std::mem::take(&mut surface.pointer_inside) {
+                    out.entry(*view).or_default().push(InputEvent::PointerLeave);
+                }
             }
             if let Some(empty) = self.empty.as_mut() {
                 empty.pointer_inside = false;

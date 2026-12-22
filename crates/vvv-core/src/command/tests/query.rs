@@ -737,7 +737,7 @@ fn help_view_and_series_style_list_their_keys() -> TestResult {
     assert!(views < view_style);
     assert!(!catalog.message.contains("\n  chart "));
     assert!(!catalog.message.contains("\n  chart ["));
-    assert_eq!(CATALOG.len(), 29);
+    assert_eq!(CATALOG.len(), 30);
     Ok(())
 }
 

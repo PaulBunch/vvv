@@ -7,10 +7,11 @@
 //! new dataset revision. Viewport changes only move the plot view, so repeated
 //! redraws on pan/zoom do not allocate new `MarkData`.
 
-use ferrochart_core::appearance::Padding;
+use ferrochart_core::appearance::{CrosshairStyle, Padding};
 use ferrochart_core::geom::Css;
+use ferrochart_core::interaction::CrosshairMode;
 use ferrochart_plot::{MarkId, Plot, PlotOptions, RuleId};
-use vvv_core::ViewState;
+use vvv_core::{CursorLines, CursorMode, CursorSettings, ViewState};
 
 mod adapters;
 mod annotations;
@@ -54,7 +55,8 @@ impl PlotView {
             plot: Plot::new(PlotOptions {
                 theme: crate::theme::GRUVBOX_DARK.chart_theme(),
                 padding: Padding::all(Css(crate::theme::VIEW_PADDING)),
-                crosshair: true,
+                crosshair_mode: CrosshairMode::Hidden,
+                crosshair_style: CrosshairStyle::default(),
                 ..PlotOptions::default()
             }),
             marks: Vec::new(),
@@ -73,6 +75,29 @@ impl PlotView {
     #[must_use]
     pub fn plot(&self) -> &Plot {
         &self.plot
+    }
+
+    /// Applies cursor mode, crosshair shape/labels and hover highlight.
+    pub fn set_cursor_settings(&mut self, settings: CursorSettings) {
+        let mode = match settings.mode {
+            CursorMode::Off => CrosshairMode::Hidden,
+            CursorMode::Follow => CrosshairMode::Normal,
+            CursorMode::Magnet => CrosshairMode::Magnet,
+        };
+        let (vertical, horizontal) = match settings.lines {
+            CursorLines::Cross => (true, true),
+            CursorLines::Horizontal => (false, true),
+            CursorLines::Vertical => (true, false),
+        };
+        let dot = self.plot.crosshair_style().dot;
+        self.plot.set_crosshair_mode(mode);
+        self.plot.set_crosshair_style(CrosshairStyle {
+            vertical,
+            horizontal,
+            labels: settings.labels,
+            dot,
+        });
+        self.plot.set_hover_highlight(settings.highlight);
     }
 
     /// Revision of the installed dataset, if any.

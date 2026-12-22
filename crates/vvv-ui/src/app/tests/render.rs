@@ -7,14 +7,17 @@ use eframe::egui;
 
 use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_chart::{Backend, ChartRenderer};
-use vvv_core::CoreState;
+use vvv_core::{CoreState, CursorMode, CursorSettings};
 
 use crate::app::ViewSurface;
 use crate::app::input::apply_line;
-use crate::app::render::RenderState;
+use crate::app::render::{RenderState, view_rects};
 use crate::paint::ChartBlit;
 
-use super::support::{open_series_fixture, quote, render_core, test_app};
+use super::support::{
+    chart_screen_rect, open_series_fixture, quote, render_core, run_chart_frame, test_app,
+    view_pixels,
+};
 
 #[test]
 fn ohlc_dataset_renders_candles_and_volume() -> Result<(), String> {
@@ -430,4 +433,133 @@ fn chart_panel_redraws_after_open() {
     });
     assert!(painted, "chart texture is not painted");
     second.textures_delta.clear();
+}
+
+#[test]
+fn cursor_defaults_to_off_and_follow_repaints_with_crosshair() -> Result<(), String> {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let view = app.core.focus_path().view.ok_or("focus view")?;
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    run_chart_frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0))],
+    );
+    let off_default = view_pixels(&app, view)?;
+    assert_eq!(
+        app.core.view_cursor_settings_for(view),
+        CursorSettings::default()
+    );
+
+    app.run_line("cursor mode=follow");
+    assert!(app.status.starts_with("cursor:"), "{}", app.status);
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    let follow = view_pixels(&app, view)?;
+    assert_ne!(
+        follow, off_default,
+        "follow cursor did not reach the renderer"
+    );
+
+    app.run_line("cursor mode=off");
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    let off = view_pixels(&app, view)?;
+    assert_eq!(off, off_default, "default cursor must match explicit off");
+    Ok(())
+}
+
+#[test]
+fn cursor_settings_apply_to_the_explicit_view_without_moving_focus() -> Result<(), String> {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    apply_line(&mut app.core, &mut app.status, "layout split=right");
+    let path = format!("{}/tests/fixtures/series.csv", env!("CARGO_MANIFEST_DIR"));
+    apply_line(
+        &mut app.core,
+        &mut app.status,
+        &format!("open {} x=x y=y place=new", quote(&path)),
+    );
+    let views: Vec<_> = app.core.view_ids().collect();
+    assert_eq!(views.len(), 2);
+    let (left, right) = (views[0], views[1]);
+    assert_eq!(app.core.focus_path().view, Some(right));
+
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let rects = view_rects(&app.core, chart_screen_rect());
+    let left_center = rects[0].1.center();
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    run_chart_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(left_center)]);
+    let left_off = view_pixels(&app, left)?;
+    let right_off = view_pixels(&app, right)?;
+
+    let focus = app.core.focus_path().clone();
+    app.run_line(&format!(
+        "cursor mode=follow highlight=false view={}",
+        left.get()
+    ));
+    assert!(app.status.starts_with("cursor:"), "{}", app.status);
+    assert_eq!(
+        app.core.focus_path(),
+        &focus,
+        "view= targeting must not move focus"
+    );
+    assert_eq!(
+        app.core.view_cursor_settings_for(left).mode,
+        CursorMode::Follow
+    );
+    assert_eq!(
+        app.core.view_cursor_settings_for(right),
+        CursorSettings::default()
+    );
+
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    let left_follow = view_pixels(&app, left)?;
+    let right_after = view_pixels(&app, right)?;
+    assert_ne!(
+        left_follow, left_off,
+        "the explicit view did not receive cursor settings"
+    );
+    assert_eq!(
+        right_after, right_off,
+        "the other view must keep its default cursor"
+    );
+    Ok(())
+}
+
+#[test]
+fn modal_prompt_redraws_without_the_crosshair() -> Result<(), String> {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let view = app.core.focus_path().view.ok_or("focus view")?;
+    app.run_line("cursor mode=follow highlight=false");
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+
+    let pointer = egui::pos2(400.0, 300.0);
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    run_chart_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pointer)]);
+    let with_crosshair = view_pixels(&app, view)?;
+    assert!(
+        app.surfaces
+            .get(&view)
+            .is_some_and(|surface| surface.pointer_inside)
+    );
+
+    app.prompt.activate();
+    run_chart_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pointer)]);
+    let without_crosshair = view_pixels(&app, view)?;
+    assert!(
+        app.surfaces
+            .get(&view)
+            .is_some_and(|surface| !surface.pointer_inside)
+    );
+    assert_ne!(
+        with_crosshair, without_crosshair,
+        "opening the prompt did not clear and redraw the crosshair"
+    );
+    Ok(())
 }

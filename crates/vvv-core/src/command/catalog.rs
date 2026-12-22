@@ -345,6 +345,29 @@ const VIEW_STYLE_SELECTORS: &[SelectorSpec] = &[
     PANE_SELECTOR,
 ];
 
+const CURSOR_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        key: "mode",
+        value: "<off|follow|magnet>",
+        summary: "Cursor mode (required)",
+    },
+    OptionSpec {
+        key: "labels",
+        value: "<bool>",
+        summary: "Show crosshair coordinate labels",
+    },
+    OptionSpec {
+        key: "lines",
+        value: "<cross|horizontal|vertical>",
+        summary: "Drawn crosshair line shape",
+    },
+    OptionSpec {
+        key: "highlight",
+        value: "<bool>",
+        summary: "Plot hover highlight",
+    },
+];
+
 const SERIES_STYLE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         key: "mark",
@@ -612,7 +635,7 @@ const VIEW_SYNC_SELECTORS: &[SelectorSpec] = &[SelectorSpec {
 }];
 
 /// The command catalog.
-pub const CATALOG: [CommandSpec; 29] = [
+pub const CATALOG: [CommandSpec; 30] = [
     CommandSpec {
         name: "open",
         aliases: &["o"],
@@ -895,6 +918,23 @@ pub const CATALOG: [CommandSpec; 29] = [
             "view-style grid=false",
             "view-style overlay-ratio=0.3",
             "view-style pane=2 ratio=0.25",
+        ],
+    },
+    CommandSpec {
+        name: "cursor",
+        aliases: &[],
+        syntax: "cursor mode=off|follow|magnet [labels=<bool>] [lines=<cross|horizontal|vertical>] [highlight=<bool>] [view=<id>]",
+        summary: "Set per-view cursor mode, crosshair lines, labels and Plot highlight.",
+        category: Category::ViewsLayout,
+        positionals: &[],
+        options: CURSOR_OPTIONS,
+        selectors: &[VIEW_SELECTOR],
+        target: TargetClass::Targeted,
+        availability: Availability::Always,
+        examples: &[
+            "cursor mode=off",
+            "cursor mode=follow lines=horizontal",
+            "cursor mode=magnet view=2",
         ],
     },
     CommandSpec {

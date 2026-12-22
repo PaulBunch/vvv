@@ -90,6 +90,7 @@ impl CoreState {
             "zone" => self.command_zone(command),
             "clear-annotations" => self.command_clear_annotations(command),
             "view-style" => self.command_view_style(command),
+            "cursor" => self.command_cursor(command),
             "series-style" => self.command_series_style(command),
             "series-add" => self.command_series_add(command),
             "series-remove" => self.command_series_remove(command),

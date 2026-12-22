@@ -183,16 +183,19 @@ fn remove_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
                 id: ViewId(1),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
             ViewFocusSnapshot {
                 id: ViewId(3),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
         ],
         active: FocusPath {
@@ -215,11 +218,13 @@ fn remove_focused_falls_back_to_mru_then_neighbours_then_none() -> TestResult {
                 id: ViewId(1),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
         ],
         active: FocusPath {
@@ -361,11 +366,13 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
                 id: ViewId(1),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
             ViewFocusSnapshot {
                 id: ViewId(4),
                 active_pane: Some(PaneId(2)),
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
         ],
         active: FocusPath {
@@ -389,11 +396,13 @@ fn restoring_missing_targets_falls_back_deterministically() -> TestResult {
                 id: ViewId(3),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
             ViewFocusSnapshot {
                 id: ViewId(2),
                 active_pane: None,
                 kind: ViewKind::Plot,
+                cursor: CursorSettings::default(),
             },
         ],
         active: FocusPath {

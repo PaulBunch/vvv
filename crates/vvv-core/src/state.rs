@@ -13,8 +13,9 @@ use crate::focus::{FocusState, KeyboardFocus, PRIMARY_PANE, PaneId, VOLUME_PANE,
 use crate::profile::ParsingProfile;
 use crate::sync::SyncGroup;
 use crate::{
-    Annotation, AxisKind, AxisView, ChartStyle, Dataset, KeyKind, PaneStyle, PaneViewState,
-    Presentation, Series, TableColumns, TableData, ViewAxis, ViewState, Viewport, VolumeMode,
+    Annotation, AxisKind, AxisView, ChartStyle, CursorSettings, Dataset, KeyKind, PaneStyle,
+    PaneViewState, Presentation, Series, TableColumns, TableData, ViewAxis, ViewState, Viewport,
+    VolumeMode,
 };
 
 /// Default spaces between data-table columns.
@@ -234,6 +235,7 @@ pub(crate) struct ViewContent {
     pub(crate) view: ViewState,
     pub(crate) annotations: Vec<Annotation>,
     pub(crate) table: Option<TableViewState>,
+    pub(crate) cursor: CursorSettings,
 }
 
 static EMPTY_PANE_STYLES: BTreeMap<PaneId, PaneStyle> = BTreeMap::new();
@@ -710,6 +712,21 @@ impl CoreState {
     #[must_use]
     pub fn data_generation(&self) -> u64 {
         self.data_generation
+    }
+
+    /// Cursor settings of an explicit view, or defaults when absent.
+    #[must_use]
+    pub fn view_cursor_settings_for(&self, view: ViewId) -> CursorSettings {
+        self.views
+            .get(&view)
+            .map_or_else(CursorSettings::default, |content| content.cursor)
+    }
+
+    /// Cursor settings of the focused view, or defaults when absent.
+    #[must_use]
+    pub fn cursor_settings(&self) -> CursorSettings {
+        self.focused_content()
+            .map_or_else(CursorSettings::default, |content| content.cursor)
     }
 
     /// Chart-level axis chrome of the focused view.

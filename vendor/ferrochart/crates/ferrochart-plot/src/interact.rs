@@ -4,7 +4,7 @@
 //
 // Modified from FerroChart 0.6.0.
 // Arrow/Home/End keyboard navigation for the generic plot; Shift + wheel or
-// drag pans an x or y axis.
+// drag pans an x or y axis; magnet snapping and mode-gated hover cursor.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Input handling (pan, zoom, kinetic panning, hover, click) and the events
@@ -30,13 +30,13 @@
 use ferrochart_core::frame::Invalidation;
 use ferrochart_core::geom::{PointCss, PointPx};
 use ferrochart_core::interaction::{
-    Button, CursorIcon, GesturePhase, InputEvent, InputResult, KINETIC_MIN_SPEED, KINETIC_TAU_MS,
-    Key, Modifiers, PointerKind, VelocityTracker, WheelDelta,
+    Button, CrosshairMode, CursorIcon, GesturePhase, InputEvent, InputResult, KINETIC_MIN_SPEED,
+    KINETIC_TAU_MS, Key, Modifiers, PointerKind, VelocityTracker, WheelDelta,
 };
 
 use crate::axis::{AxisId, AxisKind};
 use crate::draw::Geometry;
-use crate::hit::{Shape, hit_at};
+use crate::hit::{Shape, hit_at, snap_at};
 use crate::mark::MarkId;
 use crate::plot::{Plot, geometry};
 
@@ -64,10 +64,13 @@ pub struct Hit {
     pub index: usize,
     /// The point's x.
     pub x: f64,
-    /// The point's y (waterfall subtotals and totals: the running total).
+    /// The point's y: the drawn upper boundary for bars and areas (the
+    /// running-sum end for stacks); waterfall subtotals and totals: the
+    /// running total.
     pub y: f64,
-    /// Where the element is drawn (a point, or the center of a bar or
-    /// cell), in CSS pixels.
+    /// Where the element is drawn (a point, the drawn upper-edge anchor of
+    /// a bar or area, or the center of a cell or waterfall item), in CSS
+    /// pixels.
     pub pos: PointCss,
 }
 
@@ -500,6 +503,10 @@ impl Plot {
         hit_at(&geometry!(self), &self.marks, p)
     }
 
+    pub(crate) fn snap_shape(&self, p: PointPx) -> Option<(Hit, Shape)> {
+        snap_at(&geometry!(self), &self.marks, p)
+    }
+
     fn region(&self, p: PointPx) -> Region {
         let l = self.layout;
         if l.plot.contains(p) {
@@ -524,7 +531,7 @@ impl Plot {
     fn hover_cursor(&self) -> CursorIcon {
         if self.input.hover.is_some() {
             CursorIcon::Pointer
-        } else if self.crosshair {
+        } else if self.crosshair_mode != CrosshairMode::Hidden {
             CursorIcon::Crosshair
         } else {
             CursorIcon::Default
