@@ -21,7 +21,7 @@ use ferrochart_core::price_scale::ScaleSide;
 use ferrochart_core::text::TextMeasurer;
 use ferrochart_core::{Chart, Error};
 use vvv_core::{
-    CursorLines, CursorMode, CursorSettings, LayoutRect, PRIMARY_PANE, PaneId as CorePaneId,
+    CursorIconMode, CursorLines, CursorSettings, LayoutRect, PRIMARY_PANE, PaneId as CorePaneId,
     PaneViewState, VOLUME_PANE, ViewState, VolumeMode,
 };
 
@@ -85,12 +85,11 @@ impl ChartView {
             },
             ..ChartOptions::default()
         });
-        chart.set_crosshair_mode(CrosshairMode::Hidden);
         let candle = chart.add_candlestick()?;
         // Auto X keeps the same 3% air as the Plot; `fit` and a double-click
         // both use this single engine-side margin.
         chart.set_fit_margin(0.03);
-        Ok(Self {
+        let mut view = Self {
             chart,
             candle,
             volume: None,
@@ -110,21 +109,26 @@ impl ChartView {
             dpr: 1.0,
             annotations_layers: Vec::new(),
             annotations_revision: None,
-        })
+        };
+        view.set_cursor_settings(CursorSettings::default());
+        Ok(view)
     }
 
-    /// Applies cursor mode and crosshair shape/labels; the highlight is
-    /// Plot-only and ignored here.
+    /// Applies cursor settings; the highlight is Plot-only and ignored here.
     pub fn set_cursor_settings(&mut self, settings: CursorSettings) {
-        let mode = match settings.mode {
-            CursorMode::Off => CrosshairMode::Hidden,
-            CursorMode::Follow => CrosshairMode::Normal,
-            CursorMode::Magnet => CrosshairMode::Magnet,
-        };
         let (vertical, horizontal) = match settings.lines {
+            CursorLines::Off => (false, false),
             CursorLines::Cross => (true, true),
             CursorLines::Horizontal => (false, true),
             CursorLines::Vertical => (true, false),
+        };
+        let active = settings.lines != CursorLines::Off || settings.labels;
+        let mode = if !active {
+            CrosshairMode::Hidden
+        } else if settings.magnet {
+            CrosshairMode::Magnet
+        } else {
+            CrosshairMode::Normal
         };
         if self.chart.crosshair_mode() != mode {
             self.chart.set_crosshair_mode(mode);
@@ -138,6 +142,9 @@ impl ChartView {
         if self.chart.crosshair_style() != style {
             self.chart.set_crosshair_style(style);
         }
+        self.chart
+            .set_cursor_crosshair(settings.icon == CursorIconMode::Cross);
+        self.chart.set_cursor_radius(settings.magnet_radius);
     }
 
     /// The volume series, or `None` when hidden or the data has no volume.

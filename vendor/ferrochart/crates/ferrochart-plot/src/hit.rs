@@ -4,21 +4,20 @@
 //
 // Modified from FerroChart 0.6.0.
 // Hit testing follows drawn stacked/base geometry and supports magnet snapping.
+// Point proximity and magnet snapping share a radius; sorted lines/areas hit only within it.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Hit testing: the element under the pointer, in the geometry of the last
 //! layout. No allocation.
 //!
-//! - Lines with sorted x: the point nearest in x (binary search); otherwise
-//!   the nearest point within a radius, through the grid index.
-//! - Areas: the drawn band at the nearest x point; stacked layers select the
-//!   layer under the pointer.
-//! - Scatter: the nearest point whose symbol (plus a tolerance) covers the
-//!   pointer.
+//! - Lines and scatter: the nearest point within the cursor radius (plus
+//!   vertex or symbol size); a sorted x scans a bounded window around the
+//!   pointer, otherwise the grid index is queried.
+//! - Areas: the drawn band under the pointer within the cursor radius;
+//!   stacked layers select the layer under the pointer.
 //! - Bars, waterfalls and cells: the rectangle under the pointer.
-//!
-//! Magnet snapping searches the nearest visible drawn element or layer
-//! without a hover tolerance.
+//! - Magnet snapping searches the nearest visible drawn element or layer
+//!   within the cursor radius.
 //!
 //! Marks drawn later win ties.
 
@@ -30,10 +29,7 @@ use crate::interact::Hit;
 use crate::mark::{MarkEntry, MarkKind, WaterfallStep};
 use crate::shapes::{Bar, BarGeom, CellGeom, WaterfallGeom, area_span, edge_px, waterfall_items};
 
-/// Extra reach around symbols and the search radius of unsorted lines.
-const TOLERANCE_CSS: f32 = 6.0;
-const LINE_RADIUS_CSS: f32 = 16.0;
-/// Points with a non-finite y are skipped when looking for the nearest x,
+/// Points with a non-finite y are skipped when scanning near the nearest x,
 /// up to this many on each side.
 const MAX_GAP_SCAN: usize = 64;
 /// Scatter diameter without a size column or `point_size` (as drawn).
@@ -228,6 +224,7 @@ fn line(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Best, 
     let d = &m.data;
     let ya = c.axis(m.opts.y_axis);
     let vertex = c.px(Css(m.opts.point_size.0.max(0.0)));
+    let radius = c.cursor_radius_px();
     let ok = |i: usize| {
         let q = point_of(c.x, ya, m, i);
         (q.x.is_finite() && q.y.is_finite()).then_some(q)
@@ -252,76 +249,69 @@ fn line(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Best, 
             }
             let (v, _) = data_range(c.x, p.x, 0.0);
             let j = i0 + d.x[i0..i1].partition_point(|&w| w < v);
-            let visible = |i: usize| ok(i).filter(|q| c.plot.contains(*q)).map(|q| (i, q));
-            let after = (j..i1).take(MAX_GAP_SCAN).find_map(visible);
-            let before = (i0..j).rev().take(MAX_GAP_SCAN).find_map(visible);
-            for (i, q) in [after, before].into_iter().flatten() {
-                consider(i, q);
-            }
+            let mut near = |i: usize| {
+                if let Some(q) = ok(i)
+                    && c.plot.contains(q)
+                    && dist(p, q) <= radius
+                {
+                    consider(i, q);
+                }
+            };
+            (j..i1).take(MAX_GAP_SCAN).for_each(&mut near);
+            (i0..j).rev().take(MAX_GAP_SCAN).for_each(&mut near);
             return;
         }
-        // Nearest x among points with a position, within the line's extent.
-        let tol = c.px(Css(TOLERANCE_CSS + c.touch_slop));
+        let reach = radius + vertex * 0.5;
         let (v, _) = data_range(c.x, p.x, 0.0);
         let j = d.x.partition_point(|&w| w < v);
-        let after = (j..d.len())
-            .take(MAX_GAP_SCAN)
-            .find_map(|i| ok(i).map(|q| (i, q)));
-        let before = (0..j)
-            .rev()
-            .take(MAX_GAP_SCAN)
-            .find_map(|i| ok(i).map(|q| (i, q)));
-        let first = (0..d.len()).take(MAX_GAP_SCAN).find_map(ok);
-        let last = (0..d.len()).rev().take(MAX_GAP_SCAN).find_map(ok);
-        if let (Some(a), Some(b)) = (first, last)
-            && (p.x < a.x.min(b.x) - tol || p.x > a.x.max(b.x) + tol)
-        {
-            return;
-        }
-        let pick = match (before, after) {
-            (Some(b), Some(a)) => {
-                if (b.1.x - p.x).abs() <= (a.1.x - p.x).abs() {
-                    b
-                } else {
-                    a
-                }
+        let mut near = |i: usize| {
+            if let Some(q) = ok(i)
+                && dist(p, q) <= reach
+            {
+                consider(i, q);
             }
-            (Some(x), None) | (None, Some(x)) => x,
-            (None, None) => return,
         };
-        consider(pick.0, pick.1);
+        (j..d.len()).take(MAX_GAP_SCAN).for_each(&mut near);
+        (0..j).rev().take(MAX_GAP_SCAN).for_each(&mut near);
         return;
     }
     if mode == Mode::Magnet {
         let mut near = |i: usize| {
             if let Some(q) = ok(i)
                 && c.plot.contains(q)
+                && dist(p, q) <= radius
             {
                 consider(i, q);
             }
         };
         match &m.grid {
             Some(g) => {
-                let xs = point_range(c.x, c.plot.x, c.plot.right());
-                let ys = point_range(ya, c.plot.y, c.plot.bottom());
-                g.query(xs, ys, &mut near);
+                g.query(
+                    data_range(c.x, p.x, radius),
+                    data_range(ya, p.y, radius),
+                    &mut near,
+                );
                 near(d.len() - 1);
             }
             None => (0..d.len()).for_each(near),
         }
         return;
     }
-    let r = c.px(Css(LINE_RADIUS_CSS + c.touch_slop));
+    let reach = radius + vertex * 0.5;
     let mut near = |i: usize| {
         if let Some(q) = ok(i)
-            && dist(p, q) <= r
+            && dist(p, q) <= reach
         {
             consider(i, q);
         }
     };
     match &m.grid {
         Some(g) => {
-            g.query(data_range(c.x, p.x, r), data_range(ya, p.y, r), &mut near);
+            g.query(
+                data_range(c.x, p.x, reach),
+                data_range(ya, p.y, reach),
+                &mut near,
+            );
             near(d.len() - 1);
         }
         None => (0..d.len()).for_each(near),
@@ -404,6 +394,7 @@ fn area(
     let d = &m.data;
     let ya = c.axis(m.opts.y_axis);
     let vertex = c.px(Css(m.opts.point_size.0.max(0.0)));
+    let radius = c.cursor_radius_px();
     let mut consider = |i: usize, ap: AreaPoint, distance: f32| {
         best.offer(
             distance,
@@ -424,74 +415,75 @@ fn area(
             }
             let (v, _) = data_range(c.x, p.x, 0.0);
             let j = i0 + d.x[i0..i1].partition_point(|&w| w < v);
-            let visible = |i: usize| {
-                area_point(c, all, m, i, ya)
-                    .filter(|ap| area_visible(c, ap))
-                    .map(|ap| (i, ap))
+            let mut near = |i: usize| {
+                if let Some(ap) = area_point(c, all, m, i, ya)
+                    && area_visible(c, &ap)
+                {
+                    let distance = band_dist(p, &ap);
+                    if distance <= radius {
+                        consider(i, ap, distance);
+                    }
+                }
             };
-            let after = (j..i1).take(MAX_GAP_SCAN).find_map(visible);
-            let before = (i0..j).rev().take(MAX_GAP_SCAN).find_map(visible);
-            for (i, ap) in [after, before].into_iter().flatten() {
-                let distance = band_dist(p, &ap);
-                consider(i, ap, distance);
-            }
+            (j..i1).take(MAX_GAP_SCAN).for_each(&mut near);
+            (i0..j).rev().take(MAX_GAP_SCAN).for_each(&mut near);
             return;
         }
-        let tol = c.px(Css(TOLERANCE_CSS + c.touch_slop));
         let (v, _) = data_range(c.x, p.x, 0.0);
         let j = d.x.partition_point(|&w| w < v);
-        let at = |i: usize| area_point(c, all, m, i, ya).map(|ap| (i, ap));
-        let after = (j..d.len()).take(MAX_GAP_SCAN).find_map(at);
-        let before = (0..j).rev().take(MAX_GAP_SCAN).find_map(at);
-        let first = (0..d.len()).take(MAX_GAP_SCAN).find_map(at);
-        let last = (0..d.len()).rev().take(MAX_GAP_SCAN).find_map(at);
-        if let (Some(a), Some(b)) = (first, last)
-            && (p.x < a.1.x.min(b.1.x) - tol || p.x > a.1.x.max(b.1.x) + tol)
-        {
-            return;
-        }
-        let pick = match (before, after) {
-            (Some(b), Some(a)) => {
-                if (b.1.x - p.x).abs() <= (a.1.x - p.x).abs() {
-                    b
-                } else {
-                    a
-                }
-            }
-            (Some(x), None) | (None, Some(x)) => x,
-            (None, None) => return,
-        };
-        if !in_band(p, &pick.1) {
-            return;
-        }
-        let distance = dist(p, pick.1.anchor);
-        consider(pick.0, pick.1, distance);
-        return;
-    }
-    if mode == Mode::Magnet {
-        for i in 0..d.len() {
+        let mut near = |i: usize| {
             if let Some(ap) = area_point(c, all, m, i, ya)
-                && area_visible(c, &ap)
+                && (ap.x - p.x).abs() <= radius
+                && in_band(p, &ap)
             {
                 let distance = band_dist(p, &ap);
                 consider(i, ap, distance);
             }
+        };
+        (j..d.len()).take(MAX_GAP_SCAN).for_each(&mut near);
+        (0..j).rev().take(MAX_GAP_SCAN).for_each(&mut near);
+        return;
+    }
+    if mode == Mode::Magnet {
+        let mut near = |i: usize| {
+            if let Some(ap) = area_point(c, all, m, i, ya)
+                && area_visible(c, &ap)
+            {
+                let distance = band_dist(p, &ap);
+                if distance <= radius {
+                    consider(i, ap, distance);
+                }
+            }
+        };
+        match &m.grid {
+            Some(g) => {
+                g.query(
+                    data_range(c.x, p.x, radius),
+                    (f64::MIN, f64::MAX),
+                    &mut near,
+                );
+                near(d.len() - 1);
+            }
+            None => (0..d.len()).for_each(near),
         }
         return;
     }
-    let r = c.px(Css(LINE_RADIUS_CSS + c.touch_slop));
     let mut near = |i: usize| {
         if let Some(ap) = area_point(c, all, m, i, ya)
-            && (ap.x - p.x).abs() <= r
+            && (ap.x - p.x).abs() <= radius
             && in_band(p, &ap)
         {
-            let distance = dist(p, ap.anchor);
+            let distance = band_dist(p, &ap);
             consider(i, ap, distance);
         }
     };
     match &m.grid {
         Some(g) => {
-            g.query(data_range(c.x, p.x, r), (f64::MIN, f64::MAX), &mut near);
+            g.query(
+                data_range(c.x, p.x, radius),
+                (f64::MIN, f64::MAX),
+                &mut near,
+            );
             near(d.len() - 1);
         }
         None => (0..d.len()).for_each(near),
@@ -516,12 +508,16 @@ fn scatter(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Bes
             .unwrap_or(default_css);
         c.px(Css(s))
     };
+    let radius = c.cursor_radius_px();
     if mode == Mode::Magnet {
         let mut near = |i: usize| {
             let q = point_of(c.x, ya, m, i);
             if q.x.is_finite() && q.y.is_finite() && c.plot.contains(q) {
-                let s = size(i);
-                best.offer(dist(p, q), k, i, Shape::Point { pos: q, size: s }, d.y[i]);
+                let e = dist(p, q);
+                if e <= radius {
+                    let s = size(i);
+                    best.offer(e, k, i, Shape::Point { pos: q, size: s }, d.y[i]);
+                }
             }
         };
         match &m.grid {
@@ -537,19 +533,18 @@ fn scatter(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Bes
         }
         return;
     }
-    let tol = c.px(Css(TOLERANCE_CSS + c.touch_slop));
     let mut near = |i: usize| {
         let q = point_of(c.x, ya, m, i);
         let s = size(i);
         let e = dist(p, q);
-        if e.is_finite() && e <= s * 0.5 + tol {
+        if e.is_finite() && e <= s * 0.5 + radius {
             best.offer(e, k, i, Shape::Point { pos: q, size: s }, d.y[i]);
         }
     };
     match &m.grid {
         Some(g) => {
             // The largest symbol bounds the search box.
-            let r = c.px(Css(m.max_size.max(default_css))) * 0.5 + tol;
+            let r = c.px(Css(m.max_size.max(default_css))) * 0.5 + radius;
             g.query(data_range(c.x, p.x, r), data_range(ya, p.y, r), &mut near);
             near(d.len() - 1);
         }
@@ -569,6 +564,7 @@ fn bars(
     let ya = c.axis(m.opts.y_axis);
     let g = BarGeom::new(c.x, ya, c.plot, all, m);
     let hz = m.horizontal();
+    let radius = c.cursor_radius_px();
     if mode == Mode::Hover {
         let mut check = |i: usize| {
             if let Some(b) = g.bar(i)
@@ -616,21 +612,23 @@ fn bars(
             } else {
                 0.0
             };
-            if dx > best.dist {
+            if dx > best.dist.min(radius) {
                 break;
             }
             if let Some(b) = g.bar(i) {
                 let distance = rect_dist(p, b.rect);
-                best.offer(
-                    distance,
-                    k,
-                    i,
-                    Shape::Rect {
-                        rect: b.rect,
-                        anchor: bar_anchor(m, &b),
-                    },
-                    b.to,
-                );
+                if distance <= radius {
+                    best.offer(
+                        distance,
+                        k,
+                        i,
+                        Shape::Rect {
+                            rect: b.rect,
+                            anchor: bar_anchor(m, &b),
+                        },
+                        b.to,
+                    );
+                }
             }
         }
         for i in (i0..j).rev() {
@@ -644,11 +642,31 @@ fn bars(
             } else {
                 0.0
             };
-            if dx > best.dist {
+            if dx > best.dist.min(radius) {
                 break;
             }
             if let Some(b) = g.bar(i) {
                 let distance = rect_dist(p, b.rect);
+                if distance <= radius {
+                    best.offer(
+                        distance,
+                        k,
+                        i,
+                        Shape::Rect {
+                            rect: b.rect,
+                            anchor: bar_anchor(m, &b),
+                        },
+                        b.to,
+                    );
+                }
+            }
+        }
+        return;
+    }
+    for i in 0..m.data.len() {
+        if let Some(b) = g.bar(i) {
+            let distance = rect_dist(p, b.rect);
+            if distance <= radius {
                 best.offer(
                     distance,
                     k,
@@ -661,28 +679,13 @@ fn bars(
                 );
             }
         }
-        return;
-    }
-    for i in 0..m.data.len() {
-        if let Some(b) = g.bar(i) {
-            let distance = rect_dist(p, b.rect);
-            best.offer(
-                distance,
-                k,
-                i,
-                Shape::Rect {
-                    rect: b.rect,
-                    anchor: bar_anchor(m, &b),
-                },
-                b.to,
-            );
-        }
     }
 }
 
 fn waterfall(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Best, mode: Mode) {
     let g = WaterfallGeom::new(c.x, c.axis(m.opts.y_axis), m);
     let hz = m.horizontal();
+    let radius = c.cursor_radius_px();
     waterfall_items(c.theme, m, |i, from, to, shown, _, _| {
         let rect = g.rect(hz, i, from, to);
         let delta = m
@@ -705,8 +708,9 @@ fn waterfall(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut B
                     && c.plot.x < rect.right()
                     && rect.y < c.plot.bottom()
                     && c.plot.y < rect.bottom();
-                if visible {
-                    best.offer(rect_dist(p, rect), k, i, rect_shape(rect), y);
+                let distance = rect_dist(p, rect);
+                if visible && distance <= radius {
+                    best.offer(distance, k, i, rect_shape(rect), y);
                 }
             }
         }
@@ -717,6 +721,7 @@ fn cells(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Best,
     let d = &m.data;
     let ya = c.axis(m.opts.y_axis);
     let g = CellGeom::new(c.x, ya, c.plot, m);
+    let radius = c.cursor_radius_px();
     let near = |i: usize, best: &mut Best| {
         if let Some(r) = g.rect(i)
             && r.contains(p)
@@ -740,7 +745,10 @@ fn cells(c: &Geometry<'_>, m: &MarkEntry, k: usize, p: PointPx, best: &mut Best,
     }
     let check = |i: usize, best: &mut Best| {
         if let Some(r) = g.rect(i) {
-            best.offer(rect_dist(p, r), k, i, rect_shape(r), d.y[i]);
+            let distance = rect_dist(p, r);
+            if distance <= radius {
+                best.offer(distance, k, i, rect_shape(r), d.y[i]);
+            }
         }
     };
     match &m.grid {
@@ -824,17 +832,76 @@ mod tests {
     }
 
     #[test]
-    fn magnet_snaps_to_nearest_bar_without_hover_tolerance() {
-        let (p, _a, b) = stacked_bars();
+    fn magnet_snaps_to_nearest_bar_within_radius() {
+        let (mut p, _a, b) = stacked_bars();
         let plot = p.layout().plot;
+        let left = p.value_to_px(AxisId::X, 0.1).expect("bar left").0;
         let ppx = PointPx {
-            x: plot.x + 2.0,
+            x: left - 3.0,
             y: p.value_to_px(AxisId::Right, 4.0).expect("y px").0,
         };
+        assert!(plot.contains(ppx));
         assert!(p.hit_shape(ppx).is_none(), "hover needs containment");
         let (hit, _) = p.snap_shape(ppx).expect("magnet snaps to nearest bar");
         assert_eq!(hit.mark, b);
         assert!((hit.y - 5.0).abs() < 1e-9, "drawn upper edge: {}", hit.y);
+        p.set_cursor_radius(1.0);
+        assert!(p.snap_shape(ppx).is_none(), "magnet respects the radius");
+    }
+
+    fn line_plot(xs: Vec<f64>, ys: Vec<f64>) -> Plot {
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 400.0, h: 300.0 }, 1.0);
+        p.set_axis(
+            AxisId::X,
+            AxisOptions {
+                range: AxisRange::Fixed(0.0, 10.0),
+                ..AxisOptions::linear()
+            },
+        )
+        .expect("x axis");
+        p.set_axis(
+            AxisId::Right,
+            AxisOptions {
+                range: AxisRange::Fixed(0.0, 10.0),
+                ..AxisOptions::linear()
+            },
+        )
+        .expect("right axis");
+        let m = p
+            .add_mark(MarkKind::Line, MarkOptions::default())
+            .expect("mark");
+        p.set_data(m, MarkData::xy(xs, ys)).expect("data");
+        p.build_frame(0.0, &MonoMeasurer);
+        p
+    }
+
+    #[test]
+    fn lines_hit_only_within_the_proximity_radius() {
+        for (xs, ys) in [
+            (vec![2.0, 8.0], vec![5.0, 5.0]),
+            (vec![8.0, 2.0], vec![5.0, 5.0]),
+        ] {
+            let mut p = line_plot(xs.clone(), ys.clone());
+            let x = p.value_to_px(AxisId::X, 2.0).expect("x px").0;
+            let y = p.value_to_px(AxisId::Right, 5.0).expect("y px").0;
+            assert!(
+                p.hit_test(PointCss { x, y }).is_some(),
+                "point hit for {xs:?}"
+            );
+            let far = PointCss { x, y: y - 30.0 };
+            let far_px = PointPx { x: far.x, y: far.y };
+            assert!(p.hit_test(far).is_none(), "far y must not hit for {xs:?}");
+            assert!(
+                p.snap_shape(far_px).is_none(),
+                "magnet respects radius for {xs:?}"
+            );
+            p.set_cursor_radius(100.0);
+            assert!(
+                p.snap_shape(far_px).is_some(),
+                "radius can widen snapping for {xs:?}"
+            );
+        }
     }
 
     #[test]

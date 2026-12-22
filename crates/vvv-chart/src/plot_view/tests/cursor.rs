@@ -3,14 +3,14 @@
 
 //! Cursor settings mapping, overlay rendering and drawn-geometry hit tests.
 
-use ferrochart_core::appearance::CrosshairStyle;
+use ferrochart_core::appearance::{CrosshairStyle, DotStyle};
 use ferrochart_core::frame::{DrawCmd, LayerId, LineInst};
 use ferrochart_core::geom::PointCss;
 use ferrochart_core::interaction::{CrosshairMode, InputEvent, Modifiers, PointerKind};
 use ferrochart_core::testing::MonoMeasurer;
 use ferrochart_plot::{AxisId, MarkId, Plot};
 use vvv_core::{
-    AxisKind, AxisView, ChartStyle, CursorLines, CursorMode, CursorSettings, Dataset, KeyKind,
+    AxisKind, AxisView, ChartStyle, CursorIconMode, CursorLines, CursorSettings, Dataset, KeyKind,
     MarkKind, NamedSeries, Point, Series, ViewState, Viewport,
 };
 
@@ -48,6 +48,14 @@ fn layer_text_runs(plot: &Plot, layer: LayerId) -> usize {
             _ => 0,
         })
         .sum()
+}
+
+fn horizontal_line_y(plot: &Plot) -> Result<f32, Box<dyn std::error::Error>> {
+    layer_lines(plot, LayerId::Overlay)
+        .iter()
+        .find(|line| (line.from.y - line.to.y).abs() < f32::EPSILON)
+        .map(|line| line.from.y)
+        .ok_or_else(|| "no horizontal crosshair line".into())
 }
 
 fn stacked_series(name: &str, value: f64) -> NamedSeries {
@@ -95,56 +103,141 @@ fn loaded_view() -> Result<PlotView, Box<dyn std::error::Error>> {
     Ok(view)
 }
 
+fn sparse_line_view() -> Result<PlotView, Box<dyn std::error::Error>> {
+    let series = Series::new(
+        vec![Point { x: 0.0, y: 0.0 }, Point { x: 10.0, y: 0.0 }],
+        AxisKind::ContinuousNumeric,
+        KeyKind::Number,
+    );
+    let data = Dataset::new("line", vec![NamedSeries::new("l", series)]);
+    let mut view = PlotView::new();
+    view.resize(400, 240);
+    view.set_data(&data, 1)?;
+    let state = ViewState {
+        x: AxisView::manual(-1.0, 11.0),
+        left: AxisView::auto(),
+        right: AxisView::manual(-2.0, 2.0),
+    };
+    view.apply_core_view_state(state, 1)?;
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    Ok(view)
+}
+
 #[test]
-fn default_cursor_is_off_with_highlight() {
+fn default_cursor_uses_core_defaults() {
     let view = PlotView::new();
     assert_eq!(view.plot().crosshair_mode(), CrosshairMode::Hidden);
-    assert_eq!(view.plot().crosshair_style(), CrosshairStyle::default());
+    assert_eq!(
+        view.plot().crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            labels: false,
+            dot: None,
+        }
+    );
     assert!(view.plot().hover_highlight());
+    assert!(view.plot().cursor_crosshair());
+    assert!((view.plot().cursor_radius() - 12.0).abs() < f32::EPSILON);
 
     let mut view = PlotView::new();
     view.set_cursor_settings(CursorSettings::default());
     assert_eq!(view.plot().crosshair_mode(), CrosshairMode::Hidden);
-    assert_eq!(view.plot().crosshair_style(), CrosshairStyle::default());
+    assert_eq!(
+        view.plot().crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            labels: false,
+            dot: None,
+        }
+    );
     assert!(view.plot().hover_highlight());
+    assert!(view.plot().cursor_crosshair());
+    assert!((view.plot().cursor_radius() - 12.0).abs() < f32::EPSILON);
 }
 
 #[test]
 fn cursor_settings_map_to_plot_engine() {
     let mut view = PlotView::new();
-    for (mode, engine_mode) in [
-        (CursorMode::Off, CrosshairMode::Hidden),
-        (CursorMode::Follow, CrosshairMode::Normal),
-        (CursorMode::Magnet, CrosshairMode::Magnet),
+    for lines in [
+        CursorLines::Off,
+        CursorLines::Cross,
+        CursorLines::Horizontal,
+        CursorLines::Vertical,
     ] {
-        for (lines, vertical, horizontal) in [
-            (CursorLines::Cross, true, true),
-            (CursorLines::Horizontal, false, true),
-            (CursorLines::Vertical, true, false),
-        ] {
-            for labels in [true, false] {
-                for highlight in [true, false] {
-                    view.set_cursor_settings(CursorSettings {
-                        mode,
-                        lines,
-                        labels,
-                        highlight,
-                    });
-                    assert_eq!(view.plot().crosshair_mode(), engine_mode);
-                    assert_eq!(
-                        view.plot().crosshair_style(),
-                        CrosshairStyle {
-                            vertical,
-                            horizontal,
-                            labels,
-                            dot: None,
+        let (vertical, horizontal) = match lines {
+            CursorLines::Off => (false, false),
+            CursorLines::Cross => (true, true),
+            CursorLines::Horizontal => (false, true),
+            CursorLines::Vertical => (true, false),
+        };
+        for labels in [false, true] {
+            for magnet in [false, true] {
+                for icon in [CursorIconMode::Cross, CursorIconMode::Arrow] {
+                    for radius in [8.0_f32, 12.0, 24.0] {
+                        for highlight in [false, true] {
+                            view.set_cursor_settings(CursorSettings {
+                                lines,
+                                labels,
+                                highlight,
+                                icon,
+                                magnet,
+                                magnet_radius: radius,
+                            });
+                            let active = lines != CursorLines::Off || labels;
+                            let engine_mode = if !active {
+                                CrosshairMode::Hidden
+                            } else if magnet {
+                                CrosshairMode::Magnet
+                            } else {
+                                CrosshairMode::Normal
+                            };
+                            assert_eq!(view.plot().crosshair_mode(), engine_mode);
+                            assert_eq!(
+                                view.plot().crosshair_style(),
+                                CrosshairStyle {
+                                    vertical,
+                                    horizontal,
+                                    labels,
+                                    dot: None,
+                                }
+                            );
+                            assert_eq!(view.plot().hover_highlight(), highlight);
+                            assert_eq!(
+                                view.plot().cursor_crosshair(),
+                                icon == CursorIconMode::Cross
+                            );
+                            assert!((view.plot().cursor_radius() - radius).abs() < f32::EPSILON);
                         }
-                    );
-                    assert_eq!(view.plot().hover_highlight(), highlight);
+                    }
                 }
             }
         }
     }
+
+    let dot = DotStyle::default();
+    view.plot_mut().set_crosshair_style(CrosshairStyle {
+        dot: Some(dot),
+        ..CrosshairStyle::default()
+    });
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Vertical,
+        labels: false,
+        highlight: false,
+        icon: CursorIconMode::Arrow,
+        magnet: false,
+        magnet_radius: 16.0,
+    });
+    assert_eq!(
+        view.plot().crosshair_style(),
+        CrosshairStyle {
+            vertical: true,
+            horizontal: false,
+            labels: false,
+            dot: Some(dot),
+        }
+    );
 }
 
 #[test]
@@ -154,10 +247,12 @@ fn cursor_settings_are_idempotent_without_rebuilding_data() -> TestResult {
     view.set_data(&dataset(&numeric_series()), 1)?;
     view.plot_mut().build_frame(0.0, &MonoMeasurer);
     let settings = CursorSettings {
-        mode: CursorMode::Follow,
         lines: CursorLines::Vertical,
         labels: false,
         highlight: false,
+        icon: CursorIconMode::Arrow,
+        magnet: false,
+        magnet_radius: 20.0,
     };
     view.set_cursor_settings(settings);
     assert_eq!(view.data_revision(), Some(1));
@@ -192,7 +287,8 @@ fn cursor_modes_render_overlay_lines_and_labels() -> TestResult {
     assert_eq!(layer_text_runs(view.plot(), LayerId::Overlay), 0);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+        lines: CursorLines::Cross,
+        labels: true,
         ..CursorSettings::default()
     });
     view.plot_mut().build_frame(0.0, &MonoMeasurer);
@@ -200,7 +296,7 @@ fn cursor_modes_render_overlay_lines_and_labels() -> TestResult {
     assert_eq!(layer_text_runs(view.plot(), LayerId::Overlay), 2);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+        lines: CursorLines::Cross,
         labels: false,
         ..CursorSettings::default()
     });
@@ -209,7 +305,6 @@ fn cursor_modes_render_overlay_lines_and_labels() -> TestResult {
     assert_eq!(layer_text_runs(view.plot(), LayerId::Overlay), 0);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
         lines: CursorLines::Horizontal,
         labels: false,
         ..CursorSettings::default()
@@ -218,8 +313,36 @@ fn cursor_modes_render_overlay_lines_and_labels() -> TestResult {
     assert_eq!(layer_lines(view.plot(), LayerId::Overlay).len(), 1);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Magnet,
+        lines: CursorLines::Vertical,
         labels: false,
+        ..CursorSettings::default()
+    });
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    assert_eq!(layer_lines(view.plot(), LayerId::Overlay).len(), 1);
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Off,
+        labels: true,
+        ..CursorSettings::default()
+    });
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    assert!(layer_lines(view.plot(), LayerId::Overlay).is_empty());
+    assert_eq!(layer_text_runs(view.plot(), LayerId::Overlay), 2);
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Off,
+        labels: false,
+        magnet: true,
+        ..CursorSettings::default()
+    });
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    assert!(layer_lines(view.plot(), LayerId::Overlay).is_empty());
+    assert_eq!(layer_text_runs(view.plot(), LayerId::Overlay), 0);
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Cross,
+        labels: false,
+        magnet: true,
         ..CursorSettings::default()
     });
     view.plot_mut().build_frame(0.0, &MonoMeasurer);
@@ -365,10 +488,12 @@ fn magnet_crosshair_snaps_to_stacked_upper_edge() -> TestResult {
     );
     let mut view = geometry_view(&data)?;
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Magnet,
         lines: CursorLines::Cross,
         labels: false,
         highlight: false,
+        icon: CursorIconMode::Cross,
+        magnet: true,
+        magnet_radius: 12.0,
     });
     let x = view
         .plot()
@@ -400,6 +525,58 @@ fn magnet_crosshair_snaps_to_stacked_upper_edge() -> TestResult {
         (horizontal.from.y - expected).abs() < 0.01,
         "magnet y {} vs {expected}",
         horizontal.from.y
+    );
+    Ok(())
+}
+
+#[test]
+fn magnet_crosshair_respects_radius_and_falls_back_to_pointer() -> TestResult {
+    let mut view = sparse_line_view()?;
+    let x0 = view
+        .plot()
+        .value_to_px(AxisId::X, 0.0)
+        .ok_or("x has no position")?
+        .to_css(1.0)
+        .0;
+    let y0 = view
+        .plot()
+        .value_to_px(AxisId::Right, 0.0)
+        .ok_or("y has no position")?
+        .to_css(1.0)
+        .0;
+    let (px, py) = (x0 + 3.0, y0 + 4.0);
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Cross,
+        labels: false,
+        highlight: false,
+        icon: CursorIconMode::Cross,
+        magnet: true,
+        magnet_radius: 12.0,
+    });
+    move_pointer(&mut view, px, py);
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    let snapped = horizontal_line_y(view.plot())?;
+    assert!(
+        (snapped - (y0.floor() + 0.5)).abs() < 0.01,
+        "snapped y {snapped} vs {}",
+        y0.floor() + 0.5
+    );
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Cross,
+        labels: false,
+        highlight: false,
+        icon: CursorIconMode::Cross,
+        magnet: true,
+        magnet_radius: 2.0,
+    });
+    move_pointer(&mut view, px, py);
+    view.plot_mut().build_frame(0.0, &MonoMeasurer);
+    let raw = horizontal_line_y(view.plot())?;
+    assert!(
+        (raw - (py.floor() + 0.5)).abs() < 0.01,
+        "raw y {raw} vs {}",
+        py.floor() + 0.5
     );
     Ok(())
 }

@@ -8,6 +8,7 @@
 // `axis_auto` exposes the existing automatic/manual axis state to the host.
 // `PlotOptions::padding` / `Plot::padding` / `Plot::set_padding` use the core `Padding` to inset the plot and axes.
 // Crosshair modes, style, labels and dot reuse the core crosshair types.
+// The crosshair cursor and magnet radius are independent options; labels-only style, date-time labels and both Y labels are supported.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! The `Plot` object: options, public API, layout and frame building.
@@ -24,7 +25,7 @@ use ferrochart_core::geom::{Css, PointPx, Px, RectPx, SizeCss, SizePx};
 use ferrochart_core::interaction::CrosshairMode;
 use ferrochart_core::text::{StackStr, TextMeasurer, text_width};
 use ferrochart_core::theme::Theme;
-use ferrochart_core::time_scale::TickWeight;
+use ferrochart_core::time_scale::{TickWeight, format_crosshair_time};
 
 use crate::axis::{
     Axis, AxisFormat, AxisId, AxisKind, AxisOptions, AxisRange, TickLabel, number_format,
@@ -48,6 +49,7 @@ macro_rules! geometry {
             plot: $p.layout.plot,
             dpr: $p.dpr,
             theme: &$p.theme,
+            cursor_radius: $p.cursor_radius_css,
             touch_slop: if $p.input.touch {
                 crate::interact::TOUCH_SLOP_CSS
             } else {
@@ -80,6 +82,10 @@ pub struct PlotOptions {
     pub crosshair_mode: CrosshairMode,
     /// What the crosshair draws: lines, labels and dot.
     pub crosshair_style: CrosshairStyle,
+    /// The cursor is a crosshair over the plot when no element is hovered.
+    pub cursor_crosshair: bool,
+    /// Point proximity and magnet snapping radius, in CSS px.
+    pub cursor_radius_css: f32,
 }
 
 impl Default for PlotOptions {
@@ -94,6 +100,8 @@ impl Default for PlotOptions {
             hover_highlight: true,
             crosshair_mode: CrosshairMode::Hidden,
             crosshair_style: CrosshairStyle::default(),
+            cursor_crosshair: false,
+            cursor_radius_css: 6.0,
         }
     }
 }
@@ -133,6 +141,8 @@ pub struct Plot {
     pub(crate) hover_highlight: bool,
     pub(crate) crosshair_mode: CrosshairMode,
     pub(crate) crosshair_style: CrosshairStyle,
+    pub(crate) cursor_crosshair: bool,
+    pub(crate) cursor_radius_css: f32,
     pub(crate) x: Axis,
     pub(crate) left: Axis,
     pub(crate) right: Axis,
@@ -178,6 +188,8 @@ impl Plot {
             hover_highlight: options.hover_highlight,
             crosshair_mode: options.crosshair_mode,
             crosshair_style: options.crosshair_style,
+            cursor_crosshair: options.cursor_crosshair,
+            cursor_radius_css: options.cursor_radius_css,
             x: Axis::new(options.x, true),
             left: Axis::new(options.left, false),
             right: Axis::new(options.right, false),
@@ -291,6 +303,37 @@ impl Plot {
     pub fn set_hover_highlight(&mut self, on: bool) {
         if on != self.hover_highlight {
             self.hover_highlight = on;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// Whether the cursor is a crosshair over the plot when no element is
+    /// hovered.
+    pub fn cursor_crosshair(&self) -> bool {
+        self.cursor_crosshair
+    }
+
+    /// Sets whether the cursor is a crosshair over the plot.
+    pub fn set_cursor_crosshair(&mut self, on: bool) {
+        if on != self.cursor_crosshair {
+            self.cursor_crosshair = on;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// Point proximity and magnet snapping radius, in CSS px.
+    pub fn cursor_radius(&self) -> f32 {
+        self.cursor_radius_css
+    }
+
+    /// Sets the point proximity and magnet snapping radius, in CSS px;
+    /// non-positive or NaN values are ignored.
+    pub fn set_cursor_radius(&mut self, radius: f32) {
+        if radius.is_nan() || radius <= 0.0 {
+            return;
+        }
+        if radius.to_bits() != self.cursor_radius_css.to_bits() {
+            self.cursor_radius_css = radius;
             self.invalidation = self.invalidation.max(Invalidation::Cursor);
         }
     }
@@ -958,6 +1001,8 @@ impl Plot {
                             .iter()
                             .find(|m| m.id == hit.mark)
                             .map(|m| m.point_color(hit.index));
+                    } else {
+                        anchor = Some(p);
                     }
                 }
             }
@@ -1058,14 +1103,13 @@ impl Plot {
                 },
             );
         }
-        let y_axis = if self.right.opts.visible {
-            Some((&self.right, plot.right() + pad, TextAlign::Left))
-        } else if self.left.opts.visible {
-            Some((&self.left, plot.x - pad, TextAlign::Right))
-        } else {
-            None
-        };
-        if let Some((axis, x, align)) = y_axis {
+        for (axis, x, align) in [
+            (&self.right, plot.right() + pad, TextAlign::Left),
+            (&self.left, plot.x - pad, TextAlign::Right),
+        ] {
+            if !axis.opts.visible {
+                continue;
+            }
             let value = axis.value_at(f64::from(a.y));
             let mut s = StackStr::<64>::new();
             let t = crosshair_label(axis, value, &mut s);
@@ -1545,6 +1589,13 @@ fn crosshair_label<'a>(a: &'a Axis, value: f64, buf: &'a mut StackStr<64>) -> &'
             return name;
         }
     }
+    if let AxisFormat::Date { utc_offset_min } = a.opts.format
+        && a.opts.kind != AxisKind::Category
+    {
+        let off = i64::from(utc_offset_min) * 60_000;
+        let _ = format_crosshair_time(value as i64 + off, buf);
+        return buf.as_str();
+    }
     a.write_tick(
         TickLabel {
             value,
@@ -1654,6 +1705,37 @@ mod tests {
                 _ => Vec::new(),
             })
             .collect()
+    }
+
+    fn overlay_texts(p: &Plot) -> Vec<(String, ferrochart_core::frame::TextRun)> {
+        let f = p.frame();
+        f.layers[LayerId::Overlay as usize]
+            .cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DrawCmd::Text(span) => Some(*span),
+                _ => None,
+            })
+            .flat_map(|span| f.pools.text_runs[span.range()].iter().copied())
+            .map(|run| (f.pools.text_of(run.text).to_owned(), run))
+            .collect()
+    }
+
+    fn crosshair_at(p: &Plot) -> (f32, f32) {
+        let lines = layer_lines_inst(p.frame(), LayerId::Overlay);
+        let x = lines
+            .iter()
+            .find(|l| (l.from.x - l.to.x).abs() < f32::EPSILON)
+            .expect("vertical crosshair line")
+            .from
+            .x;
+        let y = lines
+            .iter()
+            .find(|l| (l.from.y - l.to.y).abs() < f32::EPSILON)
+            .expect("horizontal crosshair line")
+            .from
+            .y;
+        (x, y)
     }
 
     fn move_pointer(p: &mut Plot, x: f32, y: f32) -> ferrochart_core::interaction::CursorIcon {
@@ -2016,6 +2098,9 @@ mod tests {
 
         p.set_crosshair_mode(CrosshairMode::Normal);
         assert_eq!(p.crosshair_mode(), CrosshairMode::Normal);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Default);
+        p.set_cursor_crosshair(true);
+        assert!(p.cursor_crosshair());
         assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Crosshair);
         p.build_frame(0.0, &MonoMeasurer);
         assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 2);
@@ -2056,9 +2141,166 @@ mod tests {
         p.set_hover_highlight(false);
         assert!(!p.hover_highlight());
         p.set_crosshair_mode(CrosshairMode::Hidden);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Crosshair);
+        p.set_cursor_crosshair(false);
+        assert!(!p.cursor_crosshair());
         assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Default);
         p.build_frame(0.0, &MonoMeasurer);
         assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 0);
+    }
+
+    #[test]
+    fn hover_cursor_reports_pointer_then_optional_crosshair() {
+        use ferrochart_core::interaction::CursorIcon;
+
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        let x0 = p.value_to_px(AxisId::X, 0.0).expect("x px").0;
+        let y0 = p.value_to_px(AxisId::Right, 1.0).expect("y px").0;
+        assert_eq!(move_pointer(&mut p, x0, y0), CursorIcon::Pointer);
+        let rect = p.layout().plot;
+        let (px, py) = (rect.x + 2.0, rect.y + 2.0);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Default);
+        p.set_cursor_crosshair(true);
+        assert_eq!(move_pointer(&mut p, px, py), CursorIcon::Crosshair);
+        // A hovered element still wins over the crosshair cursor.
+        assert_eq!(move_pointer(&mut p, x0, y0), CursorIcon::Pointer);
+    }
+
+    #[test]
+    fn crosshair_labels_are_drawn_without_lines() {
+        use ferrochart_core::appearance::CrosshairStyle;
+        use ferrochart_core::interaction::CrosshairMode;
+
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        p.set_crosshair_mode(CrosshairMode::Normal);
+        p.set_crosshair_style(CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            ..CrosshairStyle::default()
+        });
+        let rect = p.layout().plot;
+        move_pointer(&mut p, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        p.build_frame(0.0, &MonoMeasurer);
+        assert_eq!(layer_lines(p.frame(), LayerId::Overlay), 0);
+        assert_eq!(layer_text_runs(p.frame(), LayerId::Overlay), 2);
+    }
+
+    #[test]
+    fn magnet_crosshair_respects_radius_and_falls_back_to_pointer() {
+        use ferrochart_core::interaction::CrosshairMode;
+
+        let mut p = plot();
+        p.build_frame(0.0, &MonoMeasurer);
+        p.set_crosshair_mode(CrosshairMode::Magnet);
+        let x0 = p.value_to_px(AxisId::X, 0.0).expect("x px").0;
+        let y0 = p.value_to_px(AxisId::Right, 1.0).expect("y px").0;
+        let (px, py) = (x0 + 3.0, y0 + 4.0);
+        move_pointer(&mut p, px, py);
+        p.build_frame(0.0, &MonoMeasurer);
+        let (cx, cy) = crosshair_at(&p);
+        assert!((cx - (x0.floor() + 0.5)).abs() < 0.01, "snapped x {cx}");
+        assert!((cy - (y0.floor() + 0.5)).abs() < 0.01, "snapped y {cy}");
+
+        p.set_cursor_radius(2.0);
+        assert!((p.cursor_radius() - 2.0).abs() < f32::EPSILON);
+        move_pointer(&mut p, px, py);
+        p.build_frame(0.0, &MonoMeasurer);
+        let (cx, cy) = crosshair_at(&p);
+        assert!((cx - (px.floor() + 0.5)).abs() < 0.01, "raw x {cx}");
+        assert!((cy - (py.floor() + 0.5)).abs() < 0.01, "raw y {cy}");
+
+        p.set_cursor_radius(6.0);
+        let rect = p.layout().plot;
+        let (fx, fy) = (rect.x + 2.0, rect.y + 2.0);
+        move_pointer(&mut p, fx, fy);
+        p.build_frame(0.0, &MonoMeasurer);
+        let (cx, cy) = crosshair_at(&p);
+        assert!((cx - (fx.floor() + 0.5)).abs() < 0.01, "fallback x {cx}");
+        assert!((cy - (fy.floor() + 0.5)).abs() < 0.01, "fallback y {cy}");
+        assert_eq!(layer_text_runs(p.frame(), LayerId::Overlay), 2);
+    }
+
+    #[test]
+    fn crosshair_draws_labels_for_both_visible_y_axes() {
+        use ferrochart_core::interaction::CrosshairMode;
+
+        let mut p = plot();
+        let mut left = p.axis(AxisId::Left).clone();
+        left.visible = true;
+        p.set_axis(AxisId::Left, left).expect("left axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        p.set_crosshair_mode(CrosshairMode::Normal);
+        let rect = p.layout().plot;
+        move_pointer(&mut p, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        p.build_frame(0.0, &MonoMeasurer);
+        let runs = overlay_texts(&p);
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        let pad = p.theme().axis_padding.to_px(p.dpr).0.round();
+        let right = runs
+            .iter()
+            .find(|(_, r)| r.align == TextAlign::Left && r.bg.is_some())
+            .expect("right axis label");
+        assert!((right.1.pos.x - (rect.right() + pad)).abs() < 0.01);
+        let left_run = runs
+            .iter()
+            .find(|(_, r)| r.align == TextAlign::Right && r.bg.is_some())
+            .expect("left axis label");
+        assert!((left_run.1.pos.x - (rect.x - pad)).abs() < 0.01);
+
+        let mut right_axis = p.axis(AxisId::Right).clone();
+        right_axis.visible = false;
+        p.set_axis(AxisId::Right, right_axis).expect("right axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        let rect = p.layout().plot;
+        move_pointer(&mut p, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        p.build_frame(0.0, &MonoMeasurer);
+        let runs = overlay_texts(&p);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(runs.iter().all(|(_, r)| r.align != TextAlign::Left));
+    }
+
+    #[test]
+    fn crosshair_date_label_includes_time() {
+        use ferrochart_core::interaction::CrosshairMode;
+
+        let t = 1_710_513_000_000_i64; // 2024-03-15 14:30 UTC
+        let mut p = Plot::new(PlotOptions::default());
+        p.resize(SizeCss { w: 600.0, h: 400.0 }, 1.0);
+        p.set_axis(
+            AxisId::X,
+            AxisOptions {
+                format: AxisFormat::Date { utc_offset_min: 0 },
+                range: AxisRange::Fixed((t - 1_800_000) as f64, (t + 1_800_000) as f64),
+                ..AxisOptions::linear()
+            },
+        )
+        .expect("x date axis");
+        p.set_axis(
+            AxisId::Right,
+            AxisOptions {
+                range: AxisRange::Fixed(0.0, 10.0),
+                ..AxisOptions::linear()
+            },
+        )
+        .expect("right axis");
+        p.build_frame(0.0, &MonoMeasurer);
+        p.set_crosshair_mode(CrosshairMode::Normal);
+        let rect = p.layout().plot;
+        let px = p
+            .value_to_px(AxisId::X, (t + 30_000) as f64)
+            .expect("x px")
+            .0;
+        move_pointer(&mut p, px, rect.y + rect.h * 0.5);
+        p.build_frame(0.0, &MonoMeasurer);
+        let runs = overlay_texts(&p);
+        let labels: Vec<_> = runs
+            .iter()
+            .filter(|(text, _)| text.contains("2024-03-15"))
+            .collect();
+        assert_eq!(labels.len(), 1, "{runs:?}");
+        assert_eq!(labels[0].0, "2024-03-15 14:30");
     }
 
     #[test]

@@ -1,18 +1,27 @@
 // SPDX-FileCopyrightText: 2026 Paul Bunch
 // SPDX-License-Identifier: Apache-2.0
 
-//! Per-view cursor mode command.
+//! Per-view cursor settings command.
 
-use crate::{CoreState, CursorLines, CursorMode, ViewKind};
+use crate::{CoreState, CursorIconMode, CursorLines, ViewKind};
 
 use super::options::{ensure_options, parse_option_bool};
 use super::syntax::{Command, CommandError, CommandOutput};
 
 const CURSOR_HINT: &str =
-    "options are key=value, e.g. `cursor mode=follow` or `cursor mode=magnet lines=vertical`";
+    "options are key=value, e.g. `cursor lines=cross` or `cursor lines=cross magnet=true`";
+
+const SETTING_KEYS: &[&str] = &[
+    "lines",
+    "labels",
+    "highlight",
+    "icon",
+    "magnet",
+    "magnet-radius",
+];
 
 impl CoreState {
-    /// Sets cursor mode, crosshair lines, labels and Plot highlight on a view.
+    /// Sets cursor lines, labels, Plot highlight, icon, magnet and radius on a view.
     ///
     /// Every option, target and precondition is validated before any state
     /// changes, so a bad command leaves the view untouched.
@@ -20,7 +29,15 @@ impl CoreState {
         &mut self,
         command: &Command,
     ) -> Result<CommandOutput, CommandError> {
-        const ALLOWED: &[&str] = &["mode", "labels", "lines", "highlight", "view"];
+        const ALLOWED: &[&str] = &[
+            "lines",
+            "labels",
+            "highlight",
+            "icon",
+            "magnet",
+            "magnet-radius",
+            "view",
+        ];
         if !command.positional.is_empty() {
             return Err(CommandError::execution(format!(
                 "cursor: unexpected argument(s) `{}`; {CURSOR_HINT}",
@@ -28,37 +45,66 @@ impl CoreState {
             )));
         }
         ensure_options(command, ALLOWED)?;
+        if !SETTING_KEYS
+            .iter()
+            .any(|key| command.options.contains_key(*key))
+        {
+            return Err(CommandError::execution(format!(
+                "cursor: at least one setting is required (lines=, labels=, highlight=, icon=, magnet= or magnet-radius=); {CURSOR_HINT}"
+            )));
+        }
 
-        let mode_raw = command.options.get("mode").ok_or_else(|| {
-            CommandError::execution(format!(
-                "cursor: missing mode=off|follow|magnet; {CURSOR_HINT}"
-            ))
-        })?;
-        let mode = CursorMode::from_token(mode_raw).ok_or_else(|| {
-            CommandError::execution(format!(
-                "cursor: unknown mode `{mode_raw}`; expected off, follow or magnet"
-            ))
-        })?;
-        let labels = command
-            .options
-            .get("labels")
-            .map(|value| parse_option_bool("cursor", "labels", value))
-            .transpose()?;
         let lines = command
             .options
             .get("lines")
             .map(|value| {
                 CursorLines::from_token(value).ok_or_else(|| {
                     CommandError::execution(format!(
-                        "cursor: unknown lines `{value}`; expected cross, horizontal or vertical"
+                        "cursor: unknown lines `{value}`; expected off, cross, horizontal or vertical"
                     ))
                 })
             })
+            .transpose()?;
+        let labels = command
+            .options
+            .get("labels")
+            .map(|value| parse_option_bool("cursor", "labels", value))
             .transpose()?;
         let highlight = command
             .options
             .get("highlight")
             .map(|value| parse_option_bool("cursor", "highlight", value))
+            .transpose()?;
+        let icon = command
+            .options
+            .get("icon")
+            .map(|value| {
+                CursorIconMode::from_token(value).ok_or_else(|| {
+                    CommandError::execution(format!(
+                        "cursor: unknown icon `{value}`; expected cross or arrow"
+                    ))
+                })
+            })
+            .transpose()?;
+        let magnet = command
+            .options
+            .get("magnet")
+            .map(|value| parse_option_bool("cursor", "magnet", value))
+            .transpose()?;
+        let magnet_radius = command
+            .options
+            .get("magnet-radius")
+            .map(|value| {
+                value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|radius| radius.is_finite() && *radius > 0.0)
+                    .ok_or_else(|| {
+                        CommandError::execution(format!(
+                            "cursor: magnet-radius must be a finite number > 0, got `{value}`"
+                        ))
+                    })
+            })
             .transpose()?;
 
         let view = self.target_view(command)?;
@@ -91,7 +137,6 @@ impl CoreState {
         }
 
         let mut next = self.view_cursor_settings_for(view);
-        next.mode = mode;
         if let Some(lines) = lines {
             next.lines = lines;
         }
@@ -101,6 +146,15 @@ impl CoreState {
         if let Some(highlight) = highlight {
             next.highlight = highlight;
         }
+        if let Some(icon) = icon {
+            next.icon = icon;
+        }
+        if let Some(magnet) = magnet {
+            next.magnet = magnet;
+        }
+        if let Some(magnet_radius) = magnet_radius {
+            next.magnet_radius = magnet_radius;
+        }
         let Some(content) = self.content_mut(view) else {
             return Err(CommandError::execution(format!(
                 "cursor: unknown view `{view}`"
@@ -108,11 +162,8 @@ impl CoreState {
         };
         content.cursor = next;
         Ok(CommandOutput::new(format!(
-            "cursor: mode={} labels={} lines={} highlight={}",
-            next.mode.as_str(),
-            next.labels,
-            next.lines.as_str(),
-            next.highlight
+            "cursor: lines={} labels={} highlight={} icon={} magnet={} magnet-radius={}",
+            next.lines, next.labels, next.highlight, next.icon, next.magnet, next.magnet_radius
         )))
     }
 }

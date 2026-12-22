@@ -5,6 +5,7 @@
 // Modified from FerroChart 0.6.0.
 // Rule labels can be drawn inside the plot; rules of a hidden axis are not drawn.
 // Hover highlighting uses the anchored rectangle shape of hit testing.
+// Geometry carries the cursor radius for radius-gated hit testing and magnet snapping.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Marks, rules and labels turned into immediate frame primitives.
@@ -42,6 +43,8 @@ pub(crate) struct Geometry<'a> {
     pub plot: RectPx,
     pub dpr: f32,
     pub theme: &'a Theme,
+    /// Point proximity and magnet radius, CSS px.
+    pub cursor_radius: f32,
     /// Extra hit radius for a finger, CSS px.
     pub touch_slop: f32,
 }
@@ -74,6 +77,11 @@ impl Geometry<'_> {
 
     pub fn px(&self, v: Css) -> f32 {
         v.to_px(self.dpr).0
+    }
+
+    /// The cursor radius plus the touch slop, in physical pixels.
+    pub fn cursor_radius_px(&self) -> f32 {
+        self.px(Css(self.cursor_radius + self.touch_slop))
     }
 }
 

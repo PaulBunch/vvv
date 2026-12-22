@@ -312,7 +312,7 @@ fn shift_tab_is_not_consumed_as_plain_tab() {
 fn modal_prompt_and_overlay_leave_each_chart_pointer_once() {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
-    app.run_line("cursor mode=follow");
+    app.run_line("cursor lines=cross labels=true magnet=false");
     app.sync_surfaces();
     let view = app.core.focus_path().view.expect("view");
     let rects = vec![(view, chart_rect())];

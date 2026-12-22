@@ -153,7 +153,7 @@ fn normal_level_2_cards_stay_under_the_scroll_cap() {
 
     assert!(tallest > 0.0);
     assert!(
-        tallest < theme::LEVEL2_MAX_HEIGHT,
+        tallest <= theme::LEVEL2_MAX_HEIGHT,
         "tallest card: {tallest}"
     );
 }

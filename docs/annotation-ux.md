@@ -4,7 +4,7 @@ Status: Stage 4 candidate, not decided. This note preserves the direction for th
 
 ## Idea
 
-Instead of a permanent side panel, open a compact tool palette next to the pointer when the user starts an annotation or changes the active tool. The palette keeps the chart in view and removes the trip to a sidebar. Candidate contents: select, vertical line, horizontal line, zone, text, color/style, cursor mode, delete.
+Instead of a permanent side panel, open a compact tool palette next to the pointer when the user starts an annotation or changes the active tool. The palette keeps the chart in view and removes the trip to a sidebar. Candidate contents: select, vertical line, horizontal line, zone, text, color/style, cursor settings, delete.
 
 Reference: drawing apps use cursor-local palettes to switch brush, stroke and color. Concepts (TopHatch), as far as I know, uses a movable radial tool wheel and is touch/stylus-first; it stays on screen because the input model is a finger or pen. That is a useful interaction reference, not a desktop blueprint.
 
@@ -40,5 +40,5 @@ Recommended evaluation: prototype (1) and (2) with 5–7 tools; keep (3) as a to
 - How many tools fit before submenus appear? Avoid deep nesting.
 - Does the palette pause chart input, or pass through pointer movement?
 - How does it behave on small windows, high DPI and touch?
-- Should the panel also change the cursor mode, or only annotations/tools?
+- Should the panel also change the cursor settings, or only annotations/tools?
 - Is a persistent Concepts-style wheel needed for a future pen/tablet mode?

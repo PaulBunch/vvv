@@ -230,10 +230,10 @@ Status values: **now** = implemented today; **0.1.0** = planned for the release 
 | Series visibility                            | Command now; legend later (3.12) | Command now; legend later (3.12) | |
 | Annotations                                  | Core overlay; pane-spanning in 0.1.0 | Rules and labels | |
 | Drawings and undo                            | Engine drawings (not core annotations) | No drawings | |
-| Crosshair modes                              | Per-view `cursor`: `off`/`follow`/`magnet`, lines, labels, Plot-only highlight | Same modes via narrow Plot patch | Implemented (2.13); semantics in [cursor.ru.md](cursor.ru.md) |
+| Cursor and crosshair                         | Per-view `cursor`: `lines`, `labels`, Plot-only `highlight`, `icon`, `magnet`, `magnet-radius` | Same settings via narrow Plot patch | Implemented (2.13); semantics in [cursor.ru.md](cursor.ru.md) |
 | Percentage/indexed price scale               | No | No | Post 3.9 (Chart); Generic 3.10 |
 | Series from another dataset in the same view | Future (3.11) | Future (3.11) | 0.1.0 graphical views share one dataset; each series keeps its source dataset |
-| Vendor patch for the 0.1.0 scope             | Narrow mode-gated cursor patch (2.13) | Narrow crosshair/hit patch (2.13) | 3.8/3.9 expect no additional patch |
+| Vendor patch for the 0.1.0 scope             | Narrow cursor icon/radius patch (2.13) | Narrow cursor/hit patch (2.13) | 3.8/3.9 expect no additional patch |
 
 ## 9. Why one feature can require two vendor changes (3.6)
 
@@ -241,16 +241,16 @@ The vendored slice contains two engines that overlap conceptually but share no a
 
 Examples in our slice:
 
-| Concept                  | OHLC engine               | Generic engine                                             |
-| :----------------------- | :------------------------ | :--------------------------------------------------------- |
-| Axis chrome              | `Appearance`              | `AxisOptions`                                              |
-| Keyboard navigation      | Engine interaction        | Narrow Plot patch in Stage 1                               |
-| Crosshair                | `CrosshairMode` / style   | `CrosshairMode` / `CrosshairStyle` via narrow patch (2.13) |
-| Layers and z-order       | `LayerPlugin` / `LayerId` | Mark add order only                                        |
-| Panes                    | Native                    | Not available                                              |
-| Left value axis          | Not available             | Native                                                     |
-| Percentage/indexed scale | Native                    | Not available                                              |
-| Bar/dot border fields    | Some candle options       | Needs a narrow patch (3.20)                                |
+| Concept                  | OHLC engine | Generic engine |
+| :----------------------- | :---------- | :------------- |
+| Axis chrome              | `Appearance` | `AxisOptions` |
+| Keyboard navigation      | Engine interaction | Narrow Plot patch in Stage 1 |
+| Crosshair                | `CrosshairMode` / style + cursor icon/radius | `CrosshairMode` / `CrosshairStyle` + cursor icon/radius via narrow patch (2.13) |
+| Layers and z-order       | `LayerPlugin` / `LayerId` | Mark add order only |
+| Panes                    | Native | Not available |
+| Left value axis          | Not available | Native |
+| Percentage/indexed scale | Native | Not available |
+| Bar/dot border fields    | Some candle options | Needs a narrow patch (3.20) |
 
 This is why task **3.6** studies convergence. Until then:
 
@@ -270,7 +270,7 @@ Command names are lowercase; model types are capitalized in prose. Keep the mapp
 | `view-add`, `view-focus`, `view-remove`, `view-list` | View lifecycle, structural focus and view introspection | view, focus path | `view-add` adds an empty universal view; `view-remove` is destructive (`confirm=true`); `view-list` is read-only and defaults to the layout tree (`format=list` prints the flat list). |
 | `view-style`                                         | Chrome of the target graphical view: axes, grid, overlay ratio, auxiliary pane ratio | chart style, chart pane | `overlay-ratio=` sets the overlay share; `pane=<id> ratio=` sets an auxiliary pane's share; axes/grid/ratio are per-pane where applicable. |
 | `series-style`                                       | Presentation of existing series on the target view (both engines), including `volume=overlay\|pane\|off` | presentation | Does not add or remove series; `volume=` is stored per OHLC series (`Presentation`). |
-| `cursor`                                             | Per-view cursor and crosshair: mode, lines, labels, Plot highlight | cursor, crosshair | Target `plot`/`chart` views only; `view=` never moves focus; semantics in [cursor.ru.md](cursor.ru.md). |
+| `cursor`                                             | Per-view cursor settings: lines, labels, Plot highlight, icon, magnet and radius | cursor, crosshair | Target `plot`/`chart` views only; `view=` never moves focus; semantics in [cursor.ru.md](cursor.ru.md). |
 | `table`                                              | Targeted dataset table view and its per-view table state | dataset table view, `table` | Targets focused or `view=<id>` `empty`/`table` view; `dataset=` initializes an empty view or switches a table view's dataset; never moves focus; bare `table` is an error; not a chart pane or UI panel. |
 | `vline`, `hline`, `zone`, `clear-annotations`        | Logical annotations | annotation | Anchored to the domain, not pixels. |
 | `status`                                             | A state report | status | Reports datasets, focus coordinates and the per-axis `ViewState`. |

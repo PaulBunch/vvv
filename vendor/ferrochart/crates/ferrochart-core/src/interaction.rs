@@ -4,7 +4,8 @@
 //
 // Modified from FerroChart 0.6.0.
 // Double-click fit behavior and Shift + price/time-axis panning; the plot
-// hover cursor shows Crosshair only when the crosshair is visible.
+// hover cursor icon and magnet radius are independent of the crosshair mode,
+// and pointer-down keeps the hover cursor until a drag starts.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Platform-independent input events and the interaction state machine:
@@ -545,7 +546,7 @@ impl Chart {
                 match self.hit_drawing(pane, p) {
                     Some((_, HitPart::Handle(_))) => CursorIcon::Move,
                     Some((_, HitPart::Body)) => CursorIcon::Pointer,
-                    None if self.crosshair_shown() => CursorIcon::Crosshair,
+                    None if self.cursor_crosshair => CursorIcon::Crosshair,
                     None => CursorIcon::Default,
                 }
             }
@@ -653,15 +654,22 @@ impl Chart {
         if self.input.crosshair == CrosshairMode::Magnet
             && let Some(bar) = self.magnet_bar(pane, idx as i64)
         {
+            let radius = self.cursor_radius_css * self.dpr;
             let mut best = f32::INFINITY;
+            let mut best_dist = f32::INFINITY;
             for v in bar {
                 if let Some(vy) = ctx.y_of(v)
-                    && (vy - p.y).abs() < (best - p.y).abs()
+                    && vy >= plot.y
+                    && vy <= plot.bottom()
                 {
-                    best = vy;
+                    let d = (vy - p.y).abs();
+                    if d < best_dist {
+                        best_dist = d;
+                        best = vy;
+                    }
                 }
             }
-            if best.is_finite() {
+            if best.is_finite() && best_dist <= radius {
                 y = best;
             }
         }
@@ -1159,7 +1167,7 @@ impl Chart {
                         if !touch {
                             self.set_pointer(Some(p));
                         }
-                        consumed(CursorIcon::Crosshair)
+                        consumed(self.hover_cursor(p))
                     }
                     Region::PriceAxis(pane) if mods.shift => {
                         if !self.gestures.pan {
@@ -1293,7 +1301,7 @@ impl Chart {
                         } else {
                             self.set_pointer(in_plot.then_some(p));
                         }
-                        consumed(CursorIcon::Crosshair)
+                        consumed(self.hover_cursor(p))
                     }
                     Drag::Panning { id: d, .. } if d == id => self.pan_to(p, time_ms),
                     Drag::PanningPrice {
@@ -1696,7 +1704,7 @@ mod tests {
     use super::*;
     use crate::chart::{SeriesData, SeriesOptions};
     use crate::data::OhlcColumns;
-    use crate::frame::SeriesKind;
+    use crate::frame::{DrawCmd, LayerId, SeriesKind, TextAlign};
     use crate::geom::SizeCss;
     use crate::price_scale::ScaleSide;
     use crate::testing::MonoMeasurer;
@@ -1968,5 +1976,218 @@ mod tests {
         assert!(span(&mut chart) < span_before);
         let price_after = chart.price_scale(pane, ScaleSide::Right).unwrap().range();
         assert!(price_after == price_before);
+    }
+
+    fn pointer_move(pos: PointCss, time_ms: f64) -> InputEvent {
+        InputEvent::PointerMove {
+            id: 1,
+            kind: PointerKind::Mouse,
+            pos,
+            mods: Modifiers::default(),
+            time_ms,
+        }
+    }
+
+    #[test]
+    fn cursor_icon_is_independent_of_mode_and_drag() {
+        let mut chart = candle_chart();
+        let plot = chart.layout().plot;
+        let p = center(plot);
+        assert_eq!(
+            chart.handle_input(pointer_move(p, 0.0)).cursor,
+            CursorIcon::Crosshair
+        );
+        chart.set_cursor_crosshair(false);
+        assert!(!chart.cursor_crosshair());
+        assert_eq!(
+            chart.handle_input(pointer_move(p, 1.0)).cursor,
+            CursorIcon::Default
+        );
+        chart.set_crosshair_mode(CrosshairMode::Hidden);
+        assert_eq!(
+            chart.handle_input(pointer_move(p, 2.0)).cursor,
+            CursorIcon::Default
+        );
+        chart.set_cursor_crosshair(true);
+        assert_eq!(
+            chart.handle_input(pointer_move(p, 3.0)).cursor,
+            CursorIcon::Crosshair
+        );
+
+        chart.set_cursor_crosshair(false);
+        let down = chart.handle_input(InputEvent::PointerDown {
+            id: 1,
+            kind: PointerKind::Mouse,
+            pos: p,
+            button: Button::Left,
+            mods: Modifiers::default(),
+            time_ms: 4.0,
+        });
+        assert!(down.consumed);
+        assert_eq!(down.cursor, CursorIcon::Default);
+        let near = PointCss {
+            x: p.x + 1.0,
+            y: p.y,
+        };
+        let moved = chart.handle_input(pointer_move(near, 5.0));
+        assert!(moved.consumed);
+        assert_eq!(moved.cursor, CursorIcon::Default);
+        let far = PointCss {
+            x: p.x + 20.0,
+            y: p.y,
+        };
+        let drag = chart.handle_input(pointer_move(far, 6.0));
+        assert!(drag.consumed);
+        assert_eq!(drag.cursor, CursorIcon::Grabbing);
+        let up = chart.handle_input(InputEvent::PointerUp {
+            id: 1,
+            kind: PointerKind::Mouse,
+            pos: far,
+            button: Button::Left,
+            mods: Modifiers::default(),
+            time_ms: 7.0,
+        });
+        assert!(up.consumed);
+        assert_eq!(up.cursor, CursorIcon::Default);
+    }
+
+    fn overlay_horizontal_y(chart: &Chart) -> f32 {
+        let frame = chart.frame();
+        frame.layers[LayerId::Overlay as usize]
+            .cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DrawCmd::Lines(span) => Some(&frame.pools.lines[span.range()]),
+                _ => None,
+            })
+            .flatten()
+            .find(|l| (l.from.y - l.to.y).abs() < f32::EPSILON)
+            .expect("horizontal crosshair line")
+            .from
+            .y
+    }
+
+    #[test]
+    fn magnet_radius_gates_chart_snapping() {
+        let mut chart = candle_chart();
+        let pane = chart.main_pane();
+        let plot = chart.layout().plot;
+        let (top, height) = (f64::from(plot.y), f64::from(plot.h));
+        let y10 = chart.panes[0].price_scale.price_to_y(10.0, top, height) as f32;
+        let p = PointPx {
+            x: plot.x + plot.w * 0.5,
+            y: y10 + 5.0,
+        };
+        chart.set_crosshair_mode(CrosshairMode::Magnet);
+        let anchor = chart.anchor_at(pane, p).expect("anchor");
+        assert!(
+            (anchor.price - 10.0).abs() < 1e-6,
+            "snapped {}",
+            anchor.price
+        );
+
+        chart.set_cursor_radius(1.0);
+        assert!((chart.cursor_radius() - 1.0).abs() < f32::EPSILON);
+        let raw = chart.panes[0]
+            .price_scale
+            .y_to_price(f64::from(p.y), top, height);
+        let anchor = chart.anchor_at(pane, p).expect("anchor");
+        assert!(
+            (anchor.price - raw).abs() < 1e-6,
+            "raw {} vs {raw}",
+            anchor.price
+        );
+
+        chart.set_cursor_radius(f32::INFINITY);
+        let pos = PointCss { x: p.x, y: p.y };
+        chart.handle_input(pointer_move(pos, 0.0));
+        chart.build_frame(0.0, &MonoMeasurer);
+        let y = overlay_horizontal_y(&chart);
+        assert!((y - (y10.floor() + 0.5)).abs() < 0.01, "snapped y {y}");
+        chart.set_cursor_radius(1.0);
+        chart.build_frame(0.0, &MonoMeasurer);
+        let y = overlay_horizontal_y(&chart);
+        assert!((y - (p.y.floor() + 0.5)).abs() < 0.01, "raw y {y}");
+    }
+
+    #[test]
+    fn chart_labels_draw_without_crosshair_lines() {
+        use crate::appearance::CrosshairStyle;
+
+        let mut chart = candle_chart();
+        chart.set_crosshair_style(CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            ..CrosshairStyle::default()
+        });
+        let p = center(chart.layout().plot);
+        chart.handle_input(pointer_move(p, 0.0));
+        chart.build_frame(0.0, &MonoMeasurer);
+        let frame = chart.frame();
+        let overlay = &frame.layers[LayerId::Overlay as usize];
+        let lines: u32 = overlay
+            .cmds
+            .iter()
+            .map(|cmd| match cmd {
+                DrawCmd::Lines(span) => span.len,
+                _ => 0,
+            })
+            .sum();
+        let texts: usize = overlay
+            .cmds
+            .iter()
+            .map(|cmd| match cmd {
+                DrawCmd::Text(span) => span.len as usize,
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(lines, 0);
+        assert_eq!(texts, 2);
+    }
+
+    #[test]
+    fn crosshair_price_label_aligns_with_axis_labels() {
+        use crate::appearance::{Appearance, Padding};
+
+        let mut chart = candle_chart();
+        chart.set_appearance(Appearance {
+            padding: Padding {
+                right: Css(24.0),
+                ..Padding::default()
+            },
+            ..Appearance::default()
+        });
+        chart.build_frame(0.0, &MonoMeasurer);
+        let plot = chart.layout().plot;
+        assert!(plot.right() + 1.0 < chart.layout().price_axis.x);
+        let p = center(plot);
+        chart.handle_input(pointer_move(p, 0.0));
+        chart.build_frame(0.0, &MonoMeasurer);
+        let frame = chart.frame();
+        let runs = frame.layers[LayerId::Overlay as usize]
+            .cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DrawCmd::Text(span) => Some(*span),
+                _ => None,
+            })
+            .flat_map(|span| frame.pools.text_runs[span.range()].iter().copied())
+            .collect::<Vec<_>>();
+        let label = runs
+            .iter()
+            .find(|r| r.align == TextAlign::Left && r.bg.is_some())
+            .expect("price label");
+        let pad = chart.theme().axis_padding.to_px(chart.dpr).0.round();
+        assert!(
+            (label.pos.x - (plot.right() + pad)).abs() < 0.01,
+            "label x {} vs {}",
+            label.pos.x,
+            plot.right() + pad
+        );
+        assert!(
+            runs.iter()
+                .any(|r| r.align == TextAlign::Center && r.bg.is_some()),
+            "time label remains aligned and drawn"
+        );
     }
 }

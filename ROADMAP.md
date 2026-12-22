@@ -81,7 +81,7 @@ Details: [docs/tasks/stage-2.md](docs/tasks/stage-2.md)
 - [x] Focus model approval (2.10) — focus path and view ids defined
 - [x] Command model, focus and alignment (2.11) — model approved; commands aligned
 - [x] Multiple series, panes, axes, sync (2.12) — view layout tree and sync implemented
-- [x] Cursor and crosshair mode (2.13) — opt-in per-chart cursor modes
+- [x] Cursor and crosshair settings (2.13) — opt-in per-view cursor settings
 - [ ] Simple interactive picker (2.14) — files, datasets, series, views chooser
 - [ ] Milestone 0.1.0 release (M0.1.0) — public release after Stage 2 acceptance
 

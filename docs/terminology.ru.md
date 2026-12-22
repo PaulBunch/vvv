@@ -157,7 +157,7 @@ Session
 | `view-add`, `view-focus`, `view-remove`, `view-list` | Жизненный цикл view, структурный фокус и интроспекция view | view, путь фокуса | `view-add` добавляет пустой универсальный view; `view-remove` destructive (`confirm=true`); `view-list` read-only, по умолчанию печатает дерево раскладки (`format=list` — плоский список). |
 | `view-style`                                         | Хром графического view: оси, сетка, доля overlay и доля auxiliary pane | chart style, chart pane | `overlay-ratio=` — доля overlay; `pane=<id> ratio=` — доля вспомогательной pane. |
 | `series-style`                                       | Presentation существующих серий (оба движка), включая `volume=overlay\|pane\|off` для OHLC | presentation | Состав серий не меняет; `volume=` хранится в `Presentation` OHLC-серии. |
-| `cursor`                                             | Per-view курсор и перекрестие: режим, линии, подписи, highlight на Plot | cursor, crosshair | Только `plot`/`chart` view; `view=` не двигает фокус; семантика — [cursor.ru.md](cursor.ru.md). |
+| `cursor`                                             | Per-view настройки курсора: линии, подписи, `highlight` (Plot), `icon`, `magnet`, `magnet-radius` | cursor, crosshair | Только `plot`/`chart` view; `view=` не двигает фокус; семантика — [cursor.ru.md](cursor.ru.md). |
 | `table`                                              | Адресный dataset table view и его per-view состояние | dataset table view, `table`  | Цель — focused или `view=<id>` view типов `empty`/`table`; `dataset=` инициализирует пустой view или меняет датасет таблицы; фокус не двигает; голый `table` — ошибка; не chart pane и не UI panel. |
 | `vline`, `hline`, `zone`, `clear-annotations`        | Логические аннотации | annotation | Якоря в домене, не в пикселях. |
 | `status`                                             | Отчёт о состоянии | status | Показывает датасеты, координаты фокуса и `ViewState` по осям. |
@@ -212,24 +212,24 @@ Session
 | Раскладка видов (дерево с `ratio`)             | Да: дерево split со стабильными id ветвей (`b:<id>`), перетаскиваемые 1px-разделители, сторона `layout split=` по умолчанию | Да | Сейчас |
 | Видимость серий                                | Команда; легенда 3.12 | Команда; легенда 3.12 | — |
 | Процентная шкала                               | Нет | Нет | 3.9, только Chart; Generic — 3.10 |
-| Перекрестие/курсор                             | Per-view `cursor`: `off`/`follow`/`magnet`, линии, подписи, `highlight` (Plot) | Те же режимы через узкий патч Plot | Сейчас (2.13); семантика в [cursor.ru.md](cursor.ru.md) |
+| Перекрестие/курсор                             | Per-view `cursor`: `lines`, `labels`, `icon`, `magnet`, `magnet-radius`, `highlight` (Plot) | Те же настройки через узкий патч Plot | Сейчас (2.13); семантика в [cursor.ru.md](cursor.ru.md) |
 | Серии из другого датасета в той же поверхности | Будущее (3.11) | Будущее (3.11) | 3.11, для обоих типов графиков |
-| Патч вендора для 0.1.0                         | Узкий патч cursor с mode-gating (2.13) | Узкий патч crosshair/hit (2.13) | 3.8/3.9 без дополнительного патча |
+| Патч вендора для 0.1.0                         | Узкий патч cursor/icon/radius (2.13) | Узкий патч cursor/hit (2.13) | 3.8/3.9 без дополнительного патча |
 
 ## 9. Почему иногда нужны две правки вендора (3.6)
 
 В вендорном срезе два движка без общей абстракции. Всё, что живёт **внутри** движка — оси, масштабы, жесты, hit-testing, layout — при необходимости для обоих приходится делать дважды. First-party код может только компоновать поверх публичного API.
 
-| Понятие             | OHLC engine             | Generic engine                                           |
-| :------------------ | :---------------------- | :------------------------------------------------------- |
-| Оси/оформление осей | `Appearance`            | `AxisOptions`                                            |
-| Клавиатура          | В движке                | Узкий патч Plot в Stage 1                                |
-| Crosshair           | `CrosshairMode`/style   | `CrosshairMode`/`CrosshairStyle` через узкий патч (2.13) |
-| Слои/z-order        | `LayerPlugin`/`LayerId` | Только порядок марок                                     |
-| Панели              | Есть                    | Нет                                                      |
-| Левая ось           | Нет                     | Есть                                                     |
-| Процент/индекс      | Есть                    | Нет                                                      |
-| Границы баров/точек | Часть candle-опций      | Нужен узкий патч (3.20)                                  |
+| Понятие             | OHLC engine | Generic engine |
+| :------------------ | :---------- | :------------- |
+| Оси/оформление осей | `Appearance` | `AxisOptions` |
+| Клавиатура          | В движке | Узкий патч Plot в Stage 1 |
+| Crosshair           | `CrosshairMode`/style + cursor icon/radius | `CrosshairMode`/`CrosshairStyle` + cursor icon/radius через узкий патч (2.13) |
+| Слои/z-order        | `LayerPlugin`/`LayerId` | Только порядок марок |
+| Панели              | Есть | Нет |
+| Левая ось           | Нет | Есть |
+| Процент/индекс      | Есть | Нет |
+| Границы баров/точек | Часть candle-опций | Нужен узкий патч (3.20) |
 
 Пока 3.6 не решит конвергенцию: сначала использовать first-party поверх готового API; если возможность движковая и нужна обоим — планировать две правки или явное ограничение; не дублировать core-аннотации в vendor drawings.
 

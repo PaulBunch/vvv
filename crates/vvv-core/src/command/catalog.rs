@@ -347,9 +347,9 @@ const VIEW_STYLE_SELECTORS: &[SelectorSpec] = &[
 
 const CURSOR_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
-        key: "mode",
-        value: "<off|follow|magnet>",
-        summary: "Cursor mode (required)",
+        key: "lines",
+        value: "<off|cross|horizontal|vertical>",
+        summary: "Drawn crosshair line shape",
     },
     OptionSpec {
         key: "labels",
@@ -357,14 +357,24 @@ const CURSOR_OPTIONS: &[OptionSpec] = &[
         summary: "Show crosshair coordinate labels",
     },
     OptionSpec {
-        key: "lines",
-        value: "<cross|horizontal|vertical>",
-        summary: "Drawn crosshair line shape",
-    },
-    OptionSpec {
         key: "highlight",
         value: "<bool>",
         summary: "Plot hover highlight",
+    },
+    OptionSpec {
+        key: "icon",
+        value: "<cross|arrow>",
+        summary: "Mouse cursor icon over the view",
+    },
+    OptionSpec {
+        key: "magnet",
+        value: "<bool>",
+        summary: "Snap the crosshair to the nearest drawn element",
+    },
+    OptionSpec {
+        key: "magnet-radius",
+        value: "<px>",
+        summary: "Magnet snap radius in CSS px",
     },
 ];
 
@@ -923,8 +933,8 @@ pub const CATALOG: [CommandSpec; 30] = [
     CommandSpec {
         name: "cursor",
         aliases: &[],
-        syntax: "cursor mode=off|follow|magnet [labels=<bool>] [lines=<cross|horizontal|vertical>] [highlight=<bool>] [view=<id>]",
-        summary: "Set per-view cursor mode, crosshair lines, labels and Plot highlight.",
+        syntax: "cursor [lines=<off|cross|horizontal|vertical>] [labels=<bool>] [highlight=<bool>] [icon=<cross|arrow>] [magnet=<bool>] [magnet-radius=<px>] [view=<id>]",
+        summary: "Set per-view cursor lines, labels, Plot highlight, icon, magnet and radius.",
         category: Category::ViewsLayout,
         positionals: &[],
         options: CURSOR_OPTIONS,
@@ -932,9 +942,9 @@ pub const CATALOG: [CommandSpec; 30] = [
         target: TargetClass::Targeted,
         availability: Availability::Always,
         examples: &[
-            "cursor mode=off",
-            "cursor mode=follow lines=horizontal",
-            "cursor mode=magnet view=2",
+            "cursor lines=cross",
+            "cursor lines=cross magnet=true",
+            "cursor highlight=false",
         ],
     },
     CommandSpec {

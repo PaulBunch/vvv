@@ -4,7 +4,7 @@
 //
 // Modified from FerroChart 0.6.0.
 // Arrow/Home/End keyboard navigation for the generic plot; Shift + wheel or
-// drag pans an x or y axis; magnet snapping and mode-gated hover cursor.
+// drag pans an x or y axis; magnet snapping and an independent crosshair cursor.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! Input handling (pan, zoom, kinetic panning, hover, click) and the events
@@ -30,8 +30,8 @@
 use ferrochart_core::frame::Invalidation;
 use ferrochart_core::geom::{PointCss, PointPx};
 use ferrochart_core::interaction::{
-    Button, CrosshairMode, CursorIcon, GesturePhase, InputEvent, InputResult, KINETIC_MIN_SPEED,
-    KINETIC_TAU_MS, Key, Modifiers, PointerKind, VelocityTracker, WheelDelta,
+    Button, CursorIcon, GesturePhase, InputEvent, InputResult, KINETIC_MIN_SPEED, KINETIC_TAU_MS,
+    Key, Modifiers, PointerKind, VelocityTracker, WheelDelta,
 };
 
 use crate::axis::{AxisId, AxisKind};
@@ -531,7 +531,7 @@ impl Plot {
     fn hover_cursor(&self) -> CursorIcon {
         if self.input.hover.is_some() {
             CursorIcon::Pointer
-        } else if self.crosshair_mode != CrosshairMode::Hidden {
+        } else if self.cursor_crosshair {
             CursorIcon::Crosshair
         } else {
             CursorIcon::Default

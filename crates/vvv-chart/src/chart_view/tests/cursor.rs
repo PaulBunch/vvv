@@ -8,7 +8,7 @@ use ferrochart_core::frame::{DrawCmd, LayerId, LineInst};
 use ferrochart_core::geom::PointCss;
 use ferrochart_core::interaction::{CrosshairMode, InputEvent, Modifiers, PointerKind};
 use ferrochart_core::testing::MonoMeasurer;
-use vvv_core::{CursorLines, CursorMode, CursorSettings};
+use vvv_core::{CursorIconMode, CursorLines, CursorSettings};
 
 use super::support::{TestResult, view};
 use crate::chart_view::ChartView;
@@ -61,43 +61,77 @@ fn main_pane_center(view: &ChartView) -> Result<PointCss, Box<dyn std::error::Er
 }
 
 #[test]
-fn chart_cursor_defaults_to_off() -> TestResult {
+fn chart_cursor_uses_core_defaults() -> TestResult {
     let view = ChartView::new()?;
     assert_eq!(view.chart.crosshair_mode(), CrosshairMode::Hidden);
-    assert_eq!(view.chart.crosshair_style(), CrosshairStyle::default());
+    assert_eq!(
+        view.chart.crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            labels: false,
+            dot: None,
+        }
+    );
+    assert!(view.chart.cursor_crosshair());
+    assert!((view.chart.cursor_radius() - 12.0).abs() < f32::EPSILON);
     Ok(())
 }
 
 #[test]
 fn cursor_settings_map_to_chart_engine_and_keep_dot() -> TestResult {
     let mut view = ChartView::new()?;
-    for (mode, engine_mode) in [
-        (CursorMode::Off, CrosshairMode::Hidden),
-        (CursorMode::Follow, CrosshairMode::Normal),
-        (CursorMode::Magnet, CrosshairMode::Magnet),
+    for lines in [
+        CursorLines::Off,
+        CursorLines::Cross,
+        CursorLines::Horizontal,
+        CursorLines::Vertical,
     ] {
-        for (lines, vertical, horizontal) in [
-            (CursorLines::Cross, true, true),
-            (CursorLines::Horizontal, false, true),
-            (CursorLines::Vertical, true, false),
-        ] {
-            for labels in [true, false] {
-                view.set_cursor_settings(CursorSettings {
-                    mode,
-                    lines,
-                    labels,
-                    highlight: false,
-                });
-                assert_eq!(view.chart.crosshair_mode(), engine_mode);
-                assert_eq!(
-                    view.chart.crosshair_style(),
-                    CrosshairStyle {
-                        vertical,
-                        horizontal,
-                        labels,
-                        dot: None,
+        let (vertical, horizontal) = match lines {
+            CursorLines::Off => (false, false),
+            CursorLines::Cross => (true, true),
+            CursorLines::Horizontal => (false, true),
+            CursorLines::Vertical => (true, false),
+        };
+        for labels in [false, true] {
+            for magnet in [false, true] {
+                for icon in [CursorIconMode::Cross, CursorIconMode::Arrow] {
+                    for radius in [8.0_f32, 12.0, 24.0] {
+                        for highlight in [false, true] {
+                            view.set_cursor_settings(CursorSettings {
+                                lines,
+                                labels,
+                                highlight,
+                                icon,
+                                magnet,
+                                magnet_radius: radius,
+                            });
+                            let active = lines != CursorLines::Off || labels;
+                            let engine_mode = if !active {
+                                CrosshairMode::Hidden
+                            } else if magnet {
+                                CrosshairMode::Magnet
+                            } else {
+                                CrosshairMode::Normal
+                            };
+                            assert_eq!(view.chart.crosshair_mode(), engine_mode);
+                            assert_eq!(
+                                view.chart.crosshair_style(),
+                                CrosshairStyle {
+                                    vertical,
+                                    horizontal,
+                                    labels,
+                                    dot: None,
+                                }
+                            );
+                            assert_eq!(
+                                view.chart.cursor_crosshair(),
+                                icon == CursorIconMode::Cross
+                            );
+                            assert!((view.chart.cursor_radius() - radius).abs() < f32::EPSILON);
+                        }
                     }
-                );
+                }
             }
         }
     }
@@ -109,10 +143,12 @@ fn cursor_settings_map_to_chart_engine_and_keep_dot() -> TestResult {
         ..CrosshairStyle::default()
     });
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
         lines: CursorLines::Vertical,
         labels: false,
         highlight: false,
+        icon: CursorIconMode::Arrow,
+        magnet: false,
+        magnet_radius: 16.0,
     });
     assert_eq!(view.chart.crosshair_mode(), CrosshairMode::Normal);
     assert_eq!(
@@ -124,6 +160,8 @@ fn cursor_settings_map_to_chart_engine_and_keep_dot() -> TestResult {
             dot: Some(dot),
         }
     );
+    assert!(!view.chart.cursor_crosshair());
+    assert!((view.chart.cursor_radius() - 16.0).abs() < f32::EPSILON);
     Ok(())
 }
 
@@ -133,10 +171,12 @@ fn chart_cursor_settings_are_idempotent_and_keep_data() -> TestResult {
     view.build_frame(0.0, &MonoMeasurer);
     assert_eq!(view.data_revision, Some(1));
     let settings = CursorSettings {
-        mode: CursorMode::Follow,
         lines: CursorLines::Horizontal,
         labels: false,
         highlight: false,
+        icon: CursorIconMode::Arrow,
+        magnet: false,
+        magnet_radius: 20.0,
     };
     view.set_cursor_settings(settings);
     assert!(view.needs_redraw());
@@ -162,7 +202,8 @@ fn chart_crosshair_renders_by_mode_lines_and_labels() -> TestResult {
     assert_eq!(overlay_label_runs(&view), 0);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+        lines: CursorLines::Cross,
+        labels: true,
         ..CursorSettings::default()
     });
     pointer_move(
@@ -180,7 +221,7 @@ fn chart_crosshair_renders_by_mode_lines_and_labels() -> TestResult {
     );
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+        lines: CursorLines::Cross,
         labels: false,
         ..CursorSettings::default()
     });
@@ -189,7 +230,6 @@ fn chart_crosshair_renders_by_mode_lines_and_labels() -> TestResult {
     assert_eq!(overlay_label_runs(&view), 0);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
         lines: CursorLines::Horizontal,
         labels: false,
         ..CursorSettings::default()
@@ -198,8 +238,39 @@ fn chart_crosshair_renders_by_mode_lines_and_labels() -> TestResult {
     assert_eq!(overlay_lines(&view).len(), 1);
 
     view.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Magnet,
+        lines: CursorLines::Vertical,
         labels: false,
+        ..CursorSettings::default()
+    });
+    view.build_frame(0.0, &MonoMeasurer);
+    assert_eq!(overlay_lines(&view).len(), 1);
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Off,
+        labels: true,
+        ..CursorSettings::default()
+    });
+    view.build_frame(0.0, &MonoMeasurer);
+    assert!(overlay_lines(&view).is_empty());
+    assert!(
+        overlay_label_runs(&view) > 0,
+        "labels-only crosshair did not render"
+    );
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Off,
+        labels: false,
+        magnet: true,
+        ..CursorSettings::default()
+    });
+    view.build_frame(0.0, &MonoMeasurer);
+    assert!(overlay_lines(&view).is_empty());
+    assert_eq!(overlay_label_runs(&view), 0);
+
+    view.set_cursor_settings(CursorSettings {
+        lines: CursorLines::Cross,
+        labels: false,
+        magnet: true,
         ..CursorSettings::default()
     });
     view.build_frame(0.0, &MonoMeasurer);

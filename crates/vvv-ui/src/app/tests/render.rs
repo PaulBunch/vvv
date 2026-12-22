@@ -5,9 +5,10 @@
 
 use eframe::egui;
 
+use ferrochart_core::interaction::CursorIcon;
 use vvv_chart::theme::GRUVBOX_DARK;
 use vvv_chart::{Backend, ChartRenderer};
-use vvv_core::{CoreState, CursorMode, CursorSettings};
+use vvv_core::{CoreState, CursorIconMode, CursorLines, CursorSettings};
 
 use crate::app::ViewSurface;
 use crate::app::input::apply_line;
@@ -450,12 +451,19 @@ fn cursor_defaults_to_off_and_follow_repaints_with_crosshair() -> Result<(), Str
         vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0))],
     );
     let off_default = view_pixels(&app, view)?;
+    let defaults = app.core.view_cursor_settings_for(view);
+    assert_eq!(defaults, CursorSettings::default());
+    assert_eq!(defaults.lines, CursorLines::Off);
+    assert!(!defaults.labels);
+    assert!(defaults.highlight);
+    assert_eq!(defaults.icon, CursorIconMode::Cross);
     assert_eq!(
-        app.core.view_cursor_settings_for(view),
-        CursorSettings::default()
+        app.surfaces.get(&view).map(|surface| surface.cursor),
+        Some(CursorIcon::Crosshair),
+        "default mouse icon is the crosshair"
     );
 
-    app.run_line("cursor mode=follow");
+    app.run_line("cursor lines=cross labels=true magnet=false");
     assert!(app.status.starts_with("cursor:"), "{}", app.status);
     run_chart_frame(&mut app, &ctx, Vec::new());
     let follow = view_pixels(&app, view)?;
@@ -464,10 +472,39 @@ fn cursor_defaults_to_off_and_follow_repaints_with_crosshair() -> Result<(), Str
         "follow cursor did not reach the renderer"
     );
 
-    app.run_line("cursor mode=off");
+    app.run_line("cursor lines=off labels=false");
     run_chart_frame(&mut app, &ctx, Vec::new());
     let off = view_pixels(&app, view)?;
     assert_eq!(off, off_default, "default cursor must match explicit off");
+    Ok(())
+}
+
+#[test]
+fn cursor_arrow_icon_replaces_the_default_crosshair_cursor() -> Result<(), String> {
+    let mut app = test_app();
+    open_series_fixture(&mut app.core, &mut app.status);
+    let view = app.core.focus_path().view.ok_or("focus view")?;
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let pointer = egui::pos2(400.0, 300.0);
+    run_chart_frame(&mut app, &ctx, Vec::new());
+    run_chart_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pointer)]);
+    assert_eq!(
+        app.surfaces.get(&view).map(|surface| surface.cursor),
+        Some(CursorIcon::Crosshair)
+    );
+
+    app.run_line("cursor icon=arrow");
+    assert_eq!(
+        app.core.view_cursor_settings_for(view).icon,
+        CursorIconMode::Arrow
+    );
+    run_chart_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pointer)]);
+    assert_eq!(
+        app.surfaces.get(&view).map(|surface| surface.cursor),
+        Some(CursorIcon::Default),
+        "arrow icon must replace the default crosshair cursor"
+    );
     Ok(())
 }
 
@@ -498,7 +535,7 @@ fn cursor_settings_apply_to_the_explicit_view_without_moving_focus() -> Result<(
 
     let focus = app.core.focus_path().clone();
     app.run_line(&format!(
-        "cursor mode=follow highlight=false view={}",
+        "cursor lines=cross labels=true highlight=false view={}",
         left.get()
     ));
     assert!(app.status.starts_with("cursor:"), "{}", app.status);
@@ -507,10 +544,10 @@ fn cursor_settings_apply_to_the_explicit_view_without_moving_focus() -> Result<(
         &focus,
         "view= targeting must not move focus"
     );
-    assert_eq!(
-        app.core.view_cursor_settings_for(left).mode,
-        CursorMode::Follow
-    );
+    let left_settings = app.core.view_cursor_settings_for(left);
+    assert_eq!(left_settings.lines, CursorLines::Cross);
+    assert!(left_settings.labels);
+    assert!(!left_settings.highlight);
     assert_eq!(
         app.core.view_cursor_settings_for(right),
         CursorSettings::default()
@@ -535,7 +572,7 @@ fn modal_prompt_redraws_without_the_crosshair() -> Result<(), String> {
     let mut app = test_app();
     open_series_fixture(&mut app.core, &mut app.status);
     let view = app.core.focus_path().view.ok_or("focus view")?;
-    app.run_line("cursor mode=follow highlight=false");
+    app.run_line("cursor lines=cross labels=true highlight=false");
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
 

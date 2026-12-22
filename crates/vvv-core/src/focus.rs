@@ -201,7 +201,7 @@ impl FocusPath {
 }
 
 /// One view's remembered focus child for the persistence format.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewFocusSnapshot {
     /// Stable view id.
     pub id: ViewId,
@@ -211,7 +211,7 @@ pub struct ViewFocusSnapshot {
     /// View type (`empty`, `plot` or `chart`); restored views start empty.
     #[serde(default)]
     pub kind: ViewKind,
-    /// Remembered cursor settings; legacy snapshots default to `off`.
+    /// Remembered cursor settings; legacy snapshots get the defaults.
     #[serde(default)]
     pub cursor: CursorSettings,
 }

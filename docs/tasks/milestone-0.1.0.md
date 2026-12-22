@@ -2,7 +2,7 @@
 
 Release gate split out of [stage-2.md](stage-2.md); status source: [ROADMAP.md](../../ROADMAP.md). Post-0.1.0 tasks: [stage-3.md](stage-3.md).
 
-Cut the first public release after tasks 2.1–2.14 are accepted (including the research/approval tasks 2.8–2.11.1, 2.11.2–2.11.3 focus core and command alignment, 2.7 Chart/Plot parity, 2.12 multiple series/panes/sync, 2.13 crosshair mode and 2.14 simple picker), before the Stage 3 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.14.
+Cut the first public release after tasks 2.1–2.14 are accepted (including the research/approval tasks 2.8–2.11.1, 2.11.2–2.11.3 focus core and command alignment, 2.7 Chart/Plot parity, 2.12 multiple series/panes/sync, 2.13 cursor settings and 2.14 simple picker), before the Stage 3 tasks. This is a release gate, not a feature task: it does not add scope beyond 2.1–2.14.
 
 **In 0.1.0**
 
@@ -11,7 +11,7 @@ Cut the first public release after tasks 2.1–2.14 are accepted (including the 
 - 2.8–2.11.1: documentation/decision tasks with no production code changes — 2.8 Helix research note, 2.9 approved terminology/hierarchy, 2.10 focus model and interaction targets, and 2.11.1 command/addressing model draft.
 - 2.11.2–2.11.3: focus core implementation (single focus path, numeric view ids, `view=` resolution, transitions/fallback, persistence, coordinates) and alignment of current commands/catalog/parser/UI/CLI/docs/tests with the approved model.
 - 2.12: multiple series, panes, axes and synchronized views.
-- 2.13: cursor/crosshair mode (off by default, opt-in modes).
+- 2.13: cursor/crosshair settings (lines off and labels false by default, explicit magnet and radius; icon and Plot highlight independent).
 - 2.14: simple reusable picker for interactive selection of files, datasets, series and views (not a persistent tree); every action has a command equivalent.
 - Stage 1 capabilities: headless CLI and GUI, pan/zoom/hit-testing/keyboard navigation, typed logical annotations, dataset registry/table and focus/command addressing with flat selectors.
 
@@ -21,7 +21,7 @@ Task 2.5 is accepted when presentation, axis and grid can be controlled **via co
 
 **Release checklist**
 
-- [ ] Scope: 2.1–2.14 acceptance criteria pass, including 2.7 parity, 2.11 focus/command alignment, 2.12 series/panes/sync, 2.13 cursor/crosshair mode and 2.14 simple picker; no release-blocking bugs remain.
+- [ ] Scope: 2.1–2.14 acceptance criteria pass, including 2.7 parity, 2.11 focus/command alignment, 2.12 series/panes/sync, 2.13 cursor/crosshair settings and 2.14 simple picker; no release-blocking bugs remain.
 - [ ] End-to-end smoke: open a profile-based CSV, remap columns, switch presentation, render candles + volume, annotate on both line and OHLC views, open multiple series/panes, verify focus/command addressing and the dataset table; repeat the supported paths through the headless CLI.
 - [ ] Version/tag: workspace version `0.1.0` (already set), `vvv --version` reports it, `Cargo.lock` is committed, and an annotated `v0.1.0` tag is created on `main`.
 - [ ] Release notes: user-facing summary, known limitations (including any deferred Chart capability such as a left value axis or independent `axis-line`) and compatibility notes; add `CHANGELOG.md` or use the GitHub release notes for 0.1.0.

@@ -8,7 +8,7 @@ use ferrochart_core::geom::PointCss;
 use ferrochart_core::interaction::{CrosshairMode, Modifiers, PointerKind, WheelDelta};
 use ferrochart_plot::AxisId;
 use vvv_core::{
-    Anchor, Annotation, AxisKind, AxisView, CursorLines, CursorMode, KeyKind, NamedSeries,
+    Anchor, Annotation, AxisKind, AxisView, CursorIconMode, CursorLines, KeyKind, NamedSeries,
     OhlcBars, Point, Series, Viewport, YAxis,
 };
 
@@ -42,6 +42,21 @@ fn overlay_lines(frame: &Frame) -> Vec<LineInst> {
             _ => Vec::new(),
         })
         .collect()
+}
+
+fn overlay_label_runs(frame: &Frame) -> usize {
+    let color = crate::theme::GRUVBOX_DARK.crosshair_label_text;
+    frame.layers[LayerId::Overlay as usize]
+        .cmds
+        .iter()
+        .map(|cmd| match cmd {
+            DrawCmd::Text(span) => frame.pools.text_runs[span.range()]
+                .iter()
+                .filter(|run| run.color == color)
+                .count(),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn pointer_move_to(renderer: &mut ChartRenderer, pos: PointCss) {
@@ -551,20 +566,36 @@ fn chart_annotations_render() -> TestResult {
 #[test]
 fn renderer_cursor_settings_apply_without_recreating_the_plot() -> TestResult {
     let mut renderer = ChartRenderer::cpu();
-    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Hidden);
-    assert!(renderer.plot.plot().hover_highlight());
+    let plot = renderer.plot.plot();
+    assert_eq!(plot.crosshair_mode(), CrosshairMode::Hidden);
+    assert_eq!(
+        plot.crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: false,
+            labels: false,
+            dot: None,
+        }
+    );
+    assert!(plot.cursor_crosshair());
+    assert!((plot.cursor_radius() - 12.0).abs() < f32::EPSILON);
+    assert!(plot.hover_highlight());
 
     let line = dataset(&sample_series());
     renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
-    renderer.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+    let settings = CursorSettings {
         lines: CursorLines::Horizontal,
         labels: false,
         highlight: false,
-    });
-    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
+        icon: CursorIconMode::Arrow,
+        magnet: true,
+        magnet_radius: 20.0,
+    };
+    renderer.set_cursor_settings(settings);
+    let plot = renderer.plot.plot();
+    assert_eq!(plot.crosshair_mode(), CrosshairMode::Magnet);
     assert_eq!(
-        renderer.plot.plot().crosshair_style(),
+        plot.crosshair_style(),
         CrosshairStyle {
             vertical: false,
             horizontal: true,
@@ -572,7 +603,10 @@ fn renderer_cursor_settings_apply_without_recreating_the_plot() -> TestResult {
             dot: None,
         }
     );
-    assert!(!renderer.plot.plot().hover_highlight());
+    assert!(!plot.hover_highlight());
+    assert!(!plot.cursor_crosshair());
+    assert!((plot.cursor_radius() - 20.0).abs() < f32::EPSILON);
+    assert_eq!(renderer.cursor_settings, settings);
     assert_eq!(renderer.plot.data_revision(), Some(1));
     Ok(())
 }
@@ -582,17 +616,32 @@ fn renderer_cursor_settings_survive_engine_switches() -> TestResult {
     let line = dataset(&sample_series());
     let ohlc = ohlc_dataset();
     let mut renderer = ChartRenderer::cpu();
-    renderer.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Follow,
+    let settings = CursorSettings {
         lines: CursorLines::Horizontal,
-        labels: false,
+        labels: true,
         highlight: false,
-    });
+        icon: CursorIconMode::Arrow,
+        magnet: true,
+        magnet_radius: 20.0,
+    };
+    renderer.set_cursor_settings(settings);
 
     renderer.prepare_plot(&line, 1, 0, ChartStyle::default(), 320, 200)?;
     renderer.render_frame(0.0)?;
-    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
-    assert!(!renderer.plot.plot().hover_highlight());
+    let plot = renderer.plot.plot();
+    assert_eq!(plot.crosshair_mode(), CrosshairMode::Magnet);
+    assert_eq!(
+        plot.crosshair_style(),
+        CrosshairStyle {
+            vertical: false,
+            horizontal: true,
+            labels: true,
+            dot: None,
+        }
+    );
+    assert!(!plot.hover_highlight());
+    assert!(!plot.cursor_crosshair());
+    assert!((plot.cursor_radius() - 20.0).abs() < f32::EPSILON);
 
     renderer.prepare_chart(&ohlc, 2, 0, ChartStyle::default(), 320, 200, 1.0)?;
     renderer.render_frame(0.0)?;
@@ -613,24 +662,33 @@ fn renderer_cursor_settings_survive_engine_switches() -> TestResult {
         },
     );
     renderer.render_frame(16.0)?;
-    let lines = overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame());
+    let frame = renderer.chart.as_ref().ok_or("no chart engine")?.frame();
     assert_eq!(
-        lines.len(),
+        overlay_lines(frame).len(),
         1,
-        "stored cursor settings were not applied to the chart"
+        "stored cursor lines were not applied to the chart"
     );
+    assert!(
+        overlay_label_runs(frame) > 0,
+        "stored cursor labels were not applied to the chart"
+    );
+    assert_eq!(renderer.cursor_settings, settings);
 
     renderer.prepare_plot(&line, 3, 0, ChartStyle::default(), 320, 200)?;
-    assert_eq!(renderer.plot.plot().crosshair_mode(), CrosshairMode::Normal);
+    let plot = renderer.plot.plot();
+    assert_eq!(plot.crosshair_mode(), CrosshairMode::Magnet);
     assert_eq!(
-        renderer.plot.plot().crosshair_style(),
+        plot.crosshair_style(),
         CrosshairStyle {
             vertical: false,
             horizontal: true,
-            labels: false,
+            labels: true,
             dot: None,
         }
     );
+    assert!(!plot.hover_highlight());
+    assert!(!plot.cursor_crosshair());
+    assert!((plot.cursor_radius() - 20.0).abs() < f32::EPSILON);
     Ok(())
 }
 
@@ -660,10 +718,12 @@ fn renderer_cursor_settings_update_the_active_chart() -> TestResult {
     assert!(overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame()).is_empty());
 
     renderer.set_cursor_settings(CursorSettings {
-        mode: CursorMode::Magnet,
         lines: CursorLines::Cross,
         labels: false,
         highlight: true,
+        icon: CursorIconMode::Cross,
+        magnet: true,
+        magnet_radius: 12.0,
     });
     renderer.render_frame(32.0)?;
     let lines = overlay_lines(renderer.chart.as_ref().ok_or("no chart engine")?.frame());

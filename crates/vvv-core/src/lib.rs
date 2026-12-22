@@ -33,7 +33,7 @@ pub use command::{
     SeriesListEntry, SeriesListReport, StatusReport, TargetClass, ValueKind, ViewListEntry,
     ViewListReport, catalog, find, parse,
 };
-pub use cursor::{CursorLines, CursorMode, CursorSettings};
+pub use cursor::{CursorIconMode, CursorLines, CursorSettings};
 pub use focus::{
     FocusError, FocusPath, FocusSnapshot, FocusState, KeyboardFocus, PRIMARY_PANE, PaneId,
     VOLUME_PANE, ViewFocusSnapshot, ViewId,

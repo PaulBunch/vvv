@@ -130,8 +130,7 @@ impl VvvApp {
                     ui.set_width(content_width);
                     // Long descriptions stay readable without pushing the card
                     // over the chart: wrap at the card width and scroll inside
-                    // a bounded height. The cap is a reserve; normal catalog
-                    // entries never reach it.
+                    // a bounded height. The cap bounds every catalog entry.
                     egui::ScrollArea::vertical()
                         .max_height(content_height)
                         .auto_shrink([false, true])

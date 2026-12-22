@@ -11,7 +11,7 @@ use ferrochart_core::appearance::{CrosshairStyle, Padding};
 use ferrochart_core::geom::Css;
 use ferrochart_core::interaction::CrosshairMode;
 use ferrochart_plot::{MarkId, Plot, PlotOptions, RuleId};
-use vvv_core::{CursorLines, CursorMode, CursorSettings, ViewState};
+use vvv_core::{CursorIconMode, CursorLines, CursorSettings, ViewState};
 
 mod adapters;
 mod annotations;
@@ -51,12 +51,10 @@ impl PlotView {
     /// An empty plot with the default theme and axes.
     #[must_use]
     pub fn new() -> Self {
-        Self {
+        let mut view = Self {
             plot: Plot::new(PlotOptions {
                 theme: crate::theme::GRUVBOX_DARK.chart_theme(),
                 padding: Padding::all(Css(crate::theme::VIEW_PADDING)),
-                crosshair_mode: CrosshairMode::Hidden,
-                crosshair_style: CrosshairStyle::default(),
                 ..PlotOptions::default()
             }),
             marks: Vec::new(),
@@ -68,7 +66,9 @@ impl PlotView {
             synced_view: None,
             annotations_revision: None,
             x_scale: 1.0,
-        }
+        };
+        view.set_cursor_settings(CursorSettings::default());
+        view
     }
 
     /// The plot itself, for reads such as `view` and `axis`.
@@ -77,17 +77,21 @@ impl PlotView {
         &self.plot
     }
 
-    /// Applies cursor mode, crosshair shape/labels and hover highlight.
+    /// Applies cursor settings to the plot engine.
     pub fn set_cursor_settings(&mut self, settings: CursorSettings) {
-        let mode = match settings.mode {
-            CursorMode::Off => CrosshairMode::Hidden,
-            CursorMode::Follow => CrosshairMode::Normal,
-            CursorMode::Magnet => CrosshairMode::Magnet,
-        };
         let (vertical, horizontal) = match settings.lines {
+            CursorLines::Off => (false, false),
             CursorLines::Cross => (true, true),
             CursorLines::Horizontal => (false, true),
             CursorLines::Vertical => (true, false),
+        };
+        let active = settings.lines != CursorLines::Off || settings.labels;
+        let mode = if !active {
+            CrosshairMode::Hidden
+        } else if settings.magnet {
+            CrosshairMode::Magnet
+        } else {
+            CrosshairMode::Normal
         };
         let dot = self.plot.crosshair_style().dot;
         self.plot.set_crosshair_mode(mode);
@@ -98,6 +102,9 @@ impl PlotView {
             dot,
         });
         self.plot.set_hover_highlight(settings.highlight);
+        self.plot
+            .set_cursor_crosshair(settings.icon == CursorIconMode::Cross);
+        self.plot.set_cursor_radius(settings.magnet_radius);
     }
 
     /// Revision of the installed dataset, if any.

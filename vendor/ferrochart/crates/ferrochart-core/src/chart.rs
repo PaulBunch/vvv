@@ -8,6 +8,7 @@
 // A volume series' visibility is independent of its source series; hiding the source leaves the volume drawn.
 // Added `Chart::volume_scale` to expose a pane's overlay volume scale; `Chart::pane_appearance`/`set_pane_appearance` override right-axis labels/line and grid per pane.
 // Pane separators use the theme separator token at one CSS pixel and span the full chart width.
+// The mouse crosshair icon and magnet radius are independent of the crosshair mode; the crosshair price label aligns with axis tick labels.
 // See the top-level NOTICE and REUSE.toml for full upstream attribution.
 
 //! `Chart`: the public object that owns data, scales and layout and builds frames.
@@ -1064,6 +1065,8 @@ pub struct Chart {
     appearance: Appearance,
     pub(crate) gestures: InteractionOptions,
     crosshair_style: CrosshairStyle,
+    pub(crate) cursor_crosshair: bool,
+    pub(crate) cursor_radius_css: f32,
     tz: Box<dyn TimeZoneProvider>,
     validation: ValidationMode,
     default_right_offset: f64,
@@ -1257,6 +1260,8 @@ impl Chart {
             appearance: options.appearance,
             gestures: options.interaction,
             crosshair_style: options.crosshair_style,
+            cursor_crosshair: true,
+            cursor_radius_css: f32::INFINITY,
             tz: options.time_zone,
             validation: options.ohlc_validation,
             default_right_offset: options.right_offset,
@@ -1385,6 +1390,37 @@ impl Chart {
     pub fn set_crosshair_style(&mut self, style: CrosshairStyle) {
         if style != self.crosshair_style {
             self.crosshair_style = style;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// Whether the mouse cursor is a crosshair over the plot when no drawing
+    /// is hit (independent of the crosshair mode).
+    pub fn cursor_crosshair(&self) -> bool {
+        self.cursor_crosshair
+    }
+
+    /// Sets whether the mouse cursor is a crosshair over the plot.
+    pub fn set_cursor_crosshair(&mut self, on: bool) {
+        if on != self.cursor_crosshair {
+            self.cursor_crosshair = on;
+            self.invalidation = self.invalidation.max(Invalidation::Cursor);
+        }
+    }
+
+    /// The magnet snapping radius, in CSS px (`f32::INFINITY`: always snap).
+    pub fn cursor_radius(&self) -> f32 {
+        self.cursor_radius_css
+    }
+
+    /// Sets the magnet snapping radius, in CSS px; non-positive or NaN values
+    /// are ignored.
+    pub fn set_cursor_radius(&mut self, radius: f32) {
+        if radius.is_nan() || radius <= 0.0 {
+            return;
+        }
+        if radius.to_bits() != self.cursor_radius_css.to_bits() {
+            self.cursor_radius_css = radius;
             self.invalidation = self.invalidation.max(Invalidation::Cursor);
         }
     }
@@ -4452,14 +4488,21 @@ impl Chart {
             if self.input.crosshair == CrosshairMode::Magnet
                 && let Some((b, norm)) = magnet
             {
+                let radius = self.cursor_radius_css * self.dpr;
                 let mut best = f32::INFINITY;
+                let mut best_dist = f32::INFINITY;
                 for v in b {
                     let vy = pane.price_scale.price_to_y(norm.apply(v), top, height) as f32;
-                    if (vy - p.y).abs() < (best - p.y).abs() {
+                    if !(vy >= plot.y && vy <= plot.bottom()) {
+                        continue;
+                    }
+                    let d = (vy - p.y).abs();
+                    if d < best_dist {
+                        best_dist = d;
                         best = vy;
                     }
                 }
-                if best.is_finite() {
+                if best.is_finite() && best_dist <= radius {
                     y = best.clamp(plot.y, plot.bottom() - 1.0);
                 }
             }
@@ -4553,6 +4596,7 @@ impl Chart {
             && let Some(pane) = self.panes.get(i)
         {
             let labels = pane.labels;
+            let label_x = pane.plot.right() + pad;
             let start = self.frame.pools.text.len();
             write_label(&mut self.frame.pools.text, info.price, labels);
             let span = Span {
@@ -4563,7 +4607,7 @@ impl Chart {
                 LayerId::Overlay,
                 TextRun {
                     pos: PointPx {
-                        x: self.layout.price_axis.x + pad,
+                        x: label_x,
                         y: y.round(),
                     },
                     text: span,
